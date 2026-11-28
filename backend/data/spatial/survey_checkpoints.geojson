@@ -1,0 +1,209 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          109.263818,
+          13.138452
+        ]
+      },
+      "properties": {
+        "checkpoint_id": "CT01-CP-01",
+        "corridor_zone": "Tuy_An_North",
+        "dem_elev_m": 4.38,
+        "modeled_ct01_backwater_Q16100_m": 0.102,
+        "modeled_extra_stagnation_h": 0.09
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          109.259745,
+          13.127578
+        ]
+      },
+      "properties": {
+        "checkpoint_id": "CT01-CP-02",
+        "corridor_zone": "Tuy_An_North",
+        "dem_elev_m": 4.1,
+        "modeled_ct01_backwater_Q16100_m": 0.219,
+        "modeled_extra_stagnation_h": 1.94
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          109.257169,
+          13.100444
+        ]
+      },
+      "properties": {
+        "checkpoint_id": "CT01-CP-03",
+        "corridor_zone": "Tuy_An_North",
+        "dem_elev_m": 3.85,
+        "modeled_ct01_backwater_Q16100_m": 0.087,
+        "modeled_extra_stagnation_h": 0.0
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          109.261546,
+          13.067934
+        ]
+      },
+      "properties": {
+        "checkpoint_id": "CT01-CP-04",
+        "corridor_zone": "Phu_Hoa_Ba_River",
+        "dem_elev_m": 5.75,
+        "modeled_ct01_backwater_Q16100_m": 0.151,
+        "modeled_extra_stagnation_h": 0.0
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          109.268594,
+          13.048999
+        ]
+      },
+      "properties": {
+        "checkpoint_id": "CT01-CP-05",
+        "corridor_zone": "Phu_Hoa_Ba_River",
+        "dem_elev_m": 6.17,
+        "modeled_ct01_backwater_Q16100_m": 0.038,
+        "modeled_extra_stagnation_h": 0.0
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          109.285431,
+          13.013859
+        ]
+      },
+      "properties": {
+        "checkpoint_id": "CT01-CP-06",
+        "corridor_zone": "Tay_Hoa_Hoa_Thinh",
+        "dem_elev_m": 6.02,
+        "modeled_ct01_backwater_Q16100_m": 0.059,
+        "modeled_extra_stagnation_h": 0.0
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          109.29382,
+          13.000356
+        ]
+      },
+      "properties": {
+        "checkpoint_id": "CT01-CP-07",
+        "corridor_zone": "Tay_Hoa_Hoa_Thinh",
+        "dem_elev_m": 4.46,
+        "modeled_ct01_backwater_Q16100_m": 0.564,
+        "modeled_extra_stagnation_h": 0.99
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          109.306383,
+          12.982812
+        ]
+      },
+      "properties": {
+        "checkpoint_id": "CT01-CP-08",
+        "corridor_zone": "Tay_Hoa_Hoa_Thinh",
+        "dem_elev_m": 3.4,
+        "modeled_ct01_backwater_Q16100_m": 0.103,
+        "modeled_extra_stagnation_h": 0.0
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          109.324456,
+          12.968014
+        ]
+      },
+      "properties": {
+        "checkpoint_id": "CT01-CP-09",
+        "corridor_zone": "Dong_Hoa_Ban_Thach",
+        "dem_elev_m": 3.54,
+        "modeled_ct01_backwater_Q16100_m": 0.329,
+        "modeled_extra_stagnation_h": 2.57
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          109.338397,
+          12.950477
+        ]
+      },
+      "properties": {
+        "checkpoint_id": "CT01-CP-10",
+        "corridor_zone": "Dong_Hoa_Ban_Thach",
+        "dem_elev_m": 3.75,
+        "modeled_ct01_backwater_Q16100_m": 0.357,
+        "modeled_extra_stagnation_h": 0.56
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          109.342571,
+          12.946436
+        ]
+      },
+      "properties": {
+        "checkpoint_id": "CT01-CP-11",
+        "corridor_zone": "Dong_Hoa_Ban_Thach",
+        "dem_elev_m": 2.65,
+        "modeled_ct01_backwater_Q16100_m": 0.16,
+        "modeled_extra_stagnation_h": 2.98
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          109.359346,
+          12.918068
+        ]
+      },
+      "properties": {
+        "checkpoint_id": "CT01-CP-12",
+        "corridor_zone": "Dong_Hoa_Ban_Thach",
+        "dem_elev_m": 2.13,
+        "modeled_ct01_backwater_Q16100_m": 0.094,
+        "modeled_extra_stagnation_h": -0.15
+      }
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+# Dependencies & Build outputs
+frontend/node_modules/
+frontend/dist/
+frontend/*.tsbuildinfo
+.venv/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Operational runtime SQLite database (contains live field/incident records)
+backend/data/operational/*.db
+backend/data/operational/*.db-wal
+backend/data/operational/*.db-shm
+
+# Temporary & OS files
+*.tmp
+*.tmp.*
+*.log
+.DS_Store
+Thumbs.db

@@ -1,0 +1,1715 @@
+{
+  "branch1_2021_baseline": {
+    "n_samples_total": 30000,
+    "n_pos_2021": 15000,
+    "n_neg_2021": 15000,
+    "topographic_stratification_west_vs_east": [
+      {
+        "elevation_band_m": "0.5-3.0",
+        "west_pixels": 4499,
+        "east_pixels": 27569,
+        "west_flood_pct_2021": 31.74,
+        "east_flood_pct_2021": 18.26,
+        "west_minus_east_2021_pp": 13.48,
+        "west_flood_pct_2020": 31.21,
+        "east_flood_pct_2020": 20.25,
+        "p_value_2021": 1.447715956374703e-73
+      },
+      {
+        "elevation_band_m": "3.0-6.0",
+        "west_pixels": 31851,
+        "east_pixels": 53600,
+        "west_flood_pct_2021": 15.86,
+        "east_flood_pct_2021": 10.23,
+        "west_minus_east_2021_pp": 5.63,
+        "west_flood_pct_2020": 13.53,
+        "east_flood_pct_2020": 10.81,
+        "p_value_2021": 4.054854247844939e-118
+      },
+      {
+        "elevation_band_m": "6.0-10.0",
+        "west_pixels": 40155,
+        "east_pixels": 18854,
+        "west_flood_pct_2021": 7.8,
+        "east_flood_pct_2021": 1.34,
+        "west_minus_east_2021_pp": 6.46,
+        "west_flood_pct_2020": 4.72,
+        "east_flood_pct_2020": 1.14,
+        "p_value_2021": 0.0
+      },
+      {
+        "elevation_band_m": "10.0-15.0",
+        "west_pixels": 5103,
+        "east_pixels": 6467,
+        "west_flood_pct_2021": 2.14,
+        "east_flood_pct_2021": 0.05,
+        "west_minus_east_2021_pp": 2.09,
+        "west_flood_pct_2020": 0.22,
+        "east_flood_pct_2020": 0.09,
+        "p_value_2021": 2.3483238576310148e-24
+      },
+      {
+        "elevation_band_m": "15.0-20.0",
+        "west_pixels": 3167,
+        "east_pixels": 2501,
+        "west_flood_pct_2021": 0.0,
+        "east_flood_pct_2021": 0.0,
+        "west_minus_east_2021_pp": 0.0,
+        "west_flood_pct_2020": 0.0,
+        "east_flood_pct_2020": 0.0,
+        "p_value_2021": null
+      }
+    ],
+    "spatial_block_5fold_cv": {
+      "XGBoost": {
+        "auc_roc": 0.6836,
+        "pr_auc": 0.6462,
+        "f1_score": 0.5796,
+        "csi": 0.408,
+        "brier_score": 0.2411
+      },
+      "LightGBM": {
+        "auc_roc": 0.6821,
+        "pr_auc": 0.6472,
+        "f1_score": 0.5822,
+        "csi": 0.4106,
+        "brier_score": 0.2395
+      },
+      "LogisticRegression": {
+        "auc_roc": 0.6616,
+        "pr_auc": 0.6161,
+        "f1_score": 0.6352,
+        "csi": 0.4654,
+        "brier_score": 0.2287
+      }
+    },
+    "temporal_transfer_2021_to_2020": {
+      "auc_roc": 0.8178,
+      "pr_auc": 0.6285,
+      "csi": 0.5043
+    },
+    "treeshap_global_ranking": [
+      {
+        "feature": "Manning_n",
+        "mean_abs_shap_logodds": 0.4958,
+        "importance_pct": 22.48
+      },
+      {
+        "feature": "Elevation_DEM_m",
+        "mean_abs_shap_logodds": 0.3221,
+        "importance_pct": 14.6
+      },
+      {
+        "feature": "HAND_m",
+        "mean_abs_shap_logodds": 0.3185,
+        "importance_pct": 14.44
+      },
+      {
+        "feature": "West_Expressway_Shadow",
+        "mean_abs_shap_logodds": 0.243,
+        "importance_pct": 11.02
+      },
+      {
+        "feature": "Culvert_Bridge_Density",
+        "mean_abs_shap_logodds": 0.2324,
+        "importance_pct": 10.54
+      },
+      {
+        "feature": "Dist_River_m",
+        "mean_abs_shap_logodds": 0.1735,
+        "importance_pct": 7.87
+      },
+      {
+        "feature": "TWI",
+        "mean_abs_shap_logodds": 0.1421,
+        "importance_pct": 6.44
+      },
+      {
+        "feature": "Slope_deg",
+        "mean_abs_shap_logodds": 0.1054,
+        "importance_pct": 4.78
+      },
+      {
+        "feature": "West_QL1A_Shadow",
+        "mean_abs_shap_logodds": 0.0886,
+        "importance_pct": 4.02
+      },
+      {
+        "feature": "Curvature",
+        "mean_abs_shap_logodds": 0.084,
+        "importance_pct": 3.81
+      }
+    ],
+    "grouped_attribution_pct": {
+      "natural_hydro_topographic_pct": 74.42,
+      "transport_infrastructure_and_culverts_pct": 25.58
+    },
+    "corridor_shap_logodds_shift": {
+      "west_0_4km_mean_logodds": 0.0723,
+      "east_0_4km_mean_logodds": -0.2014
+    },
+    "elapsed_s": 23.92
+  },
+  "nov2025_sar_did_shap": {
+    "sar_scenes_used": {
+      "nov2025_flood": [
+        "S1A_IW_GRDH_1SDV_20251120T223636_20251120T223704_061967_07C021"
+      ],
+      "aug2025_dry": [
+        "S1C_IW_GRDH_1SDV_20250822T223530_20250822T223555_003791_007916",
+        "S1C_IW_GRDH_1SDV_20250822T223555_20250822T223620_003791_007916"
+      ]
+    },
+    "nov2025_sar_extraction": {
+      "valid_coverage_pct": 100.0,
+      "otsu_vv_db_proxy": 45.857,
+      "otsu_vh_db_proxy": 39.47,
+      "floodplain_valid_km2": 289.55,
+      "flooded_pixels": 76026,
+      "flooded_area_km2": 68.42
+    },
+    "nov2025_multitemporal_evolution": {
+      "timeline": [
+        {
+          "date_ict": "2025-11-15 05:35:55 ICT",
+          "orbit": "Descending 120 (Sentinel-1C)",
+          "stage": "Pre-flood (4 days before Nov 19 peak)",
+          "flooded_pixels": 25487,
+          "flooded_area_km2": 22.94,
+          "west_ct01_0_4km_flooded_km2": 3.06,
+          "east_ct01_0_4km_flooded_km2": 5.21
+        },
+        {
+          "date_ict": "2025-11-16 17:56:06 ICT",
+          "orbit": "Ascending 55 (Sentinel-1A)",
+          "stage": "Early flood onset (3 days before Nov 19 peak)",
+          "flooded_pixels": 20704,
+          "flooded_area_km2": 18.63,
+          "west_ct01_0_4km_flooded_km2": 3.1,
+          "east_ct01_0_4km_flooded_km2": 3.94
+        },
+        {
+          "date_ict": "2025-11-21 05:36:36 ICT",
+          "orbit": "Descending 120 (Sentinel-1A)",
+          "stage": "Peak / Super-flood overpass (~36.5 h post 16,100 m3/s peak)",
+          "flooded_pixels": 76026,
+          "flooded_area_km2": 68.42,
+          "west_ct01_0_4km_flooded_km2": 11.95,
+          "east_ct01_0_4km_flooded_km2": 13.66
+        },
+        {
+          "date_ict": "2025-11-28 17:56:05 ICT",
+          "orbit": "Ascending 55 (Sentinel-1A)",
+          "stage": "Post-flood recession / prolonged ponding (9 days after peak)",
+          "flooded_pixels": 52099,
+          "flooded_area_km2": 46.89,
+          "west_ct01_0_4km_flooded_km2": 9.31,
+          "east_ct01_0_4km_flooded_km2": 16.85
+        }
+      ]
+    },
+    "subbasin_flood_area_comparison": {
+      "total_flooded_km2": {
+        "2020_11_11": 39.96,
+        "2021_11_30": 48.3,
+        "2025_11_21": 68.42
+      },
+      "north_ba_plain_ge13N_km2": {
+        "2020_11_11": 20.73,
+        "2021_11_30": 26.12,
+        "2025_11_21": 31.27
+      },
+      "south_hoathinh_banthach_lt13N_km2": {
+        "2020_11_11": 19.23,
+        "2021_11_30": 22.18,
+        "2025_11_21": 37.16
+      }
+    },
+    "ct01_dry_season_radar_construction_signal": {
+      "ct01_corridor_pixels": 2644,
+      "ct01_dry_vv_change_2025_minus_2021_db": 0.763,
+      "control_floodplain_dry_vv_change_db": -0.105,
+      "net_embankment_backscatter_shift_db": 0.867,
+      "p_value": 0.0
+    },
+    "did_stratification_pre_2020_2021_vs_post_2025": [
+      {
+        "west_pre_pct": 31.47,
+        "east_pre_pct": 19.26,
+        "gap_pre_pp": 12.22,
+        "west_post2025_pct": 34.65,
+        "east_post2025_pct": 22.57,
+        "gap_post2025_pp": 12.08,
+        "did_pp": -0.14,
+        "did_se_pp": 1.036,
+        "did_p_value": 0.8935801252659763,
+        "elevation_band_m": "0.5-3.0",
+        "west_pixels": 4499,
+        "east_pixels": 27569,
+        "west_2020_pct": 31.21,
+        "east_2020_pct": 20.25,
+        "west_2021_pct": 31.74,
+        "east_2021_pct": 18.26
+      },
+      {
+        "west_pre_pct": 14.7,
+        "east_pre_pct": 10.52,
+        "gap_pre_pp": 4.18,
+        "west_post2025_pct": 21.86,
+        "east_post2025_pct": 15.93,
+        "gap_post2025_pp": 5.93,
+        "did_pp": 1.75,
+        "did_se_pp": 0.358,
+        "did_p_value": 9.182259009251161e-07,
+        "elevation_band_m": "3.0-6.0",
+        "west_pixels": 31851,
+        "east_pixels": 53600,
+        "west_2020_pct": 13.53,
+        "east_2020_pct": 10.81,
+        "west_2021_pct": 15.86,
+        "east_2021_pct": 10.23
+      },
+      {
+        "west_pre_pct": 6.26,
+        "east_pre_pct": 1.24,
+        "gap_pre_pp": 5.02,
+        "west_post2025_pct": 11.56,
+        "east_post2025_pct": 2.42,
+        "gap_post2025_pp": 9.14,
+        "did_pp": 4.11,
+        "did_se_pp": 0.232,
+        "did_p_value": 2.6971492509581398e-70,
+        "elevation_band_m": "6.0-10.0",
+        "west_pixels": 40155,
+        "east_pixels": 18854,
+        "west_2020_pct": 4.72,
+        "east_2020_pct": 1.14,
+        "west_2021_pct": 7.8,
+        "east_2021_pct": 1.34
+      },
+      {
+        "west_pre_pct": 1.18,
+        "east_pre_pct": 0.07,
+        "gap_pre_pp": 1.11,
+        "west_post2025_pct": 0.65,
+        "east_post2025_pct": 0.05,
+        "gap_post2025_pp": 0.6,
+        "did_pp": -0.51,
+        "did_se_pp": 0.162,
+        "did_p_value": 0.0017936496323290951,
+        "elevation_band_m": "10.0-15.0",
+        "west_pixels": 5103,
+        "east_pixels": 6467,
+        "west_2020_pct": 0.22,
+        "east_2020_pct": 0.09,
+        "west_2021_pct": 2.14,
+        "east_2021_pct": 0.05
+      },
+      {
+        "west_pre_pct": 0.0,
+        "east_pre_pct": 0.0,
+        "gap_pre_pp": 0.0,
+        "west_post2025_pct": 0.0,
+        "east_post2025_pct": 0.0,
+        "gap_post2025_pp": 0.0,
+        "did_pp": 0.0,
+        "did_se_pp": 0.0,
+        "did_p_value": 1.0,
+        "elevation_band_m": "15.0-20.0",
+        "west_pixels": 3167,
+        "east_pixels": 2501,
+        "west_2020_pct": 0.0,
+        "east_2020_pct": 0.0,
+        "west_2021_pct": 0.0,
+        "east_2021_pct": 0.0
+      }
+    ],
+    "did_south_hoa_thinh_ban_thach_0_5km": {
+      "west_pre_pct": 10.98,
+      "east_pre_pct": 14.27,
+      "gap_pre_pp": -3.29,
+      "west_post2025_pct": 16.04,
+      "east_post2025_pct": 19.44,
+      "gap_post2025_pp": -3.4,
+      "did_pp": -0.11,
+      "did_se_pp": 0.388,
+      "did_p_value": 0.7795056793150643,
+      "west_pixels": 24905,
+      "east_pixels": 42966
+    },
+    "spatial_block_5fold_cv_2025": {
+      "XGBoost": {
+        "auc_roc": 0.6488,
+        "pr_auc": 0.5971,
+        "f1_score": 0.5424,
+        "csi": 0.3721,
+        "brier_score": 0.2467
+      },
+      "LightGBM": {
+        "auc_roc": 0.6417,
+        "pr_auc": 0.591,
+        "f1_score": 0.5452,
+        "csi": 0.3747,
+        "brier_score": 0.2476
+      },
+      "LogisticRegression": {
+        "auc_roc": 0.6053,
+        "pr_auc": 0.5746,
+        "f1_score": 0.5728,
+        "csi": 0.4013,
+        "brier_score": 0.2442
+      }
+    },
+    "cross_era_transfer": {
+      "train_2025_test_2021": {
+        "auc_roc": 0.7955,
+        "pr_auc": 0.5547,
+        "csi": 0.4533
+      },
+      "train_2025_test_2020": {
+        "auc_roc": 0.7958,
+        "pr_auc": 0.5086,
+        "csi": 0.4264
+      },
+      "train_2021_test_2025": {
+        "auc_roc": 0.7728,
+        "pr_auc": 0.7544,
+        "csi": 0.5219
+      }
+    },
+    "treeshap_global_ranking_2025": [
+      {
+        "feature": "Manning_n",
+        "mean_abs_shap_logodds": 0.3488,
+        "importance_pct": 17.3
+      },
+      {
+        "feature": "Elevation_DEM_m",
+        "mean_abs_shap_logodds": 0.3362,
+        "importance_pct": 16.67
+      },
+      {
+        "feature": "HAND_m",
+        "mean_abs_shap_logodds": 0.2794,
+        "importance_pct": 13.86
+      },
+      {
+        "feature": "Dist_River_m",
+        "mean_abs_shap_logodds": 0.2442,
+        "importance_pct": 12.11
+      },
+      {
+        "feature": "Culvert_Bridge_Density",
+        "mean_abs_shap_logodds": 0.2135,
+        "importance_pct": 10.58
+      },
+      {
+        "feature": "West_Expressway_Shadow",
+        "mean_abs_shap_logodds": 0.1376,
+        "importance_pct": 6.82
+      },
+      {
+        "feature": "West_QL1A_Shadow",
+        "mean_abs_shap_logodds": 0.1299,
+        "importance_pct": 6.44
+      },
+      {
+        "feature": "TWI",
+        "mean_abs_shap_logodds": 0.1234,
+        "importance_pct": 6.12
+      },
+      {
+        "feature": "Slope_deg",
+        "mean_abs_shap_logodds": 0.1199,
+        "importance_pct": 5.94
+      },
+      {
+        "feature": "Curvature",
+        "mean_abs_shap_logodds": 0.0838,
+        "importance_pct": 4.16
+      }
+    ],
+    "grouped_attribution_pct_2025": {
+      "natural_hydro_topographic_pct": 76.16,
+      "transport_infrastructure_and_culverts_pct": 23.84
+    },
+    "corridor_shap_logodds_shift_2025": {
+      "west_0_4km_mean_logodds": -0.0874,
+      "east_0_4km_mean_logodds": -0.2005,
+      "net_west_minus_east_contrast": 0.1131
+    },
+    "elapsed_s": 39.69
+  },
+  "five_gaps_physics_surrogate": {
+    "mesh_fine_resolution_m": 150.0,
+    "mesh_coarse_resolution_m": 600.0,
+    "active_floodplain_cells": 18463,
+    "active_floodplain_area_km2": 415.42,
+    "solver_runtime_ms": {
+      "fine_150m_mean_ms": 33310.8,
+      "coarse_450m_mean_ms": 1346.2
+    },
+    "nov_2025_superflood_Q16100_physics": {
+      "Q_peak_m3s": 16100.0,
+      "R_24h_core_mm": 260.0,
+      "tide_m": 1.9,
+      "validation_vs_nov2025_sar": {
+        "csi": 0.3301,
+        "hit_rate_pod": 0.4594,
+        "overall_accuracy": 0.636
+      },
+      "inundated_area_km2": {
+        "S0_1993_natural": 136.84,
+        "S1_2021_QL1A_only": 137.61,
+        "S2_2025_QL1A_plus_CT01": 138.06
+      },
+      "cumulative_backwater_S2_minus_S0_west_0_5km_m": {
+        "mean": 0.021,
+        "p95": 0.13,
+        "east_mean": -0.006
+      },
+      "marginal_CT01_backwater_S2_minus_S1_west_0_5km_m": {
+        "mean": 0.016,
+        "p95": 0.093,
+        "hoa_thinh_west_p95": 0.131,
+        "max_local_surge_m": 0.564,
+        "east_mean": -0.011
+      },
+      "marginal_CT01_stagnation_increase_hours_ge030m": {
+        "west_0_5km_mean_h": 0.15,
+        "west_0_5km_p95_h": 0.99,
+        "hoa_thinh_west_p95_h": 1.15
+      },
+      "ct01_lateral_hydrostatic_thrust_kN_per_m": {
+        "mean": 0.88,
+        "p95": 4.09,
+        "max": 11.89
+      },
+      "road_disruption_pregnolato_S2": {
+        "safe_lt015_pct": 66.0,
+        "caution_015_030_pct": 9.0,
+        "impassable_ge030_pct": 24.9
+      }
+    },
+    "surrogate_benchmark_unseen_36_scenarios": {
+      "LSG_Physics_Guided_LightGBM": {
+        "mae_m": 0.1093,
+        "rmse_m": 0.222,
+        "nse": 0.7064,
+        "r2": 0.7064,
+        "csi_015m": 0.6308,
+        "csi_030m": 0.6102,
+        "total_latency_ms": 1414.16,
+        "speedup_vs_150m_physics": 23.6,
+        "train_time_s": 8.25
+      },
+      "Pure_LightGBM": {
+        "mae_m": 0.1105,
+        "rmse_m": 0.2157,
+        "nse": 0.723,
+        "r2": 0.723,
+        "csi_015m": 0.6235,
+        "csi_030m": 0.6061,
+        "total_latency_ms": 61.15,
+        "speedup_vs_150m_physics": 544.7,
+        "train_time_s": 5.67
+      },
+      "RandomForest": {
+        "mae_m": 0.1283,
+        "rmse_m": 0.2777,
+        "nse": 0.5406,
+        "r2": 0.5406,
+        "csi_015m": 0.5823,
+        "csi_030m": 0.5282,
+        "total_latency_ms": 25.84,
+        "speedup_vs_150m_physics": 1289.1,
+        "train_time_s": 19.11
+      },
+      "MLP": {
+        "mae_m": 0.1401,
+        "rmse_m": 0.2609,
+        "nse": 0.5947,
+        "r2": 0.5947,
+        "csi_015m": 0.5447,
+        "csi_030m": 0.5419,
+        "total_latency_ms": 7.66,
+        "speedup_vs_150m_physics": 4350.7,
+        "train_time_s": 44.99
+      }
+    },
+    "gap_B_duration_surrogate_benchmark": {
+      "mae_hours": 0.631,
+      "rmse_hours": 1.193,
+      "nse": 0.5962,
+      "csi_ge_4h_stagnation": 0.4134,
+      "total_latency_ms": 1460.1,
+      "train_time_s": 8.01
+    },
+    "gap_D_ood_superflood_Q_gt_9500": {
+      "n_train_pre2025_scenarios": 96,
+      "n_test_superflood_scenarios": 84,
+      "Pure_LightGBM": {
+        "mae_m": 0.1232,
+        "rmse_m": 0.2319,
+        "nse": 0.72,
+        "r2": 0.72,
+        "csi_015m": 0.6358,
+        "csi_030m": 0.6154,
+        "total_latency_ms": 93.65,
+        "speedup_vs_150m_physics": 355.7
+      },
+      "LSG_Physics_Guided_LightGBM": {
+        "mae_m": 0.1206,
+        "rmse_m": 0.2381,
+        "nse": 0.7047,
+        "r2": 0.7047,
+        "csi_015m": 0.6485,
+        "csi_030m": 0.624,
+        "total_latency_ms": 1444.16,
+        "speedup_vs_150m_physics": 23.1
+      },
+      "exact_nov2025_Q16100_S2_check": {
+        "Pure_LightGBM": {
+          "mae_m": 0.117,
+          "rmse_m": 0.2201,
+          "nse": 0.6744
+        },
+        "LSG_Physics_Guided_LightGBM": {
+          "mae_m": 0.1166,
+          "rmse_m": 0.2269,
+          "nse": 0.6538
+        }
+      }
+    },
+    "gap_A_culvert_sensitivity_Q16100": [
+      {
+        "culvert_alpha": 0.02,
+        "regime_label": "Severe debris clogging",
+        "west_mean_delta_H_CT01_m": 0.033,
+        "west_p95_delta_H_CT01_m": 0.171,
+        "hoa_thinh_p95_delta_H_CT01_m": 0.235,
+        "west_p95_extra_stagnation_h": 1.38,
+        "lateral_thrust_p95_kN_per_m": 4.84
+      },
+      {
+        "culvert_alpha": 0.04,
+        "regime_label": "Open ratio 4%",
+        "west_mean_delta_H_CT01_m": 0.023,
+        "west_p95_delta_H_CT01_m": 0.117,
+        "hoa_thinh_p95_delta_H_CT01_m": 0.163,
+        "west_p95_extra_stagnation_h": 0.75,
+        "lateral_thrust_p95_kN_per_m": 4.63
+      },
+      {
+        "culvert_alpha": 0.06,
+        "regime_label": "Baseline design",
+        "west_mean_delta_H_CT01_m": 0.016,
+        "west_p95_delta_H_CT01_m": 0.093,
+        "hoa_thinh_p95_delta_H_CT01_m": 0.131,
+        "west_p95_extra_stagnation_h": 0.42,
+        "lateral_thrust_p95_kN_per_m": 4.09
+      },
+      {
+        "culvert_alpha": 0.12,
+        "regime_label": "Open ratio 12%",
+        "west_mean_delta_H_CT01_m": 0.006,
+        "west_p95_delta_H_CT01_m": 0.043,
+        "hoa_thinh_p95_delta_H_CT01_m": 0.056,
+        "west_p95_extra_stagnation_h": 0.17,
+        "lateral_thrust_p95_kN_per_m": 3.75
+      },
+      {
+        "culvert_alpha": 0.2,
+        "regime_label": "Open ratio 20%",
+        "west_mean_delta_H_CT01_m": 0.0,
+        "west_p95_delta_H_CT01_m": 0.008,
+        "hoa_thinh_p95_delta_H_CT01_m": 0.022,
+        "west_p95_extra_stagnation_h": 0.02,
+        "lateral_thrust_p95_kN_per_m": 3.57
+      },
+      {
+        "culvert_alpha": 0.3,
+        "regime_label": "Open ratio 30%",
+        "west_mean_delta_H_CT01_m": -0.003,
+        "west_p95_delta_H_CT01_m": 0.001,
+        "hoa_thinh_p95_delta_H_CT01_m": 0.006,
+        "west_p95_extra_stagnation_h": 0.01,
+        "lateral_thrust_p95_kN_per_m": 3.45
+      }
+    ],
+    "gap_C_nested_30m_hotspot": {
+      "patch_shape_30m": [
+        220,
+        220
+      ],
+      "runtime_s": 98.41,
+      "p95_delta_H_CT01_30m_m": 0.28,
+      "p99_delta_H_CT01_30m_m": 0.515,
+      "max_delta_H_CT01_30m_m": 0.873,
+      "p95_delta_H_CT01_150m_same_zone_m": 0.138,
+      "local_sar_csi_30m": 0.1,
+      "local_sar_csi_150m": 0.2962
+    },
+    "gap_E_pareto_retrofitting_Q16100": {
+      "segment_names": [
+        "Seg1_TuyAn_North",
+        "Seg2_PhuHoa_BaRiver",
+        "Seg3_TayHoa_HoaThinh",
+        "Seg4_DongHoa_BanThach"
+      ],
+      "segment_ct01_x_faces": [
+        129,
+        49,
+        94,
+        150
+      ],
+      "all_verified_150m_designs": [
+        {
+          "design_id": "P-01",
+          "seg_alphas": [
+            0.06,
+            0.06,
+            0.06,
+            0.06
+          ],
+          "equivalent_added_opening_m": 0.0,
+          "west_p95_delta_H_CT01_m": 0.084,
+          "hoa_thinh_p95_delta_H_CT01_m": 0.127
+        },
+        {
+          "design_id": "P-02",
+          "seg_alphas": [
+            0.09,
+            0.19,
+            0.12,
+            0.069
+          ],
+          "equivalent_added_opening_m": 2576.6,
+          "west_p95_delta_H_CT01_m": 0.061,
+          "hoa_thinh_p95_delta_H_CT01_m": 0.125
+        },
+        {
+          "design_id": "P-03",
+          "seg_alphas": [
+            0.075,
+            0.177,
+            0.134,
+            0.087
+          ],
+          "equivalent_added_opening_m": 2815.9,
+          "west_p95_delta_H_CT01_m": 0.061,
+          "hoa_thinh_p95_delta_H_CT01_m": 0.109
+        },
+        {
+          "design_id": "P-04",
+          "seg_alphas": [
+            0.179,
+            0.098,
+            0.119,
+            0.099
+          ],
+          "equivalent_added_opening_m": 4291.4,
+          "west_p95_delta_H_CT01_m": 0.045,
+          "hoa_thinh_p95_delta_H_CT01_m": 0.098
+        },
+        {
+          "design_id": "P-05",
+          "seg_alphas": [
+            0.228,
+            0.354,
+            0.195,
+            0.077
+          ],
+          "equivalent_added_opening_m": 7686.5,
+          "west_p95_delta_H_CT01_m": 0.055,
+          "hoa_thinh_p95_delta_H_CT01_m": 0.122
+        },
+        {
+          "design_id": "P-06",
+          "seg_alphas": [
+            0.284,
+            0.345,
+            0.298,
+            0.096
+          ],
+          "equivalent_added_opening_m": 10603.0,
+          "west_p95_delta_H_CT01_m": 0.046,
+          "hoa_thinh_p95_delta_H_CT01_m": 0.103
+        },
+        {
+          "design_id": "P-07",
+          "seg_alphas": [
+            0.291,
+            0.093,
+            0.29,
+            0.311
+          ],
+          "equivalent_added_opening_m": 13601.2,
+          "west_p95_delta_H_CT01_m": 0.011,
+          "hoa_thinh_p95_delta_H_CT01_m": 0.015
+        }
+      ],
+      "pareto_optimal_150m_front": [
+        {
+          "design_id": "P-01",
+          "seg_alphas": [
+            0.06,
+            0.06,
+            0.06,
+            0.06
+          ],
+          "equivalent_added_opening_m": 0.0,
+          "west_p95_delta_H_CT01_m": 0.084,
+          "hoa_thinh_p95_delta_H_CT01_m": 0.127
+        },
+        {
+          "design_id": "P-02",
+          "seg_alphas": [
+            0.09,
+            0.19,
+            0.12,
+            0.069
+          ],
+          "equivalent_added_opening_m": 2576.6,
+          "west_p95_delta_H_CT01_m": 0.061,
+          "hoa_thinh_p95_delta_H_CT01_m": 0.125
+        },
+        {
+          "design_id": "P-04",
+          "seg_alphas": [
+            0.179,
+            0.098,
+            0.119,
+            0.099
+          ],
+          "equivalent_added_opening_m": 4291.4,
+          "west_p95_delta_H_CT01_m": 0.045,
+          "hoa_thinh_p95_delta_H_CT01_m": 0.098
+        },
+        {
+          "design_id": "P-07",
+          "seg_alphas": [
+            0.291,
+            0.093,
+            0.29,
+            0.311
+          ],
+          "equivalent_added_opening_m": 13601.2,
+          "west_p95_delta_H_CT01_m": 0.011,
+          "hoa_thinh_p95_delta_H_CT01_m": 0.015
+        }
+      ]
+    },
+    "total_elapsed_s": 1142.31
+  },
+  "hydro_meteo": {
+    "flood_2020_nov": {
+      "dates": [
+        "2020-11-05",
+        "2020-11-06",
+        "2020-11-07",
+        "2020-11-08",
+        "2020-11-09",
+        "2020-11-10",
+        "2020-11-11",
+        "2020-11-12",
+        "2020-11-13",
+        "2020-11-14",
+        "2020-11-15",
+        "2020-11-16",
+        "2020-11-17",
+        "2020-11-18",
+        "2020-11-19",
+        "2020-11-20"
+      ],
+      "rain_upstream_cung_son_mm": [
+        4.3,
+        10.9,
+        4.1,
+        1.2,
+        37.7,
+        172.5,
+        7.1,
+        6.6,
+        0.0,
+        0.0,
+        0.3,
+        4.9,
+        0.9,
+        0.3,
+        0.8,
+        0.1
+      ],
+      "rain_downstream_tuy_hoa_mm": [
+        6.3,
+        7.0,
+        6.3,
+        5.4,
+        52.9,
+        166.6,
+        13.2,
+        12.9,
+        0.1,
+        0.0,
+        0.6,
+        7.5,
+        3.1,
+        1.9,
+        1.0,
+        1.5
+      ],
+      "glofas_daily_discharge_m3s": [
+        817.47,
+        911.01,
+        900.57,
+        861.98,
+        969.51,
+        1689.44,
+        2207.01,
+        1957.85,
+        1697.24,
+        1484.94,
+        1335.6,
+        1232.11,
+        1115.86,
+        1005.93,
+        902.65,
+        808.1
+      ],
+      "glofas_downstream_tuy_hoa_m3s": [
+        863.97,
+        940.89,
+        947.42,
+        908.91,
+        1050.96,
+        1736.8,
+        2300.44,
+        2132.05,
+        1831.31,
+        1609.65,
+        1437.8,
+        1323.34,
+        1204.04,
+        1085.43,
+        973.99,
+        873.98
+      ],
+      "max_daily_rain_downstream_mm": 166.6,
+      "cumulative_rain_downstream_mm": 286.3
+    },
+    "flood_2021_nov": {
+      "dates": [
+        "2021-11-24",
+        "2021-11-25",
+        "2021-11-26",
+        "2021-11-27",
+        "2021-11-28",
+        "2021-11-29",
+        "2021-11-30",
+        "2021-12-01",
+        "2021-12-02",
+        "2021-12-03",
+        "2021-12-04",
+        "2021-12-05"
+      ],
+      "rain_upstream_cung_son_mm": [
+        7.4,
+        1.5,
+        2.2,
+        53.6,
+        36.9,
+        38.8,
+        43.4,
+        0.3,
+        0.5,
+        0.3,
+        0.0,
+        0.5
+      ],
+      "rain_downstream_tuy_hoa_mm": [
+        13.6,
+        6.9,
+        6.4,
+        66.7,
+        44.5,
+        49.7,
+        43.4,
+        5.4,
+        4.1,
+        2.6,
+        0.1,
+        2.3
+      ],
+      "glofas_daily_discharge_m3s": [
+        733.51,
+        671.98,
+        585.14,
+        768.13,
+        1323.34,
+        1523.05,
+        1628.3,
+        1852.53,
+        1516.05,
+        1284.29,
+        1131.4,
+        1005.93
+      ],
+      "glofas_downstream_tuy_hoa_m3s": [
+        811.83,
+        761.08,
+        676.64,
+        852.1,
+        1408.29,
+        1673.94,
+        1806.17,
+        2017.37,
+        1724.84,
+        1444.44,
+        1275.44,
+        1139.25
+      ],
+      "max_daily_rain_downstream_mm": 66.7,
+      "cumulative_rain_downstream_mm": 245.7
+    },
+    "flood_2025_nov": {
+      "window": [
+        "2025-11-12",
+        "2025-11-25"
+      ],
+      "stations": {
+        "Song_Ba_Ha_Dam": {
+          "lat": 13.025,
+          "lon": 108.905,
+          "dates": [
+            "2025-11-12",
+            "2025-11-13",
+            "2025-11-14",
+            "2025-11-15",
+            "2025-11-16",
+            "2025-11-17",
+            "2025-11-18",
+            "2025-11-19",
+            "2025-11-20",
+            "2025-11-21",
+            "2025-11-22",
+            "2025-11-23",
+            "2025-11-24",
+            "2025-11-25"
+          ],
+          "precipitation_sum_mm": [
+            0.9,
+            0.6,
+            0.2,
+            1.9,
+            38.7,
+            36.9,
+            38.0,
+            48.4,
+            44.1,
+            33.4,
+            24.2,
+            9.1,
+            3.6,
+            0.4
+          ],
+          "rain_sum_mm": [
+            0.9,
+            0.6,
+            0.2,
+            1.9,
+            38.7,
+            36.9,
+            38.0,
+            48.4,
+            44.1,
+            33.4,
+            24.2,
+            9.1,
+            3.6,
+            0.4
+          ],
+          "wind_speed_10m_max_kmh": [
+            14.0,
+            15.6,
+            17.0,
+            17.8,
+            19.1,
+            18.8,
+            18.8,
+            27.6,
+            23.5,
+            18.9,
+            15.3,
+            16.8,
+            20.3,
+            23.0
+          ],
+          "cumulative_precip_mm": 280.4,
+          "max_daily_precip_mm": 48.4,
+          "peak_date": "2025-11-19"
+        },
+        "Cung_Son": {
+          "lat": 13.048,
+          "lon": 109.054,
+          "dates": [
+            "2025-11-12",
+            "2025-11-13",
+            "2025-11-14",
+            "2025-11-15",
+            "2025-11-16",
+            "2025-11-17",
+            "2025-11-18",
+            "2025-11-19",
+            "2025-11-20",
+            "2025-11-21",
+            "2025-11-22",
+            "2025-11-23",
+            "2025-11-24",
+            "2025-11-25"
+          ],
+          "precipitation_sum_mm": [
+            0.3,
+            0.4,
+            0.0,
+            2.6,
+            43.8,
+            30.4,
+            51.0,
+            50.5,
+            39.2,
+            33.8,
+            38.3,
+            12.7,
+            3.3,
+            2.0
+          ],
+          "rain_sum_mm": [
+            0.3,
+            0.4,
+            0.0,
+            2.6,
+            43.8,
+            30.4,
+            51.0,
+            50.5,
+            39.2,
+            33.8,
+            38.3,
+            12.7,
+            3.3,
+            2.0
+          ],
+          "wind_speed_10m_max_kmh": [
+            19.3,
+            19.5,
+            20.0,
+            19.7,
+            18.1,
+            14.9,
+            21.6,
+            33.3,
+            29.1,
+            26.7,
+            18.8,
+            18.4,
+            24.2,
+            25.4
+          ],
+          "cumulative_precip_mm": 308.3,
+          "max_daily_precip_mm": 51.0,
+          "peak_date": "2025-11-18"
+        },
+        "Hoa_Thinh": {
+          "lat": 12.946,
+          "lon": 109.205,
+          "dates": [
+            "2025-11-12",
+            "2025-11-13",
+            "2025-11-14",
+            "2025-11-15",
+            "2025-11-16",
+            "2025-11-17",
+            "2025-11-18",
+            "2025-11-19",
+            "2025-11-20",
+            "2025-11-21",
+            "2025-11-22",
+            "2025-11-23",
+            "2025-11-24",
+            "2025-11-25"
+          ],
+          "precipitation_sum_mm": [
+            3.9,
+            5.5,
+            2.9,
+            6.6,
+            71.6,
+            48.6,
+            48.1,
+            97.1,
+            74.2,
+            46.9,
+            37.5,
+            23.4,
+            13.1,
+            8.9
+          ],
+          "rain_sum_mm": [
+            3.9,
+            5.5,
+            2.9,
+            6.6,
+            71.6,
+            48.6,
+            48.1,
+            97.1,
+            74.2,
+            46.9,
+            37.5,
+            23.4,
+            13.1,
+            8.9
+          ],
+          "wind_speed_10m_max_kmh": [
+            18.7,
+            21.3,
+            19.8,
+            20.6,
+            16.1,
+            11.0,
+            21.0,
+            29.9,
+            25.0,
+            20.1,
+            19.8,
+            16.2,
+            20.7,
+            25.0
+          ],
+          "cumulative_precip_mm": 488.3,
+          "max_daily_precip_mm": 97.1,
+          "peak_date": "2025-11-19"
+        },
+        "Tuy_Hoa": {
+          "lat": 13.095,
+          "lon": 109.305,
+          "dates": [
+            "2025-11-12",
+            "2025-11-13",
+            "2025-11-14",
+            "2025-11-15",
+            "2025-11-16",
+            "2025-11-17",
+            "2025-11-18",
+            "2025-11-19",
+            "2025-11-20",
+            "2025-11-21",
+            "2025-11-22",
+            "2025-11-23",
+            "2025-11-24",
+            "2025-11-25"
+          ],
+          "precipitation_sum_mm": [
+            0.8,
+            0.5,
+            0.7,
+            6.0,
+            43.8,
+            43.1,
+            50.0,
+            84.0,
+            56.0,
+            32.5,
+            24.8,
+            16.2,
+            9.6,
+            5.1
+          ],
+          "rain_sum_mm": [
+            0.8,
+            0.5,
+            0.7,
+            6.0,
+            43.8,
+            43.1,
+            50.0,
+            84.0,
+            56.0,
+            32.5,
+            24.8,
+            16.2,
+            9.6,
+            5.1
+          ],
+          "wind_speed_10m_max_kmh": [
+            25.2,
+            28.0,
+            28.9,
+            28.1,
+            23.3,
+            14.8,
+            27.2,
+            39.5,
+            39.1,
+            33.1,
+            27.7,
+            24.2,
+            29.4,
+            37.6
+          ],
+          "cumulative_precip_mm": 373.1,
+          "max_daily_precip_mm": 84.0,
+          "peak_date": "2025-11-19"
+        }
+      },
+      "glofas_cung_son_m3s": [
+        1647.16,
+        1474.71,
+        1332.52,
+        1190.24,
+        1105.62,
+        1192.99,
+        1134.01,
+        1344.86,
+        2031.36,
+        2850.02,
+        2436.81,
+        2040.74,
+        1639.59,
+        1366.73
+      ]
+    },
+    "flood_2026_nov": {
+      "window": [
+        "2026-11-08",
+        "2026-11-16"
+      ],
+      "stations": {
+        "Song_Ba_Ha_Dam": {
+          "lat": 13.025,
+          "lon": 108.905,
+          "dates": [
+            "2026-11-08",
+            "2026-11-09",
+            "2026-11-10",
+            "2026-11-11",
+            "2026-11-12",
+            "2026-11-13",
+            "2026-11-14",
+            "2026-11-15",
+            "2026-11-16"
+          ],
+          "precipitation_sum_mm": [
+            6.2,
+            23.4,
+            30.5,
+            33.6,
+            12.2,
+            2.4,
+            1.3,
+            1.5,
+            0.2
+          ],
+          "rain_sum_mm": [
+            6.2,
+            23.4,
+            30.5,
+            33.6,
+            12.2,
+            2.4,
+            1.3,
+            1.5,
+            0.2
+          ],
+          "wind_speed_10m_max_kmh": [
+            20.7,
+            15.7,
+            22.0,
+            20.6,
+            11.7,
+            15.4,
+            14.5,
+            13.7,
+            14.1
+          ],
+          "cumulative_precip_mm": 111.3,
+          "max_daily_precip_mm": 33.6,
+          "peak_date": "2026-11-11"
+        },
+        "Cung_Son": {
+          "lat": 13.048,
+          "lon": 109.054,
+          "dates": [
+            "2026-11-08",
+            "2026-11-09",
+            "2026-11-10",
+            "2026-11-11",
+            "2026-11-12",
+            "2026-11-13",
+            "2026-11-14",
+            "2026-11-15",
+            "2026-11-16"
+          ],
+          "precipitation_sum_mm": [
+            6.5,
+            30.4,
+            42.1,
+            42.6,
+            20.2,
+            3.8,
+            0.6,
+            0.9,
+            0.2
+          ],
+          "rain_sum_mm": [
+            6.5,
+            30.4,
+            42.1,
+            42.6,
+            20.2,
+            3.8,
+            0.6,
+            0.9,
+            0.2
+          ],
+          "wind_speed_10m_max_kmh": [
+            20.8,
+            15.6,
+            23.0,
+            20.9,
+            11.8,
+            15.7,
+            15.2,
+            14.1,
+            14.7
+          ],
+          "cumulative_precip_mm": 147.3,
+          "max_daily_precip_mm": 42.6,
+          "peak_date": "2026-11-11"
+        },
+        "Hoa_Thinh": {
+          "lat": 12.946,
+          "lon": 109.205,
+          "dates": [
+            "2026-11-08",
+            "2026-11-09",
+            "2026-11-10",
+            "2026-11-11",
+            "2026-11-12",
+            "2026-11-13",
+            "2026-11-14",
+            "2026-11-15",
+            "2026-11-16"
+          ],
+          "precipitation_sum_mm": [
+            10.6,
+            49.1,
+            63.8,
+            73.9,
+            36.4,
+            5.0,
+            1.3,
+            1.2,
+            0.0
+          ],
+          "rain_sum_mm": [
+            10.6,
+            49.1,
+            63.8,
+            73.9,
+            36.4,
+            5.0,
+            1.3,
+            1.2,
+            0.0
+          ],
+          "wind_speed_10m_max_kmh": [
+            15.9,
+            11.7,
+            18.2,
+            17.8,
+            6.4,
+            12.6,
+            14.2,
+            12.3,
+            13.1
+          ],
+          "cumulative_precip_mm": 241.3,
+          "max_daily_precip_mm": 73.9,
+          "peak_date": "2026-11-11"
+        },
+        "Tuy_Hoa": {
+          "lat": 13.095,
+          "lon": 109.305,
+          "dates": [
+            "2026-11-08",
+            "2026-11-09",
+            "2026-11-10",
+            "2026-11-11",
+            "2026-11-12",
+            "2026-11-13",
+            "2026-11-14",
+            "2026-11-15",
+            "2026-11-16"
+          ],
+          "precipitation_sum_mm": [
+            6.9,
+            36.4,
+            66.8,
+            51.8,
+            35.7,
+            4.8,
+            0.5,
+            0.5,
+            0.2
+          ],
+          "rain_sum_mm": [
+            6.9,
+            36.4,
+            66.8,
+            51.8,
+            35.7,
+            4.8,
+            0.5,
+            0.5,
+            0.2
+          ],
+          "wind_speed_10m_max_kmh": [
+            20.0,
+            24.5,
+            24.8,
+            24.8,
+            10.3,
+            11.2,
+            16.7,
+            11.8,
+            12.6
+          ],
+          "cumulative_precip_mm": 203.6,
+          "max_daily_precip_mm": 66.8,
+          "peak_date": "2026-11-10"
+        }
+      },
+      "glofas_cung_son_m3s": [
+        159.69,
+        164.58,
+        196.7,
+        330.89,
+        362.92,
+        547.28,
+        383.59,
+        343.35,
+        288.73
+      ]
+    },
+    "verified_operational_milestones": {
+      "nov_2025_superflood": {
+        "peak_date_ict": "2025-11-19",
+        "sbh_inflow_1000_ict_m3s": ">11,000",
+        "sbh_inflow_peak_1600_1715_ict_m3s": "16,120-16,160",
+        "sbh_spillway_12_gates_peak_m3s": 16100.0,
+        "sbh_spillway_20251120_0415_ict_m3s": 13400.0,
+        "cung_son_stage_m": "40.30-40.90 (>0.4 to >1.0 m above 1993 record)",
+        "phu_lam_stage_m": "5.30-5.50 (0.10 to 0.29 m above 1993 record)",
+        "hoa_thinh_houses_submerged_to_roof": ">4,800",
+        "s1a_sar_overpass_utc": "2025-11-20T22:36:36Z",
+        "s1a_sar_overpass_ict": "2025-11-21 05:36:36 ICT (~36.5 h post-peak)"
+      },
+      "nov_2026_moderate_event_and_slope_damage": {
+        "event_dates_ict": "2026-11-11 to 2026-11-13",
+        "sbh_release_20261112_m3s": "1,372-1,840",
+        "ct01_landslide_chainage_km": [
+          "Km1287+750-850",
+          "Km1288+170-240 (O Loan)"
+        ],
+        "ct01_bridge_cone_scour": "Cau Suoi Mang Km1285+260"
+      }
+    }
+  },
+  "nov2025_satellite_catalog": {
+    "study_area_bbox_wgs84": [
+      108.95,
+      12.88,
+      109.42,
+      13.18
+    ],
+    "target_crs": "EPSG:32649",
+    "resolution_m": 30.0,
+    "grid_shape_hw": [
+      1120,
+      1708
+    ],
+    "sentinel1_nov2025_timeline": [
+      {
+        "date_ict": "2025-11-04 17:56:06 ICT",
+        "datetime_utc": "2025-11-04T10:56:06Z",
+        "orbit": "Ascending 55",
+        "stage": "Dry baseline (same-orbit Ascending 55)",
+        "items": [
+          "S1A_IW_GRDH_1SDV_20251104T105554_20251104T105619_061727_07B6CD"
+        ],
+        "valid_coverage_pct": 100.0,
+        "files": [
+          "vv_dry_20251104_asc_db.tif",
+          "vh_dry_20251104_asc_db.tif"
+        ]
+      },
+      {
+        "date_ict": "2025-11-15 05:35:55 ICT",
+        "datetime_utc": "2025-11-14T22:35:55Z",
+        "orbit": "Descending 120 (Sentinel-1C)",
+        "stage": "Pre-flood (4 days before Nov 19 peak)",
+        "items": [
+          "S1C_IW_GRDH_1SDV_20251114T223530_20251114T223555_005016_009EE2",
+          "S1C_IW_GRDH_1SDV_20251114T223555_20251114T223620_005016_009EE2"
+        ],
+        "valid_coverage_pct": 99.97,
+        "otsu_vv_db_proxy": 48.903,
+        "otsu_vh_db_proxy": 41.337,
+        "files": [
+          "vv_preflood_20251115_db.tif",
+          "vh_preflood_20251115_db.tif",
+          "flood_sar_20251115.tif"
+        ],
+        "flooded_pixels": 25487,
+        "flooded_area_km2": 22.94,
+        "west_ct01_0_4km_flooded_km2": 3.06,
+        "east_ct01_0_4km_flooded_km2": 5.21,
+        "west_ct01_0_4km_flood_rate_pct": 3.94,
+        "east_ct01_0_4km_flood_rate_pct": 5.09
+      },
+      {
+        "date_ict": "2025-11-16 17:56:06 ICT",
+        "datetime_utc": "2025-11-16T10:56:06Z",
+        "orbit": "Ascending 55 (Sentinel-1A)",
+        "stage": "Early flood onset (3 days before Nov 19 peak)",
+        "items": [
+          "S1A_IW_GRDH_1SDV_20251116T105554_20251116T105619_061902_07BD95"
+        ],
+        "valid_coverage_pct": 100.0,
+        "otsu_vv_db_proxy": 48.353,
+        "otsu_vh_db_proxy": 41.277,
+        "files": [
+          "vv_flood_20251116_db.tif",
+          "vh_flood_20251116_db.tif",
+          "flood_sar_20251116.tif"
+        ],
+        "flooded_pixels": 20704,
+        "flooded_area_km2": 18.63,
+        "west_ct01_0_4km_flooded_km2": 3.1,
+        "east_ct01_0_4km_flooded_km2": 3.94,
+        "west_ct01_0_4km_flood_rate_pct": 3.98,
+        "east_ct01_0_4km_flood_rate_pct": 3.85
+      },
+      {
+        "date_ict": "2025-11-21 05:36:36 ICT",
+        "datetime_utc": "2025-11-20T22:36:36Z",
+        "orbit": "Descending 120 (Sentinel-1A)",
+        "stage": "Peak / Super-flood overpass (~36.5 h post 16,100 m3/s peak)",
+        "items": [
+          "S1A_IW_GRDH_1SDV_20251120T223636_20251120T223704_061967_07C021"
+        ],
+        "valid_coverage_pct": 100.0,
+        "files": [
+          "vv_flood_20251121_db.tif",
+          "vh_flood_20251121_db.tif",
+          "flood_sar_20251121.tif",
+          "sar_vv_drop_20251121_vs_20251115_db.tif"
+        ],
+        "flooded_pixels": 76026,
+        "flooded_area_km2": 68.42,
+        "west_ct01_0_4km_flooded_km2": 11.95,
+        "east_ct01_0_4km_flooded_km2": 13.66,
+        "west_ct01_0_4km_flood_rate_pct": 15.38,
+        "east_ct01_0_4km_flood_rate_pct": 13.34
+      },
+      {
+        "date_ict": "2025-11-28 17:56:05 ICT",
+        "datetime_utc": "2025-11-28T10:56:05Z",
+        "orbit": "Ascending 55 (Sentinel-1A)",
+        "stage": "Post-flood recession / prolonged ponding (9 days after peak)",
+        "items": [
+          "S1A_IW_GRDH_1SDV_20251128T105553_20251128T105618_062077_07C46D"
+        ],
+        "valid_coverage_pct": 100.0,
+        "otsu_vv_db_proxy": 46.857,
+        "otsu_vh_db_proxy": 40.264,
+        "files": [
+          "vv_recession_20251128_db.tif",
+          "vh_recession_20251128_db.tif",
+          "flood_sar_20251128.tif"
+        ],
+        "flooded_pixels": 52099,
+        "flooded_area_km2": 46.89,
+        "west_ct01_0_4km_flooded_km2": 9.31,
+        "east_ct01_0_4km_flooded_km2": 16.85,
+        "west_ct01_0_4km_flood_rate_pct": 11.99,
+        "east_ct01_0_4km_flood_rate_pct": 16.46
+      }
+    ],
+    "sentinel2_optical_cloud_cover_nov2025": [
+      {
+        "id": "S2C_MSIL2A_20251112T031501_R075_T49PCQ_20251112T062113",
+        "datetime_utc": "2025-11-12T03:15:01.024000Z",
+        "tile": "T49PCQ",
+        "cloud_cover_pct": 53.3
+      },
+      {
+        "id": "S2C_MSIL2A_20251112T031501_R075_T49PBQ_20251112T062113",
+        "datetime_utc": "2025-11-12T03:15:01.024000Z",
+        "tile": "T49PBQ",
+        "cloud_cover_pct": 81.06
+      },
+      {
+        "id": "S2B_MSIL2A_20251117T030919_R075_T49PCQ_20251117T060116",
+        "datetime_utc": "2025-11-17T03:09:19.024000Z",
+        "tile": "T49PCQ",
+        "cloud_cover_pct": 99.87
+      },
+      {
+        "id": "S2B_MSIL2A_20251117T030919_R075_T49PBQ_20251117T060116",
+        "datetime_utc": "2025-11-17T03:09:19.024000Z",
+        "tile": "T49PBQ",
+        "cloud_cover_pct": 99.97
+      },
+      {
+        "id": "S2C_MSIL2A_20251122T031501_R075_T49PCQ_20251122T062010",
+        "datetime_utc": "2025-11-22T03:15:01.025000Z",
+        "tile": "T49PCQ",
+        "cloud_cover_pct": 99.44
+      },
+      {
+        "id": "S2C_MSIL2A_20251122T031501_R075_T49PBQ_20251122T062010",
+        "datetime_utc": "2025-11-22T03:15:01.025000Z",
+        "tile": "T49PBQ",
+        "cloud_cover_pct": 99.94
+      },
+      {
+        "id": "S2A_MSIL2A_20251124T031151_R075_T49PCQ_20251124T062318",
+        "datetime_utc": "2025-11-24T03:11:51.024000Z",
+        "tile": "T49PCQ",
+        "cloud_cover_pct": 65.82
+      },
+      {
+        "id": "S2A_MSIL2A_20251124T031151_R075_T49PBQ_20251124T062318",
+        "datetime_utc": "2025-11-24T03:11:51.024000Z",
+        "tile": "T49PBQ",
+        "cloud_cover_pct": 93.97
+      },
+      {
+        "id": "S2B_MSIL2A_20251127T030949_R075_T49PCQ_20251127T050633",
+        "datetime_utc": "2025-11-27T03:09:49.024000Z",
+        "tile": "T49PCQ",
+        "cloud_cover_pct": 100.0
+      },
+      {
+        "id": "S2B_MSIL2A_20251127T030949_R075_T49PBQ_20251127T050633",
+        "datetime_utc": "2025-11-27T03:09:49.024000Z",
+        "tile": "T49PBQ",
+        "cloud_cover_pct": 99.33
+      }
+    ],
+    "elapsed_s": 175.08
+  },
+  "field_survey_records": []
+}

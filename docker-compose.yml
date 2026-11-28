@@ -1,0 +1,25 @@
+services:
+  baha-floodguard:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: baha-floodguard-prod
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env.example
+    environment:
+      BAHA_ENV: production
+      BAHA_ENABLE_AUTO_SYNC: "false"
+      BAHA_OPS_DB_PATH: /app/backend/data/operational/floodguard_ops.db
+    volumes:
+      - floodguard_ops_data:/app/backend/data/operational
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  floodguard_ops_data:

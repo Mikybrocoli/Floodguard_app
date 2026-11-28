@@ -1,0 +1,80 @@
+"""Main FastAPI Production application entry point with SPA serving, GZip, security headers, and Auto-Sync."""
+
+import asyncio
+from contextlib import asynccontextmanager
+import time
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from app.api.routes import router as flood_router
+from app.core.config import APP_TITLE, APP_VERSION, CORS_ORIGINS, FRONTEND_DIST_DIR, TILES_DIR
+from app.models.auto_sync import watch_research_files_loop
+from app.models.surrogate_engine import get_engine
+from app.services import ops_db
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    ops_db.init_db()
+    get_engine()
+    stop_event = asyncio.Event()
+    watcher_task = asyncio.create_task(watch_research_files_loop(stop_event, interval_s=3.0))
+    try:
+        yield
+    finally:
+        stop_event.set()
+        await watcher_task
+
+
+app = FastAPI(title=APP_TITLE, version=APP_VERSION, lifespan=lifespan)
+
+app.add_middleware(GZipMiddleware, minimum_size=1000)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=CORS_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "OPTIONS"],
+    allow_headers=["*"],
+)
+
+
+@app.middleware("http")
+async def add_security_and_timing_headers(request: Request, call_next):
+    t0 = time.perf_counter()
+    response = await call_next(request)
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    response.headers["X-Process-Time-Ms"] = f"{elapsed_ms:.2f}"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "SAMEORIGIN"
+    if request.url.path.startswith("/static/tiles/"):
+        response.headers.setdefault("Cache-Control", "public, max-age=3600")
+    return response
+
+
+@app.exception_handler(Exception)
+async def global_exception_handler(_request: Request, exc: Exception):
+    return JSONResponse(status_code=500, content={"detail": f"Internal server error: {type(exc).__name__}"})
+
+
+app.include_router(flood_router)
+app.mount("/static/tiles", StaticFiles(directory=str(TILES_DIR)), name="sar_tiles")
+
+# Unified single-origin Production SPA serving when frontend/dist is built
+if FRONTEND_DIST_DIR.exists() and (FRONTEND_DIST_DIR / "index.html").exists():
+    assets_dir = FRONTEND_DIST_DIR / "assets"
+    if assets_dir.exists():
+        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="frontend_assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def serve_spa(full_path: str):
+        if full_path.startswith("api/") or full_path == "api" or full_path.startswith("static/"):
+            raise HTTPException(status_code=404, detail="Not found")
+        candidate = (FRONTEND_DIST_DIR / full_path).resolve()
+        dist_root = FRONTEND_DIST_DIR.resolve()
+        if full_path and candidate.is_file() and dist_root in candidate.parents:
+            return FileResponse(candidate)
+        return FileResponse(dist_root / "index.html")

@@ -1,0 +1,361 @@
+export type InfraState = "S0" | "S1" | "S2";
+export type BaselineState = "S0" | "S1";
+export type EngineMode = "fast_lgbm" | "lsg_hybrid";
+export type OverlayMode =
+  | "depth"
+  | "delta_h"
+  | "duration"
+  | "nested_30m_hotspot"
+  | "sar_20251121"
+  | "sar_20251128"
+  | "sar_20251116"
+  | "sar_20251115"
+  | "sar_20211130"
+  | "sar_20201111";
+export type BasemapMode = "dark" | "satellite" | "topo";
+
+export interface PresetScenario {
+  id: string;
+  name: string;
+  subtitle: string;
+  discharge_rate: number;
+  rainfall_24h: number;
+  tide_level: number;
+  infra_state: InfraState;
+  compare_baseline: BaselineState;
+  badge: string;
+}
+
+export interface SarOverlayMeta {
+  id:
+    | "sar_20251121"
+    | "sar_20251128"
+    | "sar_20251116"
+    | "sar_20251115"
+    | "sar_20211130"
+    | "sar_20201111";
+  label: string;
+  url: string;
+  date_ict: string;
+  area_km2: number;
+}
+
+export interface Hotspot30mMeta {
+  id: "nested_30m_hotspot";
+  label: string;
+  url: string;
+  p95_delta_h_m: number;
+  p99_delta_h_m: number;
+  max_delta_h_m: number;
+  center_checkpoint: string;
+}
+
+export interface KeyLocation {
+  id: string;
+  name: string;
+  lat: number;
+  lon: number;
+  zoom: number;
+  category: string;
+}
+
+export interface DidRow {
+  elevation_band_m: string;
+  gap_pre_pp: number;
+  gap_post2025_pp: number;
+  did_pp: number;
+  did_p_value: number;
+  west_pre_pct: number;
+  east_pre_pct: number;
+  west_post2025_pct: number;
+  east_post2025_pct: number;
+}
+
+export interface GapARow {
+  culvert_alpha: number;
+  regime_label: string;
+  west_mean_delta_H_CT01_m?: number;
+  west_p95_delta_H_CT01_m: number;
+  hoa_thinh_p95_delta_H_CT01_m: number;
+  west_p95_extra_stagnation_h: number;
+  lateral_thrust_p95_kN_per_m: number;
+}
+
+export interface ParetoDesign {
+  design_id: string;
+  seg_alphas: number[];
+  equivalent_added_opening_m: number;
+  west_p95_delta_H_CT01_m: number;
+  hoa_thinh_p95_delta_H_CT01_m: number;
+}
+
+export interface MultitemporalSarRow {
+  date_ict: string;
+  orbit: string;
+  stage: string;
+  flooded_area_km2: number;
+  west_ct01_0_4km_flooded_km2: number;
+  east_ct01_0_4km_flooded_km2: number;
+}
+
+export interface MetadataResponse {
+  presets: PresetScenario[];
+  sar_overlays: SarOverlayMeta[];
+  hotspot_30m_meta: Hotspot30mMeta;
+  key_locations: KeyLocation[];
+  mesh_corners_lonlat: number[][];
+  sar_corners_lonlat: number[][];
+  patch30_corners_lonlat: number[][];
+  did_stratification: DidRow[];
+  subbasin_areas: Record<string, Record<string, number>>;
+  nov2025_multitemporal_sar: MultitemporalSarRow[];
+  ct01_radar_construction: {
+    ct01_corridor_pixels: number;
+    net_embankment_backscatter_shift_db: number;
+    p_value: number;
+  };
+  gap_a_culvert_sensitivity: GapARow[];
+  gap_c_nested_30m: {
+    p95_delta_H_CT01_30m_m: number;
+    p99_delta_H_CT01_30m_m: number;
+    max_delta_H_CT01_30m_m: number;
+    p95_delta_H_CT01_150m_same_zone_m: number;
+    local_sar_csi_30m?: number;
+    local_sar_csi_150m?: number;
+  };
+  gap_d_ood_superflood?: {
+    n_train_pre2025_scenarios: number;
+    n_test_superflood_scenarios: number;
+    Pure_LightGBM: Record<string, number>;
+    LSG_Physics_Guided_LightGBM: Record<string, number>;
+    exact_nov2025_Q16100_S2_check?: Record<string, Record<string, number>>;
+  };
+  gap_e_pareto_front: {
+    segment_names: string[];
+    pareto_optimal_150m_front: ParetoDesign[];
+    all_verified_150m_designs: ParetoDesign[];
+  };
+  surrogate_benchmark: Record<string, Record<string, number>>;
+  duration_benchmark: Record<string, number>;
+  lsg_available?: boolean;
+}
+
+export interface ShapFeature {
+  feature: string;
+  mean_abs_shap_logodds: number;
+  importance_pct: number;
+}
+
+export interface ShapExplainResponse {
+  era_2021_pre_ct01: {
+    ranking: ShapFeature[];
+    grouped_pct: {
+      natural_hydro_topographic_pct: number;
+      transport_infrastructure_and_culverts_pct: number;
+    };
+    cv_xgb: Record<string, number>;
+  };
+  era_2025_post_ct01: {
+    ranking: ShapFeature[];
+    grouped_pct: {
+      natural_hydro_topographic_pct: number;
+      transport_infrastructure_and_culverts_pct: number;
+    };
+    cv_xgb: Record<string, number>;
+    cross_era_transfer: Record<string, Record<string, number>>;
+  };
+}
+
+export interface CrossSectionPoint {
+  easting_km: number;
+  lon: number;
+  signed_dist_km: number;
+  ground_m: number;
+  stage_base_m: number;
+  stage_active_m: number;
+  delta_h_m: number;
+  is_ct01: boolean;
+  is_ql1a: boolean;
+}
+
+export interface CrossSectionResponse {
+  latitude_deg: number;
+  infra_state: string;
+  compare_baseline: string;
+  max_delta_h_m: number;
+  points: CrossSectionPoint[];
+}
+
+export interface CorridorSegmentStatus {
+  segment_name: string;
+  status: "SAFE" | "CAUTION" | "IMPASSABLE";
+  max_depth_m: number;
+  mean_depth_m: number;
+  impassable_pct: number;
+  caution_pct: number;
+}
+
+export interface PredictFloodRequest {
+  discharge_rate: number;
+  rainfall_24h: number;
+  tide_level: number;
+  infra_state: InfraState;
+  compare_baseline: BaselineState;
+  cross_section_lat: number;
+  engine_mode: EngineMode;
+  culvert_alpha: number;
+  retrofit_design_id?: string | null;
+}
+
+export interface SyncStatus {
+  data_version: number;
+  last_synced_at: string;
+  is_rebuilding: boolean;
+  watched_files_count: number;
+  last_changed_files: string[];
+  last_sync_mode: string;
+}
+
+export interface PredictFloodResponse {
+  inference_time_ms: number;
+  speedup_vs_physics: number;
+  engine_mode_used: string;
+  effective_culvert_alpha: number;
+  active_retrofit_design?: string | null;
+  infra_state: string;
+  compare_baseline: string;
+  max_flood_depth_m: number;
+  inundated_area_km2: number;
+  baseline_inundated_area_km2: number;
+  backwater_delta_H_mean_m: number;
+  backwater_delta_H_p95_m: number;
+  backwater_delta_H_max_m: number;
+  hoa_thinh_p95_delta_H_m: number;
+  stagnation_p95_hours: number;
+  extra_stagnation_p95_hours: number;
+  lateral_thrust_p95_kn_m: number;
+  road_safe_pct: number;
+  road_caution_pct: number;
+  road_impassable_pct: number;
+  alert_level: "LEVEL_1_NORMAL" | "LEVEL_2_WATCH" | "LEVEL_3_WARNING" | "LEVEL_4_EMERGENCY";
+  alert_label_vi: string;
+  recommended_actions: string[];
+  estimated_exposed_households: number;
+  cut_off_segments: CorridorSegmentStatus[];
+  flooded_road_geojson: GeoJSON.FeatureCollection;
+  depth_overlay_data_url: string;
+  delta_h_overlay_data_url: string;
+  duration_overlay_data_url: string;
+  mesh_corners_lonlat: number[][];
+  cross_section: CrossSectionResponse;
+}
+
+export interface PointInspectResponse {
+  latitude_deg: number;
+  longitude_deg: number;
+  in_domain: boolean;
+  in_active_floodplain: boolean;
+  ground_elev_m: number;
+  flood_depth_m: number;
+  baseline_depth_m: number;
+  water_surface_elev_m: number;
+  delta_h_m: number;
+  duration_hours: number;
+  extra_duration_hours: number;
+  signed_dist_ct01_km: number;
+  side_of_ct01: "WEST_UPSTREAM" | "EAST_DOWNSTREAM" | "CORRIDOR";
+  risk_tier: "SAFE" | "CAUTION" | "HIGH" | "EXTREME";
+  advisory_vi: string;
+  nested_30m_available: boolean;
+  nested_30m_delta_h_m?: number | null;
+  nested_30m_dem_m?: number | null;
+}
+
+export interface LiveStationWeather {
+  id: string;
+  name: string;
+  lat: number;
+  lon: number;
+  rain_last_24h_mm: number;
+  rain_next_24h_mm: number;
+  wind_max_kmh: number;
+}
+
+export interface LiveConditionsResponse {
+  source_mode: "live_open_meteo" | "offline_fallback";
+  fetched_at: string;
+  provider: string;
+  glofas_cung_son_m3s: number;
+  glofas_tuy_hoa_m3s: number;
+  stations: LiveStationWeather[];
+  suggested_inputs: {
+    discharge_rate: number;
+    rainfall_24h: number;
+    tide_level: number;
+  };
+}
+
+export interface FieldSurveyRecord {
+  checkpoint_id: string;
+  corridor_zone: string;
+  latitude_deg: number;
+  longitude_deg: number;
+  dem_elev_m: number;
+  modeled_delta_h_m: number;
+  modeled_extra_duration_h: number;
+  observed_chainage_km: string;
+  structure_type: string;
+  aperture_width_m: number | null;
+  aperture_height_m: number | null;
+  barrel_count: number | null;
+  invert_elev_m: number | null;
+  debris_blockage_pct: number | null;
+  west_hwm_m: number | null;
+  east_hwm_m: number | null;
+  observed_delta_h_m: number | null;
+  resident_duration_h: number | null;
+  surveyor_name: string;
+  notes: string;
+  survey_status: "PENDING" | "VERIFIED";
+  updated_at: string;
+}
+
+export interface FloodIncident {
+  id: number;
+  created_at: string;
+  location_name: string;
+  latitude_deg: number;
+  longitude_deg: number;
+  category: "FLOOD_DEPTH" | "CULVERT_CLOGGING" | "ROAD_CUTOFF" | "SLOPE_EMBANKMENT_DAMAGE";
+  severity: "INFO" | "WARNING" | "CRITICAL";
+  measured_depth_m: number | null;
+  reporter_name: string;
+  description: string;
+  status: "OPEN" | "VERIFIED" | "RESOLVED";
+}
+
+export interface OperationalBulletin {
+  id: number;
+  created_at: string;
+  author: string;
+  alert_level: string;
+  title: string;
+  message: string;
+  discharge_rate: number;
+  rainfall_24h: number;
+  tide_level: number;
+  infra_state: string;
+  culvert_alpha: number;
+  inundated_area_km2: number;
+  west_p95_delta_h_m: number;
+  road_impassable_pct: number;
+  is_active: boolean;
+}
+
+export interface OpsSummary {
+  total_field_checkpoints: number;
+  verified_field_checkpoints: number;
+  open_incidents_count: number;
+  total_incidents_count: number;
+  active_bulletin: OperationalBulletin | null;
+}

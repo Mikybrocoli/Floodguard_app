@@ -1,0 +1,9 @@
+frontend/node_modules
+frontend/dist
+backend/**/__pycache__
+backend/.pytest_cache
+backend/data/operational/*.db
+backend/data/operational/*.db-wal
+backend/data/operational/*.db-shm
+.git
+.env
