@@ -41,6 +41,7 @@ interface Props {
   hotspot30mMeta?: Hotspot30mMeta;
   keyLocations: KeyLocation[];
   liveConditions: LiveConditionsResponse | null;
+  autoLiveMode: boolean;
   fieldCalibration?: FieldCalibrationProfile | null;
   activePresetId: string | null;
   dischargeRate: number;
@@ -70,6 +71,7 @@ interface Props {
   onOpenHistory: () => void;
   onSelectPreset: (p: PresetScenario) => void;
   onApplyLiveConditions: (stationId: string) => void;
+  onToggleAutoLive: () => void;
   onRefreshLive?: () => void;
   onJumpLocation: (loc: KeyLocation) => void;
   onToggle4ZoneRain: () => void;
@@ -109,6 +111,7 @@ export function ScenarioControlPanel({
   hotspot30mMeta,
   keyLocations,
   liveConditions,
+  autoLiveMode,
   fieldCalibration,
   activePresetId,
   dischargeRate,
@@ -138,6 +141,7 @@ export function ScenarioControlPanel({
   onOpenHistory,
   onSelectPreset,
   onApplyLiveConditions,
+  onToggleAutoLive,
   onRefreshLive,
   onJumpLocation,
   onToggle4ZoneRain,
@@ -184,6 +188,51 @@ export function ScenarioControlPanel({
       <div key={activeGroup} className="panel-body">
         {activeGroup === "scenario" && (
           <>
+            {/* Compact Auto-Live Status Card */}
+            <div className="mb-3 rounded-lg border border-zinc-200/90 bg-zinc-50/80 p-2.5 text-xs dark:border-white/[0.08] dark:bg-[#14161a]/90">
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 font-medium text-zinc-900 dark:text-[#ededef]">
+                  <span
+                    className={`inline-block h-2 w-2 shrink-0 rounded-full ${
+                      autoLiveMode ? "animate-pulse bg-emerald-500" : "bg-amber-500"
+                    }`}
+                  />
+                  {t.autoLiveTitle}
+                </span>
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
+                    autoLiveMode
+                      ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200"
+                      : "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200"
+                  }`}
+                >
+                  {autoLiveMode ? t.autoLiveOnBadge : t.autoLiveOffBadge}
+                </span>
+              </div>
+              <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-[var(--muted)]">
+                <span>
+                  {rainfallReferenceName.startsWith("Công điện") || rainfallReferenceName.startsWith("Dispatch")
+                    ? t.autoLiveSrcDispatch
+                    : liveConditions?.evn_scada?.available
+                      ? t.autoLiveSrcEvn
+                      : liveConditions?.source_mode === "live_open_meteo"
+                        ? t.autoLiveSrcGlofas
+                        : t.autoLiveSrcFallback}
+                </span>
+                <button
+                  type="button"
+                  onClick={onToggleAutoLive}
+                  className={`rounded border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                    autoLiveMode
+                      ? "border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-100 dark:border-white/[0.1] dark:bg-[#1e2229] dark:text-[#ededef]"
+                      : "border-emerald-500/50 bg-emerald-600 text-white hover:bg-emerald-500"
+                  }`}
+                >
+                  {autoLiveMode ? t.autoLivePauseBtn : t.autoLiveResumeBtn}
+                </button>
+              </div>
+            </div>
+
             {/* Always visible: Preset Scenarios */}
             <div>
               <label htmlFor="scenario-preset" className="mb-2 block font-medium">{t.presetsLabel(presets.length)}</label>
@@ -256,14 +305,16 @@ export function ScenarioControlPanel({
               />
             </div>
 
-            {/* Accordion 1: Live Hydro-Meteo Forecast */}
+            {/* Accordion 1: Live Hydro-Meteo Forecast & EVN SCADA */}
             {liveConditions && (
               <AccordionSection
                 title={t.liveTitle}
                 badge={
-                  liveConditions.source_mode === "live_open_meteo"
-                    ? `${liveConditions.glofas_cung_son_m3s.toFixed(0)} m³/s`
-                    : UI_TEXT[uiLang].header.fallback
+                  liveConditions.evn_scada?.available && liveConditions.effective_discharge_m3s != null
+                    ? `EVN ${liveConditions.effective_discharge_m3s.toFixed(0)} m³/s`
+                    : liveConditions.source_mode === "live_open_meteo"
+                      ? `${liveConditions.glofas_cung_son_m3s.toFixed(0)} m³/s`
+                      : UI_TEXT[uiLang].header.fallback
                 }
               >
                 <div className="flex items-center justify-between gap-2 text-xs">
@@ -283,6 +334,44 @@ export function ScenarioControlPanel({
                     </button>
                   )}
                 </div>
+
+                {liveConditions.evn_scada?.available && (
+                  <div className="mt-2 rounded-md border border-emerald-200/80 bg-emerald-50/60 p-2 text-xs dark:border-emerald-500/25 dark:bg-emerald-500/10">
+                    <div className="flex items-center justify-between gap-2 font-medium text-emerald-900 dark:text-emerald-200">
+                      <span>{t.evnScadaTitle}</span>
+                      <span className="font-mono tabular-nums">
+                        {liveConditions.evn_scada.routed_confluence_m3s?.toLocaleString(locale, { maximumFractionDigits: 1 }) ?? "—"} m³/s
+                      </span>
+                    </div>
+                    <div className="mt-1 space-y-1 text-[11px] text-zinc-700 dark:text-zinc-300">
+                      {[liveConditions.evn_scada.sbh, liveConditions.evn_scada.song_hinh].map((res) =>
+                        res ? (
+                          <div key={res.reservoir_id} className="rounded bg-white/80 px-2 py-1 dark:bg-[#14161a]/80">
+                            <div className="flex items-center justify-between gap-1 font-medium text-zinc-900 dark:text-[#ededef]">
+                              <span>{res.reservoir_name}</span>
+                              <span className="font-mono text-[10px] text-[var(--muted)]">
+                                {t.evnUpdated}: {res.obs_time_raw}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 font-mono tabular-nums">
+                              <span>
+                                {t.evnLevel}: {res.htl_m ?? "—"}/{res.hdbt_m ?? "—"} m
+                              </span>
+                              <span>{t.evnInflow}: {res.qve_m3s ?? "—"}</span>
+                              <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+                                {t.evnRelease}: {res.sum_qx_m3s ?? "—"} m³/s
+                              </span>
+                            </div>
+                          </div>
+                        ) : null
+                      )}
+                    </div>
+                    <div className="mt-1 flex flex-wrap justify-between gap-1 text-[10px] text-[var(--muted)]">
+                      <span>{t.evnRoutedLabel}</span>
+                      {liveConditions.evn_scada.sync_info && <span>{liveConditions.evn_scada.sync_info}</span>}
+                    </div>
+                  </div>
+                )}
 
                 <div className="mt-2 space-y-1 text-xs text-zinc-700 dark:text-[#a1a5b0]">
                   {liveConditions.stations.map((station) => (

@@ -15,7 +15,14 @@ import unicodedata
 
 import httpx
 
-from app.core.config import LIVE_METEO_TTL_S, SPATIAL_DIR, VRAIN_API_BASE_URL, VRAIN_API_KEY
+from app.core.config import (
+    LIVE_AUTO_REFRESH_S,
+    LIVE_METEO_TTL_S,
+    SPATIAL_DIR,
+    VRAIN_API_BASE_URL,
+    VRAIN_API_KEY,
+)
+from app.services import evn_scada
 
 STATIONS = [
     {"id": "Song_Ba_Ha_Dam", "name": "Đập Thủy điện Sông Ba Hạ", "lat": 13.025, "lon": 108.905},
@@ -117,7 +124,9 @@ def _build_offline_fallback(reason: str) -> Dict[str, Any]:
         for sz in SUBZONES_8
     ]
     sub_map = {s["id"]: float(s["rain_next_24h_mm"]) for s in subzones_8}
+    sub_last_map = {s["id"]: float(s["rain_last_24h_mm"]) for s in subzones_8}
     downstream_4 = [sub_map["Cung_Son"], sub_map["Tuy_Hoa"], sub_map["Hoa_Thinh"], sub_map["O_Loan"]]
+    downstream_4_last = [sub_last_map["Cung_Son"], sub_last_map["Tuy_Hoa"], sub_last_map["Hoa_Thinh"], sub_last_map["O_Loan"]]
 
     return {
         "source_mode": "offline_fallback",
@@ -129,11 +138,27 @@ def _build_offline_fallback(reason: str) -> Dict[str, Any]:
         "glofas_cung_son_m3s": round(q_cs, 1),
         # Heuristic +12% Cung Son -> Tuy Hoa downstream catchment scaling (offline fallback proxy only)
         "glofas_tuy_hoa_m3s": round(q_cs * 1.12, 1),
+        "effective_discharge_m3s": round(q_cs, 1),
+        "discharge_source": "offline_fallback",
+        "evn_scada": {
+            "available": False,
+            "sbh": None,
+            "song_hinh": None,
+            "total_release_m3s": None,
+            "routed_confluence_m3s": None,
+            "total_inflow_m3s": None,
+            "latest_obs_time": None,
+            "sync_info": None,
+            "source_url": evn_scada.BASE_URL,
+            "fetched_at": datetime.now(timezone.utc).isoformat(),
+            "error": reason,
+        },
         "tide_msl_m": None,
         "tide_source": "offline_fallback_1.4m",
         "stations": station_rows,
         "subzones_8": subzones_8,
         "downstream_rain_4zones_next24h_mm": downstream_4,
+        "downstream_rain_4zones_last24h_mm": downstream_4_last,
         "suggested_inputs": None,
     }
 
@@ -157,6 +182,33 @@ def _rain_windows(hourly: dict, anchor: datetime) -> tuple[float, float, float]:
     future = [samples[t][0] for t in range(end + 3600, end + 24 * 3600 + 1, 3600)]
     future_wind = [samples[t][1] for t in range(end + 3600, end + 24 * 3600 + 1, 3600)]
     return sum(map(_finite_value, past)), sum(map(_finite_value, future)), max(map(_finite_value, future_wind))
+
+
+def _extract_glofas_discharge(item: Optional[Dict[str, Any]], local_day: str) -> Optional[float]:
+    if not isinstance(item, dict):
+        return None
+    daily = item.get("daily") or {}
+    times = daily.get("time") or []
+    vals = daily.get("river_discharge") or []
+    if local_day in times:
+        idx = times.index(local_day)
+        if idx < len(vals) and vals[idx] is not None:
+            try:
+                v = float(vals[idx])
+                if math.isfinite(v):
+                    return v
+            except (TypeError, ValueError):
+                pass
+    for raw in reversed(vals):
+        if raw is None:
+            continue
+        try:
+            v = float(raw)
+            if math.isfinite(v):
+                return v
+        except (TypeError, ValueError):
+            continue
+    return None
 
 
 async def _fetch_from_open_meteo() -> Dict[str, Any]:
@@ -191,6 +243,14 @@ async def _fetch_from_open_meteo() -> Dict[str, Any]:
         "&past_days=2&forecast_days=2&timeformat=unixtime&timezone=GMT"
     )
 
+    async def _safe_get_flood(client: httpx.AsyncClient) -> Optional[Any]:
+        try:
+            resp = await client.get(flood_url)
+            resp.raise_for_status()
+            return resp.json()
+        except Exception:
+            return None
+
     async def _safe_get_marine(client: httpx.AsyncClient) -> Optional[Dict[str, Any]]:
         try:
             resp = await client.get(marine_url)
@@ -208,20 +268,19 @@ async def _fetch_from_open_meteo() -> Dict[str, Any]:
         except Exception:
             return None
 
-    async with httpx.AsyncClient(timeout=4.5) as client:
+    async with httpx.AsyncClient(timeout=6.0) as client:
         async def fetch_station_weather(station: Dict[str, Any]) -> Dict[str, Any]:
             resp = await client.get(station_weather_url(station))
             resp.raise_for_status()
             return resp.json()
 
-        weather_results, f_resp, marine_json, extra_subzone_json = await asyncio.gather(
+        weather_results, f_json, marine_json, extra_subzone_json, evn_data = await asyncio.gather(
             asyncio.gather(*(fetch_station_weather(st) for st in STATIONS), return_exceptions=True),
-            client.get(flood_url),
+            _safe_get_flood(client),
             _safe_get_marine(client),
             _safe_get_extra_subzones(client),
+            evn_scada.fetch_latest_evn_scada_safe(client),
         )
-        f_resp.raise_for_status()
-        f_json = f_resp.json()
 
     station_rows: List[Dict[str, Any]] = []
     for st, item in zip(STATIONS, weather_results):
@@ -239,16 +298,25 @@ async def _fetch_from_open_meteo() -> Dict[str, Any]:
             "wind_max_kmh": round(wind_max, 1),
         })
 
-    f_list = f_json if isinstance(f_json, list) else [f_json]
+    f_list = f_json if isinstance(f_json, list) else ([f_json] if isinstance(f_json, dict) else [])
     local_day = now.astimezone(timezone(timedelta(hours=7))).date().isoformat()
-    def discharge_today(item):
-        daily = item["daily"]
-        idx = daily["time"].index(local_day)
-        return _finite_value(daily["river_discharge"][idx])
-    q_cs = discharge_today(f_list[0])
-    q_th = discharge_today(f_list[1])
+    q_cs_raw = _extract_glofas_discharge(f_list[0], local_day) if len(f_list) >= 1 else None
+    q_th_raw = _extract_glofas_discharge(f_list[1], local_day) if len(f_list) >= 2 else None
 
-    hoa_thinh_rain = station_rows[2]["rain_next_24h_mm"]
+    if evn_data.get("available"):
+        discharge_source = "evn_scada"
+        effective_q = float(evn_data["routed_confluence_m3s"])
+        q_cs = q_cs_raw if q_cs_raw is not None else effective_q
+    else:
+        if q_cs_raw is None:
+            raise ValueError("Both EVN SCADA and GloFAS Cung Son unavailable")
+        discharge_source = "glofas"
+        q_cs = q_cs_raw
+        effective_q = q_cs_raw
+    q_th = q_th_raw if q_th_raw is not None else round(q_cs * 1.12, 1)
+
+    hoa_thinh_rain_next = station_rows[2]["rain_next_24h_mm"]
+    hoa_thinh_rain_past = station_rows[2]["rain_last_24h_mm"]
 
     tide_msl_m: Optional[float] = None
     tide_level = 1.4
@@ -303,7 +371,19 @@ async def _fetch_from_open_meteo() -> Dict[str, Any]:
             "rain_next_24h_mm": src["rain_next_24h_mm"] if src else fallback_ref["rain_next_24h_mm"],
         })
     sub_next = {s["id"]: float(s["rain_next_24h_mm"]) for s in subzones_8}
+    sub_last = {s["id"]: float(s["rain_last_24h_mm"]) for s in subzones_8}
     downstream_4 = [sub_next["Cung_Son"], sub_next["Tuy_Hoa"], sub_next["Hoa_Thinh"], sub_next["O_Loan"]]
+    downstream_4_last = [sub_last["Cung_Son"], sub_last["Tuy_Hoa"], sub_last["Hoa_Thinh"], sub_last["O_Loan"]]
+
+    if discharge_source == "evn_scada":
+        q_note = (
+            f"Lưu lượng xả đập thực tế từ EVN SCADA (0,96 × [SBH + Sông Hinh] = "
+            f"{effective_q:.1f} m³/s; {evn_data.get('sync_info') or 'vừa đồng bộ'})"
+        )
+        provider = "EVN SCADA + Open-Meteo Forecast + Marine + GloFAS"
+    else:
+        q_note = "EVN SCADA tạm gián đoạn — đang dùng tạm lưu lượng sông mô phỏng ngày GloFAS"
+        provider = "Open-Meteo Forecast + Marine + GloFAS Hydrological API"
 
     return {
         "source_mode": "live_open_meteo",
@@ -311,27 +391,52 @@ async def _fetch_from_open_meteo() -> Dict[str, Any]:
         "valid_at": anchor.isoformat(),
         "is_stale": False,
         "source_note": (
-            "GloFAS là lưu lượng sông mô phỏng theo ngày, không phải số đo xả hồ; "
+            f"{q_note}; "
             + (
                 "mực triều cập nhật từ Open-Meteo Marine (Tuy Hòa)."
                 if tide_source == "open_meteo_marine"
                 else "giữ triều tham chiếu 1,4 m."
             )
         ),
-        "provider": "Open-Meteo Forecast + Marine + GloFAS Hydrological API",
+        "provider": provider,
         "glofas_cung_son_m3s": round(q_cs, 1),
         "glofas_tuy_hoa_m3s": round(q_th, 1),
+        "effective_discharge_m3s": round(effective_q, 1),
+        "discharge_source": discharge_source,
+        "evn_scada": evn_data,
         "tide_msl_m": tide_msl_m,
         "tide_source": tide_source,
         "stations": station_rows,
         "subzones_8": subzones_8,
         "downstream_rain_4zones_next24h_mm": downstream_4,
+        "downstream_rain_4zones_last24h_mm": downstream_4_last,
         "suggested_inputs": {
-            "discharge_rate": round(min(20000.0, max(1000.0, q_cs)), -1),
-            "rainfall_24h": round(min(500.0, max(0.0, hoa_thinh_rain)), 0),
+            "discharge_rate": round(min(20000.0, max(0.0, effective_q)), 1),
+            "rainfall_24h": round(min(500.0, max(0.0, hoa_thinh_rain_next)), 1),
+            "rainfall_last_24h": round(min(500.0, max(0.0, hoa_thinh_rain_past)), 1),
             "tide_level": tide_level,
         },
     }
+
+
+async def watch_live_conditions_loop(
+    stop_event: asyncio.Event,
+    interval_s: int = LIVE_AUTO_REFRESH_S,
+) -> None:
+    """Periodically refresh live hydro-meteo & EVN SCADA cache in the background."""
+    if interval_s <= 0:
+        await stop_event.wait()
+        return
+    wait_s = max(60, int(interval_s))
+    while not stop_event.is_set():
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=wait_s)
+            break
+        except asyncio.TimeoutError:
+            try:
+                await get_live_conditions(force_refresh=True)
+            except Exception:
+                pass
 
 
 async def get_live_conditions(force_refresh: bool = False) -> Dict[str, Any]:

@@ -169,7 +169,11 @@ def test_production_suite():
         lv = r_live.json()
         assert lv["source_mode"] in ("live_open_meteo", "offline_fallback")
         assert len(lv["stations"]) == 4
-        print(f"9. Live/Fallback Meteo OK: mode={lv['source_mode']}, Q_cs={lv['glofas_cung_son_m3s']} m3/s")
+        assert "evn_scada" in lv and isinstance(lv["evn_scada"], dict)
+        assert lv.get("discharge_source") in ("evn_scada", "glofas", "offline_fallback")
+        assert lv.get("effective_discharge_m3s") is not None
+        assert len(lv.get("downstream_rain_4zones_last24h_mm", [])) == 4
+        print(f"9. Live/Fallback Meteo OK: mode={lv['source_mode']}, src={lv['discharge_source']}, Q_eff={lv['effective_discharge_m3s']} m3/s")
 
         r_geo = client.get("/api/export/scenario.geojson?discharge_rate=16100&rainfall_24h=260&tide_level=1.9")
         assert r_geo.status_code == 200 and len(r_geo.json()["features"]) > 100

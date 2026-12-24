@@ -175,13 +175,18 @@ def _resolve_current_params(
         retrofit = "FIELD_VERIFIED" if active_tel.get("use_field_verified_culverts") else None
         return q, r, tide, f"Xả đập chính thức Q={fmt_vi(q, 0)} m³/s • Mưa {fmt_vi(r, 0)} mm", retrofit
 
-    q_raw = (pt_wx or {}).get("glofas_discharge_m3s")
-    if q_raw is None:
-        q_raw = live.get("glofas_cung_son_m3s")
-    if q_raw is None or (live.get("is_stale") and (pt_wx or {}).get("source_mode") == "offline_fallback"):
-        q = 0.0
+    evn = live.get("evn_scada") or {}
+    has_evn = bool(evn.get("available")) and live.get("effective_discharge_m3s") is not None
+    if has_evn:
+        q = min(20000.0, max(0.0, float(live["effective_discharge_m3s"])))
     else:
-        q = min(20000.0, max(0.0, float(q_raw)))
+        q_raw = (pt_wx or {}).get("glofas_discharge_m3s")
+        if q_raw is None:
+            q_raw = live.get("glofas_cung_son_m3s")
+        if q_raw is None or (live.get("is_stale") and (pt_wx or {}).get("source_mode") == "offline_fallback"):
+            q = 0.0
+        else:
+            q = min(20000.0, max(0.0, float(q_raw)))
 
     r_raw = (pt_wx or {}).get("rain_last_24h_mm")
     if r_raw is None or (pt_wx or {}).get("source_mode") == "offline_fallback":
@@ -193,6 +198,8 @@ def _resolve_current_params(
     if tide_raw is None:
         tide_raw = suggested.get("tide_level")
     tide = min(3.0, max(0.0, float(tide_raw))) if tide_raw is not None else 1.4
+    if has_evn:
+        return q, r, tide, f"Hiện tại (EVN SCADA) • Q={fmt_vi(q, 0)} m³/s • Mưa 24h {fmt_vi(r, 0)} mm", None
     return q, r, tide, f"Hiện tại (chưa có công điện) • GloFAS Q={fmt_vi(q, 0)} m³/s • Mưa 24h {fmt_vi(r, 0)} mm", None
 
 
@@ -557,6 +564,12 @@ async def build_basin_overview_reply() -> Dict[str, Any]:
         mode_line = (
             f"🚨 <b>LIVE CHÍNH THỨC</b> — Xả đập: <b>{fmt_vi(active_tel['discharge_rate'], 0)} m³/s</b> "
             f"(còn hiệu lực {active_tel['remaining_minutes']} phút)"
+        )
+    elif (live.get("evn_scada") or {}).get("available") and live.get("effective_discharge_m3s") is not None:
+        mode_line = (
+            f"📡 <b>LIVE TỰ ĐỘNG (EVN SCADA)</b> — Hợp lưu định tuyến: "
+            f"<b>{fmt_vi(float(live['effective_discharge_m3s']), 1)} m³/s</b> "
+            f"(0,96 × [SBH + Sông Hinh])"
         )
     else:
         mode_line = (

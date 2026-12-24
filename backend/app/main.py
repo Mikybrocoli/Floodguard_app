@@ -13,10 +13,18 @@ from fastapi.staticfiles import StaticFiles
 from app.api.routes import router as flood_router
 from app.bot import telegram_bot
 from app.bot.tg_map_view import render_tg_map_html
-from app.core.config import APP_TITLE, APP_VERSION, CORS_ORIGINS, FRONTEND_DIST_DIR, TILES_DIR, validate_operator_config
+from app.core.config import (
+    APP_TITLE,
+    APP_VERSION,
+    CORS_ORIGINS,
+    FRONTEND_DIST_DIR,
+    LIVE_AUTO_REFRESH_S,
+    TILES_DIR,
+    validate_operator_config,
+)
 from app.models.auto_sync import watch_research_files_loop
 from app.models.surrogate_engine import get_engine
-from app.services import ops_db
+from app.services import live_weather, ops_db
 
 
 @asynccontextmanager
@@ -27,11 +35,14 @@ async def lifespan(_app: FastAPI):
     await telegram_bot.start()
     stop_event = asyncio.Event()
     watcher_task = asyncio.create_task(watch_research_files_loop(stop_event, interval_s=3.0))
+    live_refresh_task = asyncio.create_task(
+        live_weather.watch_live_conditions_loop(stop_event, interval_s=LIVE_AUTO_REFRESH_S)
+    )
     try:
         yield
     finally:
         stop_event.set()
-        await watcher_task
+        await asyncio.gather(watcher_task, live_refresh_task, return_exceptions=True)
         await telegram_bot.stop()
 
 

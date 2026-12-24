@@ -11,7 +11,7 @@ import tempfile
 import threading
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 os.environ["BAHA_OPERATOR_API_KEY"] = secrets.token_urlsafe(32)
 os.environ["BAHA_ENV"] = "production"
@@ -25,7 +25,7 @@ from app.api import routes
 from app.core import config
 from app.core.request_limits import RequestLimits
 from app.models.surrogate_engine import SurrogateEngine
-from app.services import live_weather, ops_db, sar_stac_ingest
+from app.services import evn_scada, live_weather, ops_db, sar_stac_ingest
 
 
 class SecurityRegressions(unittest.TestCase):
@@ -289,6 +289,107 @@ class SecurityRegressions(unittest.TestCase):
             )
             with self.assertRaises(ValueError):
                 sar_stac_ingest._validate_item_id(bad_id)
+
+    def test_evn_scada_parser_and_year_rollover(self):
+        sample_html = """
+        <table class="tblgridtd">
+          <tr>
+            <td>Sông Ba Hạ<br/>Đồng bộ lúc: 23:46 31/12</td>
+            <td>31/12 23:00</td>
+            <td>104.95</td><td>105</td><td>101</td>
+            <td>150</td><td>100</td><td>60</td><td>40</td><td>1</td><td>1</td>
+          </tr>
+          <tr>
+            <td>Sông Hinh<br/>Đồng bộ lúc: 23:46 31/12</td>
+            <td>31/12 22:00</td>
+            <td>208.88</td><td>209</td><td>196</td>
+            <td>75.5</td><td>25</td><td>0</td><td>25</td><td>0</td><td>1</td>
+          </tr>
+        </table>
+        """
+        now_ict = datetime(2027, 1, 1, 0, 15, tzinfo=evn_scada.TZ_ICT)
+        parsed = evn_scada.parse_evn_scada_html(sample_html, now_ict=now_ict)
+        self.assertTrue(parsed["available"])
+        self.assertEqual(parsed["total_release_m3s"], 125.0)
+        self.assertAlmostEqual(parsed["routed_confluence_m3s"], 120.0, places=2)
+        self.assertAlmostEqual(parsed["total_inflow_m3s"], 225.5, places=2)
+        self.assertTrue(parsed["sbh"]["obs_datetime_iso"].startswith("2026-12-31T23:00:00"))
+        self.assertIsNone(parsed["error"])
+
+    def test_fetch_from_open_meteo_handles_null_tuy_hoa_glofas_and_evn_scada(self):
+        class _FakeResp:
+            def __init__(self, payload):
+                self._payload = payload
+
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return self._payload
+
+        now = datetime.now(timezone.utc)
+        anchor = now.replace(minute=0, second=0, microsecond=0)
+        start_ts = int(anchor.timestamp()) - 48 * 3600
+        times = [start_ts + i * 3600 for i in range(97)]
+        rain = [1.0 if i <= 48 else 2.0 for i in range(97)]
+        wind = [12.0] * 97
+        local_day = now.astimezone(evn_scada.TZ_ICT).date().isoformat()
+
+        wx_payload = {"hourly": {"time": times, "precipitation": rain, "wind_speed_10m": wind}}
+        flood_payload = [
+            {"daily": {"time": [local_day], "river_discharge": [120.62]}},
+            {"daily": {"time": [local_day], "river_discharge": [None]}},
+        ]
+        marine_payload = {"hourly": {"time": [int(anchor.timestamp())], "sea_level_height_msl": [0.15]}}
+        extra_payload = [wx_payload for _ in live_weather._EXTRA_SUBZONES]
+        fake_evn = {
+            "available": True,
+            "sbh": {"reservoir_id": "27", "reservoir_name": "Sông Ba Hạ", "sum_qx_m3s": 0.0, "obs_time_raw": "24/12 23:00"},
+            "song_hinh": {"reservoir_id": "71", "reservoir_name": "Sông Hinh", "sum_qx_m3s": 21.69, "obs_time_raw": "24/12 19:00"},
+            "total_release_m3s": 21.69,
+            "routed_confluence_m3s": 20.82,
+            "total_inflow_m3s": 128.72,
+            "latest_obs_time": "2026-12-24T23:00:00+07:00",
+            "sync_info": "Đồng bộ lúc: 23:46 24/12",
+            "fetched_at": now.isoformat(),
+            "error": None,
+        }
+
+        class _FakeClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def get(self, url, **kwargs):
+                if "flood-api.open-meteo.com" in url:
+                    return _FakeResp(flood_payload)
+                if "marine-api.open-meteo.com" in url:
+                    return _FakeResp(marine_payload)
+                lat_param = url.split("latitude=", 1)[1].split("&", 1)[0] if "latitude=" in url else ""
+                if "," in lat_param and "api.open-meteo.com" in url:
+                    return _FakeResp(extra_payload)
+                return _FakeResp(wx_payload)
+
+        async def _check():
+            with (
+                patch.object(live_weather.httpx, "AsyncClient", _FakeClient),
+                patch.object(evn_scada, "fetch_latest_evn_scada_safe", new=AsyncMock(return_value=fake_evn)),
+            ):
+                return await live_weather._fetch_from_open_meteo()
+
+        res = asyncio.run(_check())
+        self.assertEqual(res["source_mode"], "live_open_meteo")
+        self.assertFalse(res["is_stale"])
+        self.assertEqual(res["discharge_source"], "evn_scada")
+        self.assertAlmostEqual(res["effective_discharge_m3s"], 20.8, places=1)
+        self.assertAlmostEqual(res["suggested_inputs"]["discharge_rate"], 20.8, places=1)
+        self.assertEqual(len(res["downstream_rain_4zones_last24h_mm"]), 4)
+        self.assertEqual(res["glofas_tuy_hoa_m3s"], round(120.62 * 1.12, 1))
 
 
 if __name__ == "__main__":

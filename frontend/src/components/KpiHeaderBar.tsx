@@ -40,6 +40,7 @@ interface Props {
   syncing: boolean;
   opsSummary: OpsSummary | null;
   liveConditions: LiveConditionsResponse | null;
+  autoLiveMode: boolean;
   copiedToast: boolean;
   uiTheme: UiTheme;
   uiLang: UiLang;
@@ -47,6 +48,7 @@ interface Props {
   dismissedIncidentId?: number | null;
   onChangeTheme: (theme: UiTheme) => void;
   onChangeLang: (lang: UiLang) => void;
+  onToggleAutoLive: () => void;
   onManualSync: () => void;
   onOpenOps: () => void;
   onOpenReport: () => void;
@@ -76,6 +78,7 @@ export function KpiHeaderBar({
   syncing,
   opsSummary,
   liveConditions,
+  autoLiveMode,
   copiedToast,
   uiTheme,
   uiLang,
@@ -83,6 +86,7 @@ export function KpiHeaderBar({
   dismissedIncidentId,
   onChangeTheme,
   onChangeLang,
+  onToggleAutoLive,
   onManualSync,
   onOpenOps,
   onOpenReport,
@@ -342,8 +346,44 @@ export function KpiHeaderBar({
         </div>
       )}
 
-      {/* Top-Right: 2 Grouped System Controls (Ops + Menu ⋯) + Standalone VI/EN + Light/Dark */}
+      {/* Top-Right: Auto-Live Toggle + Ops + Menu ⋯ + VI/EN + Light/Dark */}
       <div className="header-actions">
+        {(() => {
+          const activeTel = opsSummary?.active_telemetry;
+          const srcLabel = activeTel
+            ? (uiLang === "vi" ? "Công điện" : "Dispatch")
+            : liveConditions?.evn_scada?.available
+              ? "EVN SCADA"
+              : liveConditions?.source_mode === "live_open_meteo"
+                ? "GloFAS"
+                : t.fallback;
+          const syncedTime = liveConditions?.fetched_at
+            ? new Date(liveConditions.fetched_at).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })
+            : "—";
+          const btnTitle = `${autoLiveMode ? t.autoLiveTitleOn : t.autoLiveTitleOff} (${srcLabel} · ${syncedTime})`;
+          return (
+            <button
+              type="button"
+              aria-pressed={autoLiveMode}
+              onClick={onToggleAutoLive}
+              title={btnTitle}
+              aria-label={btnTitle}
+              className={`tool-btn ops-btn text-xs ${
+                autoLiveMode
+                  ? "border-emerald-500/40 bg-emerald-50/70 text-emerald-800 dark:border-emerald-400/35 dark:bg-emerald-500/10 dark:text-emerald-200"
+                  : "text-zinc-600 dark:text-[#a1a5b0]"
+              }`}
+            >
+              <span
+                className={`inline-block h-2 w-2 shrink-0 rounded-full ${
+                  autoLiveMode ? "animate-pulse bg-emerald-500" : "bg-amber-500"
+                }`}
+              />
+              <span className="hidden sm:inline">{autoLiveMode ? t.autoLiveOn : t.autoLivePaused}</span>
+            </button>
+          );
+        })()}
+
         <button
           type="button"
           onClick={onOpenOps}
@@ -453,7 +493,7 @@ export function KpiHeaderBar({
                 </span>
                 <span className="font-mono text-[11px] font-medium tabular-nums text-zinc-900 dark:text-[#ededef]">
                   {liveConditions?.source_mode === "live_open_meteo"
-                    ? `${liveConditions.glofas_cung_son_m3s.toFixed(0)} m³/s`
+                    ? `${liveConditions.evn_scada?.available ? "EVN " : ""}${(liveConditions.effective_discharge_m3s ?? liveConditions.glofas_cung_son_m3s).toFixed(0)} m³/s`
                     : t.fallback}
                 </span>
               </button>

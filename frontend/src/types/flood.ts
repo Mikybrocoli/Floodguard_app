@@ -333,6 +333,37 @@ export interface LiveStationWeather {
   wind_max_kmh: number;
 }
 
+export interface EvnReservoirRecord {
+  reservoir_id: string;
+  reservoir_name: string;
+  obs_datetime_iso: string | null;
+  obs_time_raw: string;
+  sync_info: string;
+  htl_m: number | null;
+  hdbt_m: number | null;
+  hc_m: number | null;
+  qve_m3s: number | null;
+  sum_qx_m3s: number | null;
+  qxt_m3s: number | null;
+  qxm_m3s: number | null;
+  ncxs: number | null;
+  ncxm: number | null;
+}
+
+export interface EvnScadaLive {
+  available: boolean;
+  sbh: EvnReservoirRecord | null;
+  song_hinh: EvnReservoirRecord | null;
+  total_release_m3s: number | null;
+  routed_confluence_m3s: number | null;
+  total_inflow_m3s: number | null;
+  latest_obs_time: string | null;
+  sync_info: string | null;
+  source_url?: string;
+  fetched_at: string;
+  error: string | null;
+}
+
 export interface LiveConditionsResponse {
   source_mode: "live_open_meteo" | "offline_fallback";
   fetched_at: string;
@@ -342,14 +373,19 @@ export interface LiveConditionsResponse {
   provider: string;
   glofas_cung_son_m3s: number;
   glofas_tuy_hoa_m3s: number;
+  effective_discharge_m3s?: number;
+  discharge_source?: "evn_scada" | "glofas" | "offline_fallback";
+  evn_scada?: EvnScadaLive | null;
   tide_msl_m?: number | null;
   tide_source?: string;
   stations: LiveStationWeather[];
   subzones_8?: SubzoneRainRow[];
   downstream_rain_4zones_next24h_mm?: number[] | null;
+  downstream_rain_4zones_last24h_mm?: number[] | null;
   suggested_inputs: {
     discharge_rate: number;
     rainfall_24h: number;
+    rainfall_last_24h?: number;
     tide_level: number;
   } | null;
 }

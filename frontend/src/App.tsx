@@ -116,7 +116,9 @@ function DssWorkspace({
 }: DssWorkspaceProps) {
   const initRef = useRef(parseInitialParams());
   const init = initRef.current;
-  const didAutoInitLiveRef = useRef(init.hasUrlParams);
+  const [autoLiveMode, setAutoLiveMode] = useState<boolean>(() => !init.hasUrlParams);
+  const lastAppliedLiveSigRef = useRef<string | null>(null);
+  const didInitLsgRef = useRef<boolean>(init.hasUrlParams);
 
   const [metadata, setMetadata] = useState<MetadataResponse | null>(null);
   const [shap, setShap] = useState<ShapExplainResponse | null>(null);
@@ -191,6 +193,10 @@ function DssWorkspace({
 
   const downstreamRain4ZonesMm = useMemo(() => {
     if (!use4ZoneRain) return null;
+    const liveLast4 = liveConditions?.downstream_rain_4zones_last24h_mm;
+    if (autoLiveMode && liveLast4 && liveLast4.length === 4 && !liveConditions?.is_stale) {
+      return liveLast4.map((v) => Number(v.toFixed(1)));
+    }
     const live4 = liveConditions?.downstream_rain_4zones_next24h_mm;
     const liveMean =
       live4 && live4.length === 4 ? live4.reduce((a, b) => a + b, 0) / 4 : 0;
@@ -204,7 +210,7 @@ function DssWorkspace({
       Number((rainfall24h * 1.24).toFixed(1)),
       Number((rainfall24h * 0.92).toFixed(1)),
     ];
-  }, [use4ZoneRain, liveConditions, rainfall24h]);
+  }, [autoLiveMode, use4ZoneRain, liveConditions, rainfall24h]);
 
   const scenarioKey = JSON.stringify([
     dischargeRate,
@@ -410,8 +416,10 @@ function DssWorkspace({
   }, [loadStaticData, refreshOpsData, refreshLive]);
 
   useEffect(() => {
-    const liveTimer = window.setInterval(() => refreshLive(false), 60_000);
-    const opsTimer = window.setInterval(() => refreshOpsData(), 180_000);
+    const liveTimer = window.setInterval(() => {
+      refreshLive(false);
+      refreshOpsData();
+    }, 60_000);
     const syncTimer = window.setInterval(() => {
       getSyncStatus()
         .then((st) => {
@@ -425,52 +433,99 @@ function DssWorkspace({
       if (e.key === "baha_incident_submitted") refreshOpsData();
     };
     const onVisibility = () => {
-      if (!document.hidden) refreshOpsData();
+      if (!document.hidden) {
+        refreshLive(false);
+        refreshOpsData();
+      }
     };
     window.addEventListener("storage", onStorage);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       window.clearInterval(liveTimer);
-      window.clearInterval(opsTimer);
       window.clearInterval(syncTimer);
       window.removeEventListener("storage", onStorage);
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [loadStaticData, refreshLive, refreshOpsData]);
 
-  // Default Expert workspace to current/latest real-time telemetry when opened without URL params
+  // Continuously sync live telemetry (Dispatch > EVN SCADA > GloFAS + past 24h rain + tide) when autoLiveMode is ON
   useEffect(() => {
-    if (didAutoInitLiveRef.current || !liveConditions || !opsSummary) return;
-    didAutoInitLiveRef.current = true;
+    if (!autoLiveMode || !liveConditions || !opsSummary) return;
     const activeTel = opsSummary.active_telemetry;
     const hoa = liveConditions.stations.find((st) => st.id === "Hoa_Thinh") ?? liveConditions.stations[0];
-    if (activeTel) {
-      setDischargeRate(Math.round(activeTel.discharge_rate));
-      const rTel = activeTel.rainfall_24h ?? (liveConditions.is_stale ? 0 : hoa?.rain_last_24h_mm ?? 0);
-      setRainfall24h(Math.round(rTel));
-      setTideLevel(activeTel.tide_level ?? liveConditions.suggested_inputs?.tide_level ?? 1.4);
-      setRainfallReferenceName({ vi: `Công điện Tầng 2 · ${activeTel.source_ref}`, en: `Dispatch · ${activeTel.source_ref}` });
-    } else {
-      setDischargeRate(Math.round(liveConditions.glofas_cung_son_m3s));
-      setRainfall24h(liveConditions.is_stale ? 0 : Math.round(hoa?.rain_last_24h_mm ?? 0));
-      setTideLevel(liveConditions.suggested_inputs?.tide_level ?? 1.4);
-      setRainfallReferenceName(
-        liveConditions.source_mode === "live_open_meteo"
-          ? { vi: "Hiện tại (Open-Meteo + GloFAS)", en: "Current (Open-Meteo + GloFAS)" }
-          : { vi: "Dữ liệu gần nhất (dự phòng)", en: "Latest available (fallback)" }
-      );
-    }
+    const hasEvn =
+      Boolean(liveConditions.evn_scada?.available) &&
+      typeof liveConditions.effective_discharge_m3s === "number";
+
+    const nextQ = activeTel
+      ? Math.round(activeTel.discharge_rate)
+      : hasEvn
+        ? Math.round(liveConditions.effective_discharge_m3s as number)
+        : Math.round(liveConditions.glofas_cung_son_m3s);
+    const nextR = activeTel?.rainfall_24h != null
+      ? Math.round(activeTel.rainfall_24h)
+      : liveConditions.is_stale
+        ? 0
+        : Math.round(hoa?.rain_last_24h_mm ?? 0);
+    const nextTide = Number(
+      (activeTel?.tide_level ?? liveConditions.suggested_inputs?.tide_level ?? 1.4).toFixed(2)
+    );
+    const nextRetrofit = activeTel?.use_field_verified_culverts ? "FIELD_VERIFIED" : null;
+    const sig = JSON.stringify([
+      nextQ,
+      nextR,
+      nextTide,
+      nextRetrofit,
+      liveConditions.discharge_source ?? "unknown",
+      activeTel?.id ?? null,
+    ]);
+
+    if (lastAppliedLiveSigRef.current === sig) return;
+    lastAppliedLiveSigRef.current = sig;
+
+    setActivePresetId(null);
+    setDischargeRate(nextQ);
+    setRainfall24h(nextR);
+    setTideLevel(nextTide);
     setInfraState("S2");
     setCompareBaseline("S1");
     setCulvertAlpha(0.06);
-    setRetrofitDesignId(null);
-    if (metadata?.lsg_available) {
+    setRetrofitDesignId(nextRetrofit);
+    if (activeTel) {
+      setRainfallReferenceName({
+        vi: `Công điện · ${activeTel.source_ref}`,
+        en: `Dispatch · ${activeTel.source_ref}`,
+      });
+    } else if (hasEvn) {
+      setRainfallReferenceName({
+        vi: "EVN SCADA + Open-Meteo (24h qua)",
+        en: "EVN SCADA + Open-Meteo (past 24h)",
+      });
+    } else if (liveConditions.source_mode === "live_open_meteo") {
+      setRainfallReferenceName({
+        vi: "Open-Meteo + GloFAS (24h qua)",
+        en: "Open-Meteo + GloFAS (past 24h)",
+      });
+    } else {
+      setRainfallReferenceName({
+        vi: "Dữ liệu gần nhất (dự phòng)",
+        en: "Latest available (fallback)",
+      });
+    }
+    if (!didInitLsgRef.current && metadata?.lsg_available) {
+      didInitLsgRef.current = true;
       setEngineMode("lsg_hybrid");
     }
-  }, [liveConditions, opsSummary, metadata]);
+  }, [autoLiveMode, liveConditions, opsSummary, metadata]);
 
-  // Sync URL query parameters cleanly at / for sharing scenarios
+  // Keep / clean while in Auto-Live mode so F5 keeps auto-updating; write query params in Manual mode
   useEffect(() => {
+    if (autoLiveMode) {
+      if (window.location.search) {
+        window.history.replaceState(null, "", "/");
+      }
+      return;
+    }
     const q = new URLSearchParams({
       q: String(dischargeRate),
       r: String(rainfall24h),
@@ -483,7 +538,7 @@ function DssWorkspace({
     });
     if (retrofitDesignId) q.set("p", retrofitDesignId);
     window.history.replaceState(null, "", `/?${q.toString()}`);
-  }, [dischargeRate, rainfall24h, tideLevel, infraState, compareBaseline, engineMode, culvertAlpha, retrofitDesignId, crossSectionLat]);
+  }, [autoLiveMode, dischargeRate, rainfall24h, tideLevel, infraState, compareBaseline, engineMode, culvertAlpha, retrofitDesignId, crossSectionLat]);
 
   const handleManualSync = () => {
     if (!operatorKey) {
@@ -529,7 +584,19 @@ function DssWorkspace({
     };
   }, [runPrediction]);
 
+  const handleToggleAutoLive = useCallback(() => {
+    if (autoLiveMode) {
+      setAutoLiveMode(false);
+    } else {
+      lastAppliedLiveSigRef.current = null;
+      setAutoLiveMode(true);
+      refreshLive(true);
+      refreshOpsData();
+    }
+  }, [autoLiveMode, refreshLive, refreshOpsData]);
+
   const handleSelectPreset = (p: PresetScenario) => {
+    setAutoLiveMode(false);
     setActivePresetId(p.id);
     setDischargeRate(p.discharge_rate);
     setRainfall24h(p.rainfall_24h);
@@ -551,7 +618,17 @@ function DssWorkspace({
     culvertAlpha?: number;
     retrofitDesignId?: string | null;
   }) => {
-    setActivePresetId(null);
+    const changesScenarioInputs =
+      next.dischargeRate !== undefined ||
+      next.rainfall24h !== undefined ||
+      next.tideLevel !== undefined ||
+      next.infraState !== undefined ||
+      next.culvertAlpha !== undefined ||
+      next.retrofitDesignId !== undefined;
+    if (changesScenarioInputs) {
+      setAutoLiveMode(false);
+      setActivePresetId(null);
+    }
     if (next.dischargeRate !== undefined) setDischargeRate(next.dischargeRate);
     if (next.rainfall24h !== undefined) {
       setRainfall24h(next.rainfall24h);
@@ -579,6 +656,7 @@ function DssWorkspace({
       setErrorMsg("Không có dự báo mưa hợp lệ cho khu vực đã chọn.");
       return;
     }
+    setAutoLiveMode(false);
     setActivePresetId(null);
     setDischargeRate(liveConditions.suggested_inputs.discharge_rate);
     setRainfall24h(station.rain_next_24h_mm);
@@ -630,8 +708,20 @@ function DssWorkspace({
   };
 
   const handleCopyShareLink = () => {
+    const q = new URLSearchParams({
+      q: String(dischargeRate),
+      r: String(rainfall24h),
+      t: String(tideLevel),
+      s: infraState,
+      b: compareBaseline,
+      m: engineMode,
+      a: String(culvertAlpha),
+      lat: String(crossSectionLat),
+    });
+    if (retrofitDesignId) q.set("p", retrofitDesignId);
+    const shareUrl = `${window.location.origin}/?${q.toString()}`;
     navigator.clipboard
-      ?.writeText(window.location.href)
+      ?.writeText(shareUrl)
       .then(() => {
         setCopiedToast(true);
         window.setTimeout(() => setCopiedToast(false), 2000);
@@ -688,6 +778,7 @@ function DssWorkspace({
   }, []);
 
   const handleApplyParetoDesign = (designId: string) => {
+    setAutoLiveMode(false);
     setActivePresetId(null);
     setInfraState("S2");
     setCompareBaseline("S1");
@@ -862,6 +953,7 @@ function DssWorkspace({
         syncing={syncing}
         opsSummary={opsSummary}
         liveConditions={liveConditions}
+        autoLiveMode={autoLiveMode}
         copiedToast={copiedToast}
         uiTheme={uiTheme}
         uiLang={uiLang}
@@ -869,6 +961,7 @@ function DssWorkspace({
         dismissedIncidentId={dismissedIncidentId}
         onChangeTheme={onChangeTheme}
         onChangeLang={onChangeLang}
+        onToggleAutoLive={handleToggleAutoLive}
         onManualSync={handleManualSync}
         onOpenOps={() => {
           setOpsInitialTab("telemetry");
@@ -962,6 +1055,7 @@ function DssWorkspace({
         hotspot30mMeta={metadata?.hotspot_30m_meta}
         keyLocations={metadata?.key_locations ?? []}
         liveConditions={liveConditions}
+        autoLiveMode={autoLiveMode}
         fieldCalibration={opsSummary?.field_calibration ?? metadata?.field_calibration ?? null}
         activePresetId={activePresetId}
         dischargeRate={dischargeRate}
@@ -991,6 +1085,7 @@ function DssWorkspace({
         onOpenHistory={() => setHistoryOpen(true)}
         onSelectPreset={handleSelectPreset}
         onApplyLiveConditions={handleApplyLiveConditions}
+        onToggleAutoLive={handleToggleAutoLive}
         onRefreshLive={() => refreshLive(true)}
         onJumpLocation={(loc: KeyLocation) =>
           setFlyToTarget((prev) => ({ lat: loc.lat, lon: loc.lon, zoom: loc.zoom, seq: (prev?.seq ?? 0) + 1 }))
@@ -1096,6 +1191,7 @@ function DssWorkspace({
             lsgAvailable={Boolean(metadata?.lsg_available)}
             onClose={() => setHistoryOpen(false)}
             onApplyReplay={(day: DailyHistoryDay) => {
+              setAutoLiveMode(false);
               setActivePresetId(null);
               setDischargeRate(day.discharge_rate_m3s);
               setRainfall24h(day.rainfall_24h_mm);
