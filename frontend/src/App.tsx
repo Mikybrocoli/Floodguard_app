@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BarChart3, Layers, Waves, Wrench, X } from "lucide-react";
+import { BarChart3, Layers, Loader2, Waves, Wrench, X } from "lucide-react";
 import { AnalyticsDrawer } from "./components/AnalyticsDrawer";
 import { KpiHeaderBar } from "./components/KpiHeaderBar";
 import { MapView } from "./components/MapView";
@@ -18,6 +18,8 @@ import {
   inspectPoint,
   predictFlood,
   triggerManualSync,
+  willUsePhysicsEngine,
+  type RetryInfo,
 } from "./services/api";
 import type {
   BasemapMode,
@@ -157,6 +159,13 @@ function DssWorkspace({
   const [showIncidents, setShowIncidents] = useState<boolean>(true);
 
   const [loading, setLoading] = useState<boolean>(false);
+  const [pendingRun, setPendingRun] = useState<{
+    startedAt: number;
+    estimatedSec: number;
+    effectiveMode: EngineMode;
+    retryInfo: RetryInfo | null;
+  } | null>(null);
+  const [elapsedSec, setElapsedSec] = useState<number>(0);
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
   const [syncing, setSyncing] = useState<boolean>(false);
   const [operatorKey, setOperatorKey] = useState("");
@@ -209,7 +218,7 @@ function DssWorkspace({
     crossSectionLat,
     downstreamRain4ZonesMm,
     customBarriers,
-    syncStatus?.data_version,
+    syncStatus?.data_version ?? 1,
   ]);
   const currentScenarioRef = useRef(scenarioKey);
   useEffect(() => {
@@ -222,6 +231,12 @@ function DssWorkspace({
   const predictAbortRef = useRef<AbortController | null>(null);
   const inspectAbortRef = useRef<AbortController | null>(null);
   const knownVersionRef = useRef<number | null>(null);
+  const durationEmaRef = useRef<{ fast_lgbm: number; lsg_hybrid: number }>({
+    fast_lgbm: 6,
+    lsg_hybrid: 15,
+  });
+  const completedKeysRef = useRef<Set<string>>(new Set());
+  const isFirstPredictRef = useRef<boolean>(true);
 
   const loadStaticData = useCallback(() => {
     return Promise.all([
@@ -269,7 +284,22 @@ function DssWorkspace({
     const ctrl = new AbortController();
     predictAbortRef.current = ctrl;
     const requestKey = scenarioKey;
+    const effectiveMode: EngineMode = willUsePhysicsEngine({
+      engine_mode: engineMode,
+      infra_state: infraState,
+      culvert_alpha: culvertAlpha,
+      retrofit_design_id: retrofitDesignId,
+      downstream_rain_4zones_mm: downstreamRain4ZonesMm,
+      custom_barriers: customBarriers,
+    })
+      ? "lsg_hybrid"
+      : "fast_lgbm";
+    const isCachedKey = completedKeysRef.current.has(requestKey);
+    const estimatedSec = isCachedKey ? 1.5 : Math.max(1, Math.round(durationEmaRef.current[effectiveMode]));
+    const startedAt = performance.now();
     setLoading(true);
+    setPendingRun({ startedAt, estimatedSec, effectiveMode, retryInfo: null });
+    setElapsedSec(0);
     return predictFlood(
       {
         discharge_rate: dischargeRate,
@@ -284,7 +314,26 @@ function DssWorkspace({
         downstream_rain_4zones_mm: downstreamRain4ZonesMm,
         custom_barriers: customBarriers,
       },
-      ctrl.signal
+      ctrl.signal,
+      (info) => {
+        if (ctrl.signal.aborted || currentScenarioRef.current !== requestKey) return;
+        setPendingRun((prev) =>
+          prev
+            ? {
+                ...prev,
+                retryInfo: info,
+                estimatedSec: Math.max(
+                  prev.estimatedSec,
+                  Math.ceil(
+                    (performance.now() - prev.startedAt) / 1000 +
+                      info.waitMs / 1000 +
+                      Math.round(durationEmaRef.current[effectiveMode] * 0.6)
+                  )
+                ),
+              }
+            : prev
+        );
+      }
     )
       .then((res) => {
         if (ctrl.signal.aborted || currentScenarioRef.current !== requestKey) return;
@@ -298,16 +347,39 @@ function DssWorkspace({
             .catch(() => {});
           return;
         }
+        const actualSec = (performance.now() - startedAt) / 1000;
+        if (!isCachedKey && actualSec >= 0.4) {
+          durationEmaRef.current[effectiveMode] = Math.min(
+            55,
+            Math.max(1, durationEmaRef.current[effectiveMode] * 0.4 + actualSec * 0.6)
+          );
+        }
+        completedKeysRef.current.add(requestKey);
+        if (completedKeysRef.current.size > 64) {
+          const oldest = completedKeysRef.current.values().next().value;
+          if (oldest !== undefined) completedKeysRef.current.delete(oldest);
+        }
         setPredictionSnapshot({ key: requestKey, data: res });
         setErrorMsg(null);
       })
       .catch((err: Error) => {
         if (err.name !== "AbortError" && currentScenarioRef.current === requestKey) {
-          setErrorMsg(err.message);
+          const stText = UI_TEXT[uiLang].status;
+          if (err.name === "TimeoutError") {
+            setErrorMsg(stText.timeoutError(effectiveMode === "lsg_hybrid" ? 65 : 35));
+          } else if (err.message.startsWith("HTTP 429")) {
+            setErrorMsg(stText.busyError);
+          } else {
+            setErrorMsg(err.message);
+          }
         }
       })
       .finally(() => {
-        if (predictAbortRef.current === ctrl) setLoading(false);
+        if (predictAbortRef.current === ctrl) {
+          setLoading(false);
+          setPendingRun(null);
+          setElapsedSec(0);
+        }
       });
   }, [
     dischargeRate,
@@ -322,6 +394,7 @@ function DssWorkspace({
     downstreamRain4ZonesMm,
     customBarriers,
     scenarioKey,
+    uiLang,
   ]);
 
   useEffect(() => {
@@ -432,13 +505,23 @@ function DssWorkspace({
   };
 
   useEffect(() => {
+    if (!pendingRun) return;
+    const id = window.setInterval(() => {
+      setElapsedSec((performance.now() - pendingRun.startedAt) / 1000);
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [pendingRun]);
+
+  useEffect(() => {
     if (debounceRef.current) window.clearTimeout(debounceRef.current);
     inspectAbortRef.current?.abort();
     setPointSnapshot(null);
     setInspectLoading(false);
+    const delay = isFirstPredictRef.current ? 0 : 400;
+    isFirstPredictRef.current = false;
     debounceRef.current = window.setTimeout(() => {
       runPrediction();
-    }, 100);
+    }, delay);
     return () => {
       if (debounceRef.current) window.clearTimeout(debounceRef.current);
       predictAbortRef.current?.abort();
@@ -698,6 +781,21 @@ function DssWorkspace({
     Math.abs(culvertAlpha - 0.06) > 0.005;
   const hasCustomOverlay = overlayMode !== "depth";
 
+  const tStatus = UI_TEXT[uiLang].status;
+  const showWaitBanner = Boolean(loading && pendingRun && (elapsedSec >= 0.35 || pendingRun.retryInfo !== null));
+  const isOvertime = Boolean(pendingRun && elapsedSec > pendingRun.estimatedSec);
+  const remainingSec = pendingRun ? Math.max(1, Math.ceil(pendingRun.estimatedSec - elapsedSec)) : 0;
+  const elapsedRounded = Math.max(1, Math.floor(elapsedSec));
+  const progressPct = pendingRun
+    ? elapsedSec <= pendingRun.estimatedSec
+      ? Math.min(92, Math.max(8, (elapsedSec / Math.max(pendingRun.estimatedSec, 1)) * 92))
+      : Math.min(98, 92 + ((elapsedSec - pendingRun.estimatedSec) / 20) * 6)
+    : 0;
+  const waitHint =
+    showWaitBanner && pendingRun
+      ? tStatus.headerWaitShort(isOvertime ? elapsedRounded : remainingSec, isOvertime)
+      : null;
+
   const tDock = UI_TEXT[uiLang].dock;
   const dockItems: Array<{
     id: DockPanel;
@@ -759,6 +857,7 @@ function DssWorkspace({
       <KpiHeaderBar
         prediction={prediction}
         loading={loading}
+        waitHint={waitHint}
         syncStatus={syncStatus}
         syncing={syncing}
         opsSummary={opsSummary}
@@ -794,10 +893,56 @@ function DssWorkspace({
         }}
       />
 
+      {/* Adaptive Wait-Time Status Banner */}
+      {showWaitBanner && pendingRun && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="no-print workspace-loading map-surface px-3 py-2 text-xs"
+        >
+          <div className="flex items-center gap-2">
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-sky-500" aria-hidden="true" />
+            <span className="font-medium text-zinc-900 dark:text-[#ededef]">
+              {pendingRun.effectiveMode === "lsg_hybrid" ? tStatus.computingLsg : tStatus.computingFast}
+            </span>
+            <span className="ml-auto font-mono text-[11px] tabular-nums text-[var(--muted)]">
+              {waitHint}
+            </span>
+          </div>
+          <p className="mt-1 text-[11px] text-[var(--muted)]">
+            {pendingRun.retryInfo
+              ? tStatus.retryingBusy(
+                  pendingRun.retryInfo.attempt,
+                  pendingRun.retryInfo.maxAttempts,
+                  Math.max(1, Math.round(pendingRun.retryInfo.waitMs / 1000))
+                )
+              : isOvertime
+                ? tStatus.etaOvertime(elapsedRounded)
+                : tStatus.etaRemaining(remainingSec, elapsedRounded, pendingRun.estimatedSec)}
+          </p>
+          <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-zinc-200 dark:bg-white/[0.1]">
+            <div
+              className="h-full rounded-full bg-sky-500 transition-[width] duration-200 ease-out"
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
+        </div>
+      )}
+
       {/* Dismissible Floating Error Toast */}
       {errorMsg && (
         <div role="alert" className="no-print workspace-error flex items-center gap-2 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-500/40 dark:bg-rose-950 dark:text-rose-200">
           <span className="flex-1">{errorMsg}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setErrorMsg(null);
+              runPrediction();
+            }}
+            className="shrink-0 rounded border border-rose-300 bg-white/80 px-2 py-0.5 text-[11px] font-medium text-rose-800 hover:bg-rose-100 dark:border-rose-500/40 dark:bg-rose-900/50 dark:text-rose-100 dark:hover:bg-rose-800/60"
+          >
+            {tStatus.retryBtn}
+          </button>
           <button
             type="button"
             onClick={() => setErrorMsg(null)}

@@ -4,6 +4,7 @@ import base64
 from collections import OrderedDict
 import io
 import json
+import os
 import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -29,7 +30,7 @@ from app.schemas.flood import (
 )
 
 STATE_TO_ID = {"S0": 0, "S1": 1, "S2": 2}
-MAX_CACHE_ENTRIES = 64
+MAX_STATE_CACHE_ENTRIES = 96
 
 
 def _build_pure_features(static_feats: np.ndarray, q: float, r: float, tide: float, infra_id: int) -> np.ndarray:
@@ -186,6 +187,12 @@ class SurrogateEngine:
         lsg_t_path = WEIGHTS_DIR / "webapp_lsg_duration_lgbm.pkl"
         self.lsg_depth_model = joblib.load(lsg_d_path)["model"] if lsg_d_path.exists() else None
         self.lsg_dur_model = joblib.load(lsg_t_path)["model"] if lsg_t_path.exists() else None
+        lgbm_threads_raw = os.getenv("BAHA_LGBM_THREADS", "").strip()
+        if lgbm_threads_raw.isdigit() and int(lgbm_threads_raw) > 0:
+            lgbm_threads = int(lgbm_threads_raw)
+            for mdl in (self.depth_model, self.dur_model, self.lsg_depth_model, self.lsg_dur_model):
+                if mdl is not None and hasattr(mdl, "set_params"):
+                    mdl.set_params(n_jobs=lgbm_threads)
         self.lsg_available = bool(
             self.coarse_mesh is not None and self.lsg_depth_model is not None and self.lsg_dur_model is not None
         )
@@ -203,7 +210,7 @@ class SurrogateEngine:
             self.geo_layers[lname] = json.loads((SPATIAL_DIR / f"{lname}.geojson").read_text(encoding="utf-8"))
 
         self._cache_lock = threading.Lock()
-        self._grid_cache: OrderedDict[tuple, Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, float, str]] = OrderedDict()
+        self._state_cache: OrderedDict[tuple, Tuple[np.ndarray, np.ndarray, float]] = OrderedDict()
 
         # Warm up LightGBM thread pool once at startup
         _ = self.depth_model.predict(_build_pure_features(self.static_feats[:32], 5000.0, 200.0, 1.6, 2))
@@ -240,6 +247,91 @@ class SurrogateEngine:
                     resolved_seg = None
                     eff_alpha = 0.06
         return eff_alpha, resolved_seg, resolved_design
+
+    def _predict_single_state(
+        self,
+        q: float,
+        r: float,
+        tide: float,
+        state: str,
+        mode_used: str,
+        culvert_alpha: float,
+        seg_alphas: Optional[Tuple[float, ...]],
+        rain4_key: Optional[Tuple[float, ...]],
+        custom_barriers: Optional[List[CustomBarrierSpec]],
+        barriers_key: Optional[tuple],
+    ) -> Tuple[np.ndarray, np.ndarray, float]:
+        r_eff = float(np.mean(rain4_key)) if (mode_used == "lsg_hybrid" and rain4_key is not None) else float(r)
+        is_dry_forcing = (q <= 1.0) and (r_eff <= 0.1) and (rain4_key is None or max(rain4_key) <= 0.1)
+        norm_alpha = 0.06 if (state not in ("S1", "S2") or abs(culvert_alpha - 0.06) <= 1e-4) else round(float(culvert_alpha), 4)
+        norm_seg = seg_alphas if state == "S2" else None
+        norm_rain4 = rain4_key if mode_used == "lsg_hybrid" else None
+        norm_barriers = barriers_key if mode_used == "lsg_hybrid" else None
+
+        state_key = (
+            round(float(q), 1),
+            round(float(r_eff), 1),
+            round(float(tide), 2),
+            state,
+            mode_used,
+            norm_alpha,
+            norm_seg,
+            norm_rain4,
+            norm_barriers,
+        )
+        with self._cache_lock:
+            cached = self._state_cache.get(state_key)
+            if cached is not None:
+                self._state_cache.move_to_end(state_key)
+                return cached
+
+        state_id = STATE_TO_ID[state]
+        t0 = time.perf_counter()
+        if (
+            mode_used == "lsg_hybrid"
+            and self.coarse_mesh is not None
+            and self.lsg_depth_model is not None
+            and self.lsg_dur_model is not None
+        ):
+            Hc, Wc = self.coarse_mesh["dem_bare"].shape
+            zf = (self.H / Hc, self.W / Wc)
+            hc, _, _ = run_2d_inertial_solver(
+                self.coarse_mesh,
+                q,
+                r_eff,
+                tide,
+                infra_state=state,
+                sim_hours=8.0,
+                culvert_alpha=norm_alpha,
+                seg_alphas=norm_seg,
+                dt_max=24.0,
+                downstream_rain_4zones_mm=norm_rain4,
+                custom_barriers=custom_barriers,
+            )
+            hc_up = ndimage.zoom(hc, zf, order=1).astype(np.float32)[self.active_fp]
+            X_lsg = _build_lsg_features(self.static_feats, q, r_eff, tide, state_id, hc_up)
+            # Paper 2 post-lock finding: avoid clamping dry 600 m parents (LSG_raw recovers overbank storage)
+            if is_dry_forcing:
+                h_v = np.clip(hc_up, 0.0, None).astype(np.float32)
+            else:
+                h_v = np.clip(hc_up + self.lsg_depth_model.predict(X_lsg), 0.0, None).astype(np.float32)
+            d_v = np.where(
+                h_v < 0.05, 0.0, np.clip(self.lsg_dur_model.predict(X_lsg), 0.0, 12.0)
+            ).astype(np.float32)
+            inf_ms = (time.perf_counter() - t0) * 1000.0
+        else:
+            X = _build_pure_features(self.static_feats, q, r, tide, state_id)
+            h_v = np.clip(self.depth_model.predict(X), 0.0, None).astype(np.float32)
+            inf_ms = (time.perf_counter() - t0) * 1000.0
+            d_v = np.clip(self.dur_model.predict(X), 0.0, 12.0).astype(np.float32)
+
+        entry = (h_v, d_v, inf_ms)
+        with self._cache_lock:
+            self._state_cache[state_key] = entry
+            self._state_cache.move_to_end(state_key)
+            if len(self._state_cache) > MAX_STATE_CACHE_ENTRIES:
+                self._state_cache.popitem(last=False)
+        return entry
 
     def predict_grids(
         self,
@@ -287,104 +379,12 @@ class SurrogateEngine:
         )
         mode_used = "lsg_hybrid" if (needs_physics and self.lsg_available) else "fast_lgbm"
 
-        cache_key = (
-            round(float(q), 1),
-            round(float(r), 1),
-            round(float(tide), 2),
-            infra_state,
-            compare_baseline,
-            mode_used,
-            eff_alpha if infra_state in ("S1", "S2") else 0.06,
-            resolved_seg,
-            rain4_key,
-            barriers_key,
+        h_act_v, d_act_v, inf_ms = self._predict_single_state(
+            q, r, tide, infra_state, mode_used, eff_alpha, resolved_seg, rain4_key, custom_barriers, barriers_key
         )
-        with self._cache_lock:
-            cached = self._grid_cache.get(cache_key)
-            if cached is not None:
-                self._grid_cache.move_to_end(cache_key)
-                h_act, h_base, d_act, d_base, orig_ms, m_used = cached
-                return h_act, h_base, d_act, d_base, orig_ms, m_used, eff_alpha, resolved_design
-
-        id_act = STATE_TO_ID[infra_state]
-        id_base = STATE_TO_ID[compare_baseline]
-        r_eff = float(np.mean(rain4_key)) if rain4_key is not None else float(r)
-        is_dry_forcing = (q <= 1.0) and (r_eff <= 0.1) and (rain4_key is None or max(rain4_key) <= 0.1)
-
-        t0 = time.perf_counter()
-        if mode_used == "lsg_hybrid" and self.coarse_mesh is not None and self.lsg_depth_model is not None and self.lsg_dur_model is not None:
-            Hc, Wc = self.coarse_mesh["dem_bare"].shape
-            zf = (self.H / Hc, self.W / Wc)
-
-            hc_act, _, _ = run_2d_inertial_solver(
-                self.coarse_mesh,
-                q,
-                r_eff,
-                tide,
-                infra_state=infra_state,
-                sim_hours=8.0,
-                culvert_alpha=eff_alpha,
-                seg_alphas=resolved_seg,
-                dt_max=24.0,
-                downstream_rain_4zones_mm=rain4_key,
-                custom_barriers=custom_barriers,
-            )
-            hc_act_up = ndimage.zoom(hc_act, zf, order=1).astype(np.float32)[self.active_fp]
-            X_lsg_act = _build_lsg_features(self.static_feats, q, r_eff, tide, id_act, hc_act_up)
-            # Paper 2 post-lock finding: avoid clamping dry 600 m parents (LSG_raw recovers overbank storage)
-            if is_dry_forcing:
-                h_act_v = np.clip(hc_act_up, 0.0, None).astype(np.float32)
-            else:
-                h_act_v = np.clip(hc_act_up + self.lsg_depth_model.predict(X_lsg_act), 0.0, None).astype(np.float32)
-            d_act_v = np.where(
-                h_act_v < 0.05, 0.0, np.clip(self.lsg_dur_model.predict(X_lsg_act), 0.0, 12.0)
-            ).astype(np.float32)
-            inf_ms = (time.perf_counter() - t0) * 1000.0
-
-            if (
-                id_base == id_act
-                and abs(eff_alpha - 0.06) <= 1e-4
-                and resolved_seg is None
-                and barriers_key is None
-            ):
-                h_base_v = h_act_v
-                d_base_v = d_act_v
-            else:
-                hc_base, _, _ = run_2d_inertial_solver(
-                    self.coarse_mesh,
-                    q,
-                    r_eff,
-                    tide,
-                    infra_state=compare_baseline,
-                    sim_hours=8.0,
-                    culvert_alpha=0.06,
-                    seg_alphas=None,
-                    dt_max=24.0,
-                    downstream_rain_4zones_mm=rain4_key,
-                    custom_barriers=None,
-                )
-                hc_base_up = ndimage.zoom(hc_base, zf, order=1).astype(np.float32)[self.active_fp]
-                X_lsg_base = _build_lsg_features(self.static_feats, q, r_eff, tide, id_base, hc_base_up)
-                if is_dry_forcing:
-                    h_base_v = np.clip(hc_base_up, 0.0, None).astype(np.float32)
-                else:
-                    h_base_v = np.clip(hc_base_up + self.lsg_depth_model.predict(X_lsg_base), 0.0, None).astype(np.float32)
-                d_base_v = np.where(
-                    h_base_v < 0.05, 0.0, np.clip(self.lsg_dur_model.predict(X_lsg_base), 0.0, 12.0)
-                ).astype(np.float32)
-        else:
-            X_act = _build_pure_features(self.static_feats, q, r, tide, id_act)
-            h_act_v = np.clip(self.depth_model.predict(X_act), 0.0, None).astype(np.float32)
-            inf_ms = (time.perf_counter() - t0) * 1000.0
-            d_act_v = np.clip(self.dur_model.predict(X_act), 0.0, 12.0).astype(np.float32)
-
-            if id_base == id_act:
-                h_base_v = h_act_v
-                d_base_v = d_act_v
-            else:
-                X_base = _build_pure_features(self.static_feats, q, r, tide, id_base)
-                h_base_v = np.clip(self.depth_model.predict(X_base), 0.0, None).astype(np.float32)
-                d_base_v = np.clip(self.dur_model.predict(X_base), 0.0, 12.0).astype(np.float32)
+        h_base_v, d_base_v, _ = self._predict_single_state(
+            q, r, tide, compare_baseline, mode_used, 0.06, None, rain4_key, None, None
+        )
 
         h_act = np.zeros((self.H, self.W), dtype=np.float32)
         h_base = np.zeros((self.H, self.W), dtype=np.float32)
@@ -395,11 +395,6 @@ class SurrogateEngine:
         h_base[self.active_fp] = h_base_v
         d_act[self.active_fp] = d_act_v
         d_base[self.active_fp] = d_base_v
-
-        with self._cache_lock:
-            self._grid_cache[cache_key] = (h_act, h_base, d_act, d_base, inf_ms, mode_used)
-            if len(self._grid_cache) > MAX_CACHE_ENTRIES:
-                self._grid_cache.popitem(last=False)
 
         return h_act, h_base, d_act, d_base, inf_ms, mode_used, eff_alpha, resolved_design
 

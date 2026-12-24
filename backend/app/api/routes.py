@@ -60,7 +60,7 @@ def _require_operator_key(x_api_key: Optional[str]) -> None:
 
 def _prediction_slot(request: Request):
     limits.check(f"predict:{request.client.host if request.client else 'unknown'}", 120, 60)
-    with limits.slot("prediction", maximum=2):
+    with limits.slot("prediction", maximum=2, wait_s=8.0):
         yield
 
 

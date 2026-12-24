@@ -994,15 +994,23 @@ def record_dam_telemetry(payload: Dict[str, Any], actor: str) -> Dict[str, Any]:
             return _format_telemetry_row(row, now_utc=now_dt)
 
 
-def get_active_dam_telemetry(now_utc: Optional[datetime] = None) -> Optional[Dict[str, Any]]:
-    with _get_conn() as conn:
-        row = conn.execute(
+def get_active_dam_telemetry(
+    now_utc: Optional[datetime] = None,
+    conn: Any = None,
+) -> Optional[Dict[str, Any]]:
+    def _query(c: Any) -> Optional[Dict[str, Any]]:
+        row = c.execute(
             "SELECT * FROM dam_telemetry WHERE is_active = 1 ORDER BY id DESC LIMIT 1"
         ).fetchone()
         if row is None:
             return None
         formatted = _format_telemetry_row(row, now_utc=now_utc)
         return formatted if formatted["is_active"] else None
+
+    if conn is not None:
+        return _query(conn)
+    with _get_conn() as c:
+        return _query(c)
 
 
 def list_dam_telemetry(limit: int = 20, now_utc: Optional[datetime] = None) -> List[Dict[str, Any]]:
@@ -1031,10 +1039,13 @@ def _segment_index_for_lat(lat_deg: float) -> int:
     return 3
 
 
-def compute_field_calibration_profile() -> Dict[str, Any]:
+def compute_field_calibration_profile(conn: Any = None) -> Dict[str, Any]:
     """Aggregate VERIFIED field surveys into 4-segment CT.01 culvert ratios and HWM validation metrics."""
-    with _get_conn() as conn:
+    if conn is not None:
         rows = [dict(r) for r in conn.execute("SELECT * FROM field_surveys ORDER BY checkpoint_id ASC").fetchall()]
+    else:
+        with _get_conn() as c:
+            rows = [dict(r) for r in c.execute("SELECT * FROM field_surveys ORDER BY checkpoint_id ASC").fetchall()]
 
     verified = [r for r in rows if r.get("survey_status") == "VERIFIED"]
     seg_buckets: List[List[float]] = [[], [], [], []]
@@ -1110,8 +1121,8 @@ def get_ops_summary() -> Dict[str, Any]:
             "open_incidents_count": open_incidents,
             "total_incidents_count": total_incidents,
             "active_bulletin": active_dict,
-            "active_telemetry": get_active_dam_telemetry(),
-            "field_calibration": compute_field_calibration_profile(),
+            "active_telemetry": get_active_dam_telemetry(conn=conn),
+            "field_calibration": compute_field_calibration_profile(conn=conn),
         }
 
 

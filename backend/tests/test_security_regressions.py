@@ -8,6 +8,7 @@ from pathlib import Path
 import secrets
 import sys
 import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -160,6 +161,39 @@ class SecurityRegressions(unittest.TestCase):
                 limiter.check("test", 1, 60)
         with patch("app.core.request_limits.time.monotonic", return_value=161):
             limiter.check("test", 1, 60)
+
+    def test_slot_wait_queue_and_single_conn_ops_summary(self):
+        limiter = RequestLimits()
+        entered = threading.Event()
+        release = threading.Event()
+
+        def holder():
+            with limiter.slot("wait-test", maximum=1):
+                entered.set()
+                release.wait(timeout=1.0)
+
+        t = threading.Thread(target=holder)
+        t.start()
+        self.assertTrue(entered.wait(timeout=1.0))
+        try:
+            with self.assertRaises(HTTPException) as ctx:
+                with limiter.slot("wait-test", maximum=1, wait_s=0.05):
+                    pass
+            self.assertEqual(ctx.exception.status_code, 429)
+
+            releaser = threading.Timer(0.1, release.set)
+            releaser.start()
+            with limiter.slot("wait-test", maximum=1, wait_s=0.5):
+                pass
+            releaser.join(timeout=1.0)
+        finally:
+            release.set()
+            t.join(timeout=1.0)
+
+        with patch.object(ops_db, "_get_conn", wraps=ops_db._get_conn) as spy:
+            summary = ops_db.get_ops_summary()
+            self.assertEqual(spy.call_count, 1)
+            self.assertIn("field_calibration", summary)
 
     def test_inspector_has_no_safe_label_for_missing_model_data(self):
         eng = self._synthetic_engine()

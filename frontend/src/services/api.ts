@@ -26,30 +26,89 @@ import type {
   TelegramBotStatus,
 } from "../types/flood";
 
-const DEFAULT_FETCH_TIMEOUT_MS = 20_000;
+const DEFAULT_FETCH_TIMEOUT_MS = 25_000;
+const PREDICT_FAST_TIMEOUT_MS = 35_000;
+const PREDICT_LSG_TIMEOUT_MS = 65_000;
 
-async function fetchJson<T>(url: string, init?: RequestInit, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS): Promise<T> {
-  const ctrl = new AbortController();
-  const extSignal = init?.signal;
-  const onExtAbort = () => ctrl.abort(extSignal?.reason);
-  if (extSignal) {
-    if (extSignal.aborted) {
-      ctrl.abort(extSignal.reason);
-    } else {
-      extSignal.addEventListener("abort", onExtAbort, { once: true });
+export interface RetryInfo {
+  attempt: number;
+  maxAttempts: number;
+  waitMs: number;
+}
+
+export function willUsePhysicsEngine(
+  params: Pick<
+    PredictFloodRequest,
+    "engine_mode" | "infra_state" | "culvert_alpha" | "retrofit_design_id" | "downstream_rain_4zones_mm" | "custom_barriers"
+  >
+): boolean {
+  return (
+    params.engine_mode === "lsg_hybrid" ||
+    ((params.infra_state === "S1" || params.infra_state === "S2") && Math.abs(params.culvert_alpha - 0.06) > 1e-4) ||
+    (params.infra_state === "S2" && Boolean(params.retrofit_design_id && params.retrofit_design_id !== "P-01")) ||
+    (Array.isArray(params.downstream_rain_4zones_mm) && params.downstream_rain_4zones_mm.length === 4) ||
+    (Array.isArray(params.custom_barriers) && params.custom_barriers.length > 0)
+  );
+}
+
+function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException("Aborted", "AbortError"));
+      return;
     }
-  }
-  const timer = window.setTimeout(() => ctrl.abort(new DOMException("Request timed out", "TimeoutError")), timeoutMs);
-  try {
-    const res = await fetch(url, { ...init, signal: ctrl.signal });
-    if (!res.ok) {
-      const text = await res.text();
-      throw new Error(`HTTP ${res.status}: ${text}`);
+    const timer = window.setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      window.clearTimeout(timer);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+async function fetchJson<T>(
+  url: string,
+  init?: RequestInit,
+  timeoutMs = DEFAULT_FETCH_TIMEOUT_MS,
+  retryOpts?: { maxRetries?: number; onRetry?: (info: RetryInfo) => void }
+): Promise<T> {
+  const maxRetries = retryOpts?.maxRetries ?? 0;
+  for (let attempt = 0; ; attempt++) {
+    const ctrl = new AbortController();
+    const extSignal = init?.signal;
+    const onExtAbort = () => ctrl.abort(extSignal?.reason);
+    if (extSignal) {
+      if (extSignal.aborted) {
+        ctrl.abort(extSignal.reason);
+      } else {
+        extSignal.addEventListener("abort", onExtAbort, { once: true });
+      }
     }
-    return (await res.json()) as Promise<T>;
-  } finally {
-    window.clearTimeout(timer);
-    extSignal?.removeEventListener("abort", onExtAbort);
+    const timer = window.setTimeout(() => ctrl.abort(new DOMException("Request timed out", "TimeoutError")), timeoutMs);
+    try {
+      const res = await fetch(url, { ...init, signal: ctrl.signal });
+      if (res.status === 429 && attempt < maxRetries) {
+        const rawRa = Number(res.headers.get("Retry-After"));
+        const parsedMs = Number.isFinite(rawRa) && rawRa > 0 ? rawRa * 1000 : 2000 * (attempt + 1);
+        const waitMs = Math.min(6000, Math.max(1500, parsedMs));
+        retryOpts?.onRetry?.({ attempt: attempt + 1, maxAttempts: maxRetries, waitMs });
+        window.clearTimeout(timer);
+        extSignal?.removeEventListener("abort", onExtAbort);
+        await sleepWithSignal(waitMs, extSignal ?? undefined);
+        continue;
+      }
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(`HTTP ${res.status}: ${text}`);
+      }
+      return (await res.json()) as Promise<T>;
+    } finally {
+      window.clearTimeout(timer);
+      extSignal?.removeEventListener("abort", onExtAbort);
+    }
   }
 }
 
@@ -69,14 +128,21 @@ export function getSpatialLayer(
 
 export function predictFlood(
   payload: PredictFloodRequest,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onRetry?: (info: RetryInfo) => void
 ): Promise<PredictFloodResponse> {
-  return fetchJson<PredictFloodResponse>("/api/predict-flood", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-    signal,
-  });
+  const timeoutMs = willUsePhysicsEngine(payload) ? PREDICT_LSG_TIMEOUT_MS : PREDICT_FAST_TIMEOUT_MS;
+  return fetchJson<PredictFloodResponse>(
+    "/api/predict-flood",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal,
+    },
+    timeoutMs,
+    { maxRetries: 2, onRetry }
+  );
 }
 
 export function getSyncStatus(): Promise<SyncStatus> {
@@ -121,7 +187,10 @@ export function getCrossSection(
     q.set("retrofit_design_id", params.retrofit_design_id);
   }
   appendSpatialOverrides(q, params);
-  return fetchJson<CrossSectionResponse>(`/api/cross-section?${q.toString()}`, { signal });
+  const timeoutMs = willUsePhysicsEngine(params) ? PREDICT_LSG_TIMEOUT_MS : PREDICT_FAST_TIMEOUT_MS;
+  return fetchJson<CrossSectionResponse>(`/api/cross-section?${q.toString()}`, { signal }, timeoutMs, {
+    maxRetries: 2,
+  });
 }
 
 export function inspectPoint(
@@ -145,7 +214,10 @@ export function inspectPoint(
     q.set("retrofit_design_id", params.retrofit_design_id);
   }
   appendSpatialOverrides(q, params);
-  return fetchJson<PointInspectResponse>(`/api/point-inspect?${q.toString()}`, { signal });
+  const timeoutMs = willUsePhysicsEngine(params) ? PREDICT_LSG_TIMEOUT_MS : PREDICT_FAST_TIMEOUT_MS;
+  return fetchJson<PointInspectResponse>(`/api/point-inspect?${q.toString()}`, { signal }, timeoutMs, {
+    maxRetries: 2,
+  });
 }
 
 export function getLiveConditions(forceRefresh = false): Promise<LiveConditionsResponse> {

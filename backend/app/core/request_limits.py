@@ -11,6 +11,7 @@ from fastapi import HTTPException
 class RequestLimits:
     def __init__(self) -> None:
         self._lock = threading.Lock()
+        self._cond = threading.Condition(self._lock)
         self._windows = OrderedDict()
         self._active = {}
 
@@ -28,16 +29,21 @@ class RequestLimits:
                 self._windows.popitem(last=False)
 
     @contextmanager
-    def slot(self, key: str, maximum: int = 1):
-        with self._lock:
-            if self._active.get(key, 0) >= maximum:
-                raise HTTPException(429, "Service busy; retry later", headers={"Retry-After": "2"})
+    def slot(self, key: str, maximum: int = 1, wait_s: float = 0.0):
+        deadline = time.monotonic() + max(0.0, float(wait_s))
+        with self._cond:
+            while self._active.get(key, 0) >= maximum:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise HTTPException(429, "Service busy; retry later", headers={"Retry-After": "2"})
+                self._cond.wait(timeout=remaining)
             self._active[key] = self._active.get(key, 0) + 1
         try:
             yield
         finally:
-            with self._lock:
+            with self._cond:
                 self._active[key] -= 1
+                self._cond.notify()
 
 
 limits = RequestLimits()

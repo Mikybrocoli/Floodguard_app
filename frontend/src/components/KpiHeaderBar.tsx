@@ -11,6 +11,7 @@ import {
   Globe,
   Layers,
   Link2,
+  Loader2,
   Moon,
   MoreHorizontal,
   Radio,
@@ -34,6 +35,7 @@ import type {
 interface Props {
   prediction: PredictFloodResponse | null;
   loading: boolean;
+  waitHint?: string | null;
   syncStatus: SyncStatus | null;
   syncing: boolean;
   opsSummary: OpsSummary | null;
@@ -69,6 +71,7 @@ const ALERT_BADGE_STYLES: Record<string, string> = {
 export function KpiHeaderBar({
   prediction,
   loading,
+  waitHint,
   syncStatus,
   syncing,
   opsSummary,
@@ -156,14 +159,29 @@ export function KpiHeaderBar({
       <div className="summary" ref={summaryRef}>
         <div className="summary-row">
           <div role="status" title={alertLabel} className="model-level">
-            <span>{uiLang === "vi" ? "Mô phỏng" : "Simulation"}</span>
+            <span>
+              {uiLang === "vi" ? "Mô phỏng" : "Simulation"}
+              {prediction && loading && waitHint && (
+                <span className="ml-1 font-mono text-[11px] text-sky-600 dark:text-sky-400">
+                  · {waitHint}
+                </span>
+              )}
+            </span>
             {prediction ? (
               <span className={`level-label ${alertStyle}`}>
                 <AlertTriangle aria-hidden="true" />
                 {uiLang === "vi" ? "Cấp" : "Level"} {alertLevel.split("_")[1]}
                 <span className="level-name"> · {UI_TEXT[uiLang].alertLevel[alertLevel]}</span>
               </span>
-            ) : <span>{loading ? "…" : "—"}</span>}
+            ) : loading ? (
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-sky-700 dark:text-sky-300">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                <span>{UI_TEXT[uiLang].status.headerComputing}</span>
+                {waitHint && <span className="font-mono tabular-nums opacity-80">· {waitHint}</span>}
+              </span>
+            ) : (
+              <span>—</span>
+            )}
           </div>
           <div className="core-metrics">
             <InlineKpi

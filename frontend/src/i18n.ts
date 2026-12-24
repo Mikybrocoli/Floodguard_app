@@ -35,6 +35,22 @@ const ALERT_LEVEL_VI: Record<PredictFloodResponse["alert_level"], string> = {
 export const UI_TEXT = {
   vi: {
     alertLevel: ALERT_LEVEL_VI,
+    status: {
+      computingLsg: "Đang chạy Lai vật lý LSG...",
+      computingFast: "Đang chạy AI nhanh (LightGBM)...",
+      etaRemaining: (remS: number, elapsedS: number, estS: number) =>
+        `Ước tính còn ~${remS}s (đã chạy ${elapsedS}s / ~${estS}s)`,
+      etaOvertime: (elapsedS: number) =>
+        `Đang hoàn tất trên máy chủ (đã chạy ${elapsedS}s — máy chủ có thể đang khởi động lại)...`,
+      retryingBusy: (attempt: number, max: number, waitS: number) =>
+        `Máy chủ đang bận — tự động thử lại sau ~${waitS}s (lần ${attempt}/${max})...`,
+      headerWaitShort: (sec: number, overtime: boolean) => (overtime ? `${sec}s...` : `~${sec}s`),
+      headerComputing: "Đang tính",
+      timeoutError: (sec: number) =>
+        `Hết thời gian chờ máy chủ phản hồi (${sec}s). Bạn có thể thử lại hoặc chuyển sang AI nhanh (LightGBM).`,
+      busyError: "Máy chủ tính toán đang quá tải tạm thời (HTTP 429). Vui lòng nhấn Thử lại sau vài giây.",
+      retryBtn: "Thử lại",
+    },
     header: {
       floodedShort: "Ngập",
       deltaHShort: "ΔH Tây",
@@ -293,6 +309,22 @@ export const UI_TEXT = {
   },
   en: {
     alertLevel: ALERT_LEVEL_EN,
+    status: {
+      computingLsg: "Running Physics LSG Hybrid...",
+      computingFast: "Running Fast AI (LightGBM)...",
+      etaRemaining: (remS: number, elapsedS: number, estS: number) =>
+        `Est. ~${remS}s left (${elapsedS}s / ~${estS}s)`,
+      etaOvertime: (elapsedS: number) =>
+        `Finalizing on server (${elapsedS}s elapsed — server may be waking up)...`,
+      retryingBusy: (attempt: number, max: number, waitS: number) =>
+        `Server busy — retrying in ~${waitS}s (attempt ${attempt}/${max})...`,
+      headerWaitShort: (sec: number, overtime: boolean) => (overtime ? `${sec}s...` : `~${sec}s`),
+      headerComputing: "Running",
+      timeoutError: (sec: number) =>
+        `Server response timed out (${sec}s). Retry or switch to Fast AI (LightGBM).`,
+      busyError: "Compute server is temporarily busy (HTTP 429). Please click Retry in a few seconds.",
+      retryBtn: "Retry",
+    },
     header: {
       floodedShort: "Flooded",
       deltaHShort: "West ΔH",
