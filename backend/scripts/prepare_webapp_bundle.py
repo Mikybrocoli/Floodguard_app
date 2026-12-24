@@ -394,7 +394,7 @@ def rebuild_full_bundle() -> dict:
 
     sampler = qmc.LatinHypercube(d=3, seed=42)
     u = sampler.random(n=60)
-    Q_vals = 1000.0 + u[:, 0] * 16000.0
+    Q_vals = 1000.0 + u[:, 0] * 19000.0
     R_vals = 50.0 + u[:, 1] * 450.0
     T_vals = 0.5 + u[:, 2] * 1.7
 

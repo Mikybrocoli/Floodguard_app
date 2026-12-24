@@ -7,11 +7,13 @@ import time
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.routes import router as flood_router
-from app.core.config import APP_TITLE, APP_VERSION, CORS_ORIGINS, FRONTEND_DIST_DIR, TILES_DIR
+from app.bot import telegram_bot
+from app.bot.tg_map_view import render_tg_map_html
+from app.core.config import APP_TITLE, APP_VERSION, CORS_ORIGINS, FRONTEND_DIST_DIR, TILES_DIR, validate_operator_config
 from app.models.auto_sync import watch_research_files_loop
 from app.models.surrogate_engine import get_engine
 from app.services import ops_db
@@ -19,8 +21,10 @@ from app.services import ops_db
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    validate_operator_config()
     ops_db.init_db()
     get_engine()
+    await telegram_bot.start()
     stop_event = asyncio.Event()
     watcher_task = asyncio.create_task(watch_research_files_loop(stop_event, interval_s=3.0))
     try:
@@ -28,6 +32,7 @@ async def lifespan(_app: FastAPI):
     finally:
         stop_event.set()
         await watcher_task
+        await telegram_bot.stop()
 
 
 app = FastAPI(title=APP_TITLE, version=APP_VERSION, lifespan=lifespan)
@@ -49,7 +54,12 @@ async def add_security_and_timing_headers(request: Request, call_next):
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     response.headers["X-Process-Time-Ms"] = f"{elapsed_ms:.2f}"
     response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "SAMEORIGIN"
+    if request.url.path == "/tg-map":
+        response.headers["Content-Security-Policy"] = (
+            "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org"
+        )
+    else:
+        response.headers["X-Frame-Options"] = "SAMEORIGIN"
     if request.url.path.startswith("/static/tiles/"):
         response.headers.setdefault("Cache-Control", "public, max-age=3600")
     return response
@@ -62,6 +72,14 @@ async def global_exception_handler(_request: Request, exc: Exception):
 
 app.include_router(flood_router)
 app.mount("/static/tiles", StaticFiles(directory=str(TILES_DIR)), name="sar_tiles")
+
+
+@app.get("/tg-map", include_in_schema=False)
+def serve_telegram_interactive_map():
+    return HTMLResponse(
+        render_tg_map_html(),
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+    )
 
 # Unified single-origin Production SPA serving when frontend/dist is built
 if FRONTEND_DIST_DIR.exists() and (FRONTEND_DIST_DIR / "index.html").exists():
@@ -77,4 +95,7 @@ if FRONTEND_DIST_DIR.exists() and (FRONTEND_DIST_DIR / "index.html").exists():
         dist_root = FRONTEND_DIST_DIR.resolve()
         if full_path and candidate.is_file() and dist_root in candidate.parents:
             return FileResponse(candidate)
-        return FileResponse(dist_root / "index.html")
+        return FileResponse(
+            dist_root / "index.html",
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+        )

@@ -1,15 +1,38 @@
-"""Pydantic v2 request and response schemas for BaHa-FloodGuard Production API (v3.0)."""
+"""Pydantic v2 request and response schemas for BaHa-FloodGuard Production API (v3.1.0)."""
 
 from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 
+AlertLevel = Literal["LEVEL_1_NORMAL", "LEVEL_2_WATCH", "LEVEL_3_WARNING", "LEVEL_4_EMERGENCY"]
+
+
+class CustomBarrierSpec(BaseModel):
+    model_config = {"extra": "forbid"}
+    name: str = Field("Công trình mới", min_length=1, max_length=120)
+    lat_start: float = Field(..., ge=12.88, le=13.18)
+    lon_start: float = Field(..., ge=108.95, le=109.42)
+    lat_end: float = Field(..., ge=12.88, le=13.18)
+    lon_end: float = Field(..., ge=108.95, le=109.42)
+    crest_rise_m: float = Field(3.0, ge=0.5, le=6.0)
+    culvert_alpha: float = Field(0.06, ge=0.01, le=0.40)
+
+
+class CustomBarrierImpactSummary(BaseModel):
+    barrier_count: int
+    total_length_km: float
+    rasterized_600m_cells: int
+    affected_area_km2: float
+    p95_delta_h_m: float
+    max_delta_h_m: float
+    barriers: List[CustomBarrierSpec]
+
 
 class PredictFloodRequest(BaseModel):
-    discharge_rate: float = Field(16100.0, ge=500.0, le=18000.0, description="Song Ba Ha release discharge (m3/s)")
+    discharge_rate: float = Field(18133.43, ge=0.0, le=20000.0, description="VPMC-routed Ba River confluence discharge (SBH + Song Hinh, m3/s)")
     rainfall_24h: float = Field(260.0, ge=0.0, le=600.0, description="24-hour floodplain rainfall (mm)")
     tide_level: float = Field(1.9, ge=0.0, le=3.0, description="East Sea coastal tide level (m)")
     infra_state: Literal["S0", "S1", "S2"] = Field("S2", description="S0=1993 Natural, S1=2021 QL1A, S2=2025 QL1A+CT01")
-    compare_baseline: Literal["S0", "S1"] = Field("S1", description="Counterfactual baseline for ΔH & ΔT")
+    compare_baseline: Literal["S0", "S1", "S2"] = Field("S1", description="Counterfactual baseline for ΔH & ΔT")
     infrastructure_active: Optional[bool] = Field(None, description="Legacy Stage 1 alias (maps true->S2, false->S0)")
     cross_section_lat: float = Field(13.0004, ge=12.89, le=13.17, description="Latitude for West-East transect")
     engine_mode: Literal["fast_lgbm", "lsg_hybrid"] = Field(
@@ -18,6 +41,27 @@ class PredictFloodRequest(BaseModel):
     culvert_alpha: float = Field(0.06, ge=0.01, le=0.40, description="CT.01 culvert opening ratio (Gap A)")
     retrofit_design_id: Optional[str] = Field(None, description="Optional Gap E design ID (P-01..P-07)")
     seg_alphas: Optional[List[float]] = Field(None, description="Optional 4-segment CT.01 opening ratios")
+    downstream_rain_4zones_mm: Optional[List[float]] = Field(
+        None,
+        description="Optional 4-zone 24h downstream rain [Cung_Son, Tuy_Hoa, Hoa_Thinh, O_Loan] in mm",
+    )
+    custom_barriers: Optional[List[CustomBarrierSpec]] = Field(
+        None,
+        max_length=5,
+        description="Optional newly constructed road/dike barriers evaluated on 600m 2D physics + 150m LSG",
+    )
+
+    @field_validator("downstream_rain_4zones_mm")
+    @classmethod
+    def validate_downstream_rain(cls, v: Optional[List[float]]) -> Optional[List[float]]:
+        if v is None:
+            return None
+        if len(v) != 4:
+            raise ValueError("downstream_rain_4zones_mm must contain exactly 4 zone totals")
+        for item in v:
+            if not (0.0 <= item <= 600.0):
+                raise ValueError("each zone rainfall must be within [0.0, 600.0] mm")
+        return v
 
     @field_validator("seg_alphas")
     @classmethod
@@ -62,6 +106,7 @@ class CrossSectionResponse(BaseModel):
 
 
 class PredictFloodResponse(BaseModel):
+    data_version: int = 0
     inference_time_ms: float
     speedup_vs_physics: float
     engine_mode_used: str
@@ -82,7 +127,7 @@ class PredictFloodResponse(BaseModel):
     road_safe_pct: float
     road_caution_pct: float
     road_impassable_pct: float
-    alert_level: str
+    alert_level: AlertLevel
     alert_label_vi: str
     recommended_actions: List[str]
     estimated_exposed_households: int
@@ -93,6 +138,8 @@ class PredictFloodResponse(BaseModel):
     duration_overlay_data_url: str
     mesh_corners_lonlat: List[List[float]]
     cross_section: CrossSectionResponse
+    custom_barrier_summary: Optional[CustomBarrierImpactSummary] = None
+    downstream_rain_mode: Literal["uniform", "idw_4zone"] = "uniform"
 
 
 class PointInspectResponse(BaseModel):
@@ -109,7 +156,7 @@ class PointInspectResponse(BaseModel):
     extra_duration_hours: float
     signed_dist_ct01_km: float
     side_of_ct01: Literal["WEST_UPSTREAM", "EAST_DOWNSTREAM", "CORRIDOR"]
-    risk_tier: Literal["SAFE", "CAUTION", "HIGH", "EXTREME"]
+    risk_tier: Literal["SAFE", "CAUTION", "HIGH", "EXTREME", "NO_DATA", "OUT_OF_DOMAIN"]
     advisory_vi: str
     nested_30m_available: bool = False
     nested_30m_delta_h_m: Optional[float] = None
@@ -117,8 +164,9 @@ class PointInspectResponse(BaseModel):
 
 
 class FieldSurveyUpdate(BaseModel):
-    observed_chainage_km: Optional[str] = None
-    structure_type: Optional[str] = None
+    model_config = {"extra": "forbid"}
+    observed_chainage_km: Optional[str] = Field(None, max_length=120)
+    structure_type: Optional[str] = Field(None, max_length=160)
     aperture_width_m: Optional[float] = Field(None, ge=0.0, le=500.0)
     aperture_height_m: Optional[float] = Field(None, ge=0.0, le=50.0)
     barrel_count: Optional[int] = Field(None, ge=0, le=50)
@@ -130,13 +178,17 @@ class FieldSurveyUpdate(BaseModel):
     resident_duration_h: Optional[float] = Field(None, ge=0.0, le=240.0)
     surveyor_name: Optional[str] = Field(None, max_length=120)
     notes: Optional[str] = Field(None, max_length=1000)
-    survey_status: Optional[Literal["PENDING", "VERIFIED"]] = None
+
+
+class FieldSurveyVerification(BaseModel):
+    reviewer_name: str = Field(..., min_length=2, max_length=120)
+    model_config = {"extra": "forbid"}
 
 
 class IncidentCreate(BaseModel):
     location_name: str = Field(..., min_length=2, max_length=160)
-    latitude_deg: float = Field(..., ge=12.75, le=13.35)
-    longitude_deg: float = Field(..., ge=108.85, le=109.55)
+    latitude_deg: float = Field(..., ge=-90.0, le=90.0)
+    longitude_deg: float = Field(..., ge=-180.0, le=180.0)
     category: Literal["FLOOD_DEPTH", "CULVERT_CLOGGING", "ROAD_CUTOFF", "SLOPE_EMBANKMENT_DAMAGE"]
     severity: Literal["INFO", "WARNING", "CRITICAL"]
     measured_depth_m: Optional[float] = Field(None, ge=0.0, le=15.0)
@@ -148,12 +200,19 @@ class IncidentStatusPatch(BaseModel):
     status: Literal["OPEN", "VERIFIED", "RESOLVED"]
 
 
+class IncidentAiFilterRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    only_unchecked: bool = True
+    auto_resolve_spam: bool = False
+    max_items: int = Field(20, ge=1, le=50)
+
+
 class BulletinCreate(BaseModel):
     author: str = Field(..., min_length=2, max_length=100)
-    alert_level: Literal["LEVEL_1_NORMAL", "LEVEL_2_WATCH", "LEVEL_3_WARNING", "LEVEL_4_EMERGENCY"]
+    alert_level: AlertLevel
     title: str = Field(..., min_length=4, max_length=200)
     message: str = Field(..., min_length=5, max_length=1500)
-    discharge_rate: float = Field(..., ge=500.0, le=18000.0)
+    discharge_rate: float = Field(..., ge=0.0, le=20000.0)
     rainfall_24h: float = Field(..., ge=0.0, le=600.0)
     tide_level: float = Field(..., ge=0.0, le=3.0)
     infra_state: Literal["S0", "S1", "S2"]
@@ -161,3 +220,123 @@ class BulletinCreate(BaseModel):
     inundated_area_km2: float = Field(..., ge=0.0, le=500.0)
     west_p95_delta_h_m: float = Field(..., ge=-2.0, le=10.0)
     road_impassable_pct: float = Field(..., ge=0.0, le=100.0)
+
+
+class DamTelemetryCreate(BaseModel):
+    model_config = {"extra": "forbid"}
+    discharge_rate: float = Field(..., ge=0.0, le=20000.0)
+    cung_son_level_m: Optional[float] = Field(None, ge=0.0, le=60.0)
+    rainfall_24h: Optional[float] = Field(None, ge=0.0, le=600.0)
+    tide_level: Optional[float] = Field(None, ge=0.0, le=3.0)
+    source_ref: str = Field(..., min_length=3, max_length=200)
+    operator: str = Field("Trực ban Chỉ huy PCTT", min_length=2, max_length=100)
+    ttl_hours: float = Field(6.0, ge=0.5, le=24.0)
+    notes: str = Field("", max_length=500)
+    use_field_verified_culverts: bool = False
+
+
+class DamTelemetryRecord(BaseModel):
+    id: int
+    recorded_at: str
+    expires_at: str
+    ttl_hours: float
+    discharge_rate: float
+    cung_son_level_m: Optional[float] = None
+    rainfall_24h: Optional[float] = None
+    tide_level: Optional[float] = None
+    source_ref: str
+    operator: str
+    notes: str
+    use_field_verified_culverts: bool = False
+    is_active: bool
+    is_expired: bool
+    remaining_minutes: int
+
+
+class StacIngestRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    item_id: str = Field(..., min_length=6, max_length=120, pattern=r"^[A-Za-z0-9._-]+$")
+
+
+class PublicUncertaintySummary(BaseModel):
+    nominal_alpha: float
+    worst_case_alpha: float
+    nominal_area_km2: float
+    worst_case_area_km2: float
+    nominal_max_depth_m: float
+    worst_case_max_depth_m: float
+    nominal_road_impassable_pct: float
+    worst_case_road_impassable_pct: float
+    nominal_alert_level: str
+    worst_case_alert_level: str
+
+
+class PublicLiveStatusResponse(BaseModel):
+    mode: Literal["LIVE_OFFICIAL", "BACKGROUND_WATCH"]
+    cadence_summary_vi: str
+    disclaimer_vi: str
+    live_conditions: Dict[str, Any]
+    active_telemetry: Optional[DamTelemetryRecord] = None
+    latest_telemetry: Optional[DamTelemetryRecord] = None
+    active_bulletin: Optional[Dict[str, Any]] = None
+    open_incidents_count: int = 0
+    uncertainty_summary: Optional[PublicUncertaintySummary] = None
+    baseline_prediction: Optional[PredictFloodResponse] = None
+    worst_case_prediction: Optional[PredictFloodResponse] = None
+
+
+class ExpertAuthRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    password: str = Field(..., min_length=1, max_length=200)
+
+
+class ForecastEnvelopeRequest(BaseModel):
+    sbh_release_m3s: float = Field(1316.0, ge=0.0, le=20000.0)
+    sh_release_m3s: float = Field(1209.6, ge=0.0, le=5000.0)
+    sbh_inflow_m3s: Optional[float] = Field(None, ge=0.0, le=20000.0)
+    sh_inflow_m3s: Optional[float] = Field(None, ge=0.0, le=5000.0)
+    inflow_trend_m3s_per_h: float = Field(0.0, ge=-3000.0, le=3000.0)
+    rainfall_24h: float = Field(150.0, ge=0.0, le=600.0)
+    downstream_rain_4zones_mm: Optional[List[float]] = None
+    tide_level: float = Field(1.5, ge=0.0, le=3.0)
+    infra_state: Literal["S0", "S1", "S2"] = "S2"
+    culvert_alpha: float = Field(0.06, ge=0.01, le=0.40)
+    scada_lag_h: int = Field(1, ge=0, le=3)
+    custom_barriers: Optional[List[CustomBarrierSpec]] = Field(None, max_length=5)
+
+    @field_validator("downstream_rain_4zones_mm")
+    @classmethod
+    def validate_envelope_rain(cls, v: Optional[List[float]]) -> Optional[List[float]]:
+        if v is None:
+            return None
+        if len(v) != 4:
+            raise ValueError("downstream_rain_4zones_mm must contain exactly 4 zone totals")
+        for item in v:
+            if not (0.0 <= item <= 600.0):
+                raise ValueError("each zone rainfall must be within [0.0, 600.0] mm")
+        return v
+
+
+class ForecastHorizonPoint(BaseModel):
+    lead_h: int
+    regime: Literal["ROUTING_0_2H", "AUTOREGRESSIVE_3_12H", "ENVELOPE_12_24H"]
+    regime_label_vi: str
+    hold_q_m3s: float
+    trend_q_m3s: float
+    balance_q_m3s: float
+    hold_area_km2: float
+    trend_area_km2: float
+    balance_area_km2: float
+    hold_max_depth_m: float
+    balance_max_depth_m: float
+    balance_alert_level: AlertLevel
+
+
+class ForecastEnvelopeResponse(BaseModel):
+    methodology_note_vi: str
+    nwp_latency_warning_vi: str
+    disclaimer_vi: str
+    scada_lag_h: int
+    short_lead_096_q_m3s: float
+    horizons: List[ForecastHorizonPoint]
+    balance_24h_prediction: PredictFloodResponse

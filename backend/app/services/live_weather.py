@@ -3,14 +3,19 @@ with 15-minute TTL cache and automatic offline fallback to verified station base
 """
 
 import asyncio
-from datetime import datetime, timezone
+from collections import OrderedDict
+from datetime import date, datetime, timedelta, timezone
+from difflib import SequenceMatcher
 import json
+import math
+import re
 import time
 from typing import Any, Dict, List, Optional
+import unicodedata
 
 import httpx
 
-from app.core.config import LIVE_METEO_TTL_S, SPATIAL_DIR
+from app.core.config import LIVE_METEO_TTL_S, SPATIAL_DIR, VRAIN_API_BASE_URL, VRAIN_API_KEY
 
 STATIONS = [
     {"id": "Song_Ba_Ha_Dam", "name": "Đập Thủy điện Sông Ba Hạ", "lat": 13.025, "lon": 108.905},
@@ -19,9 +24,57 @@ STATIONS = [
     {"id": "Tuy_Hoa", "name": "TP. Tuy Hòa (Hạ lưu Đà Rằng)", "lat": 13.095, "lon": 109.305},
 ]
 
+# Paper 2's 8 sub-regional rainfall proxies (4 upstream catchment + 4 downstream floodplain IDW points)
+SUBZONES_8 = [
+    {"id": "An_Khe", "name": "Thượng nguồn An Khê", "zone_group": "upstream", "lat": 14.00670, "lon": 108.69670},
+    {"id": "Ayun_Pa", "name": "Thượng nguồn Ayun Pa", "zone_group": "upstream", "lat": 13.40025, "lon": 108.43503},
+    {"id": "Krong_Pa_Phu_Tuc", "name": "Thượng nguồn Krông Pa", "zone_group": "upstream", "lat": 13.19770, "lon": 108.68550},
+    {"id": "Song_Hinh_Ea_MDoal", "name": "Thượng nguồn Sông Hinh", "zone_group": "upstream", "lat": 12.78330, "lon": 108.87440},
+    {"id": "Cung_Son", "name": "Hạ du Củng Sơn – Sơn Hòa", "zone_group": "downstream", "lat": 13.048, "lon": 109.054},
+    {"id": "Tuy_Hoa", "name": "Bắc sông Ba (Phú Hòa – Tuy Hòa)", "zone_group": "downstream", "lat": 13.095, "lon": 109.305},
+    {"id": "Hoa_Thinh", "name": "Nam sông Ba (Hòa Thịnh – Đông Hòa)", "zone_group": "downstream", "lat": 12.946, "lon": 109.205},
+    {"id": "O_Loan", "name": "Ven biển Ô Loan", "zone_group": "downstream", "lat": 13.28670, "lon": 109.27097},
+]
+_EXTRA_SUBZONES = [sz for sz in SUBZONES_8 if sz["id"] not in {s["id"] for s in STATIONS}]
+
 _CACHE_LOCK = asyncio.Lock()
 _CACHE_DATA: Optional[Dict[str, Any]] = None
 _CACHE_TS: float = 0.0
+_HISTORY_CACHE_LOCK = asyncio.Lock()
+_HISTORY_CACHE: "OrderedDict[tuple[str, str], tuple[float, Dict[str, Any]]]" = OrderedDict()
+
+_SAR_DATE_TO_ID: Dict[str, str] = {
+    "2020-11-11": "sar_20201111",
+    "2021-11-30": "sar_20211130",
+    "2025-11-15": "sar_20251115",
+    "2025-11-16": "sar_20251116",
+    "2025-11-21": "sar_20251121",
+    "2025-11-28": "sar_20251128",
+}
+
+_PUBLISHED_PEAKS: Dict[str, float] = {
+    "2020-11-11": 3615.44,
+    "2021-11-18": 2827.25,
+    "2021-11-30": 2692.25,
+    "2025-11-19": 18133.43,
+    "2025-11-20": 18133.43,
+    "2025-11-21": 18133.43,
+    "2026-11-28": 2525.6,
+    "2026-11-29": 2270.8,
+    "2026-11-30": 2369.3,
+}
+
+_KNOWN_TIDES: Dict[str, float] = {
+    "2019-11-10": 1.5,
+    "2019-11-11": 1.5,
+    "2020-11-10": 1.5,
+    "2020-11-11": 1.5,
+    "2021-11-30": 1.6,
+    "2025-11-16": 1.5,
+    "2025-11-19": 1.9,
+    "2025-11-20": 1.9,
+    "2025-11-21": 1.9,
+}
 
 
 def _build_offline_fallback(reason: str) -> Dict[str, Any]:
@@ -49,61 +102,133 @@ def _build_offline_fallback(reason: str) -> Dict[str, Any]:
 
     glofas_cs = nov26.get("glofas_cung_son_m3s", [1372.0])
     q_cs = float(glofas_cs[-1]) if glofas_cs else 1372.0
-    suggested_q = round(min(17000.0, max(1000.0, q_cs * 1.15)), -1)
-    max_r = max((s["rain_next_24h_mm"] for s in station_rows), default=74.0)
+
+    by_id = {r["id"]: r for r in station_rows}
+    subzones_8 = [
+        {
+            "id": sz["id"],
+            "name": sz["name"],
+            "zone_group": sz["zone_group"],
+            "lat": sz["lat"],
+            "lon": sz["lon"],
+            "rain_last_24h_mm": by_id.get(sz["id"], {}).get("rain_last_24h_mm", 0.0),
+            "rain_next_24h_mm": by_id.get(sz["id"], {}).get("rain_next_24h_mm", by_id.get("Cung_Son", {}).get("rain_next_24h_mm", 0.0)),
+        }
+        for sz in SUBZONES_8
+    ]
+    sub_map = {s["id"]: float(s["rain_next_24h_mm"]) for s in subzones_8}
+    downstream_4 = [sub_map["Cung_Son"], sub_map["Tuy_Hoa"], sub_map["Hoa_Thinh"], sub_map["O_Loan"]]
 
     return {
         "source_mode": "offline_fallback",
         "fetched_at": datetime.now(timezone.utc).isoformat(),
+        "valid_at": None,
+        "is_stale": True,
+        "source_note": "Dữ liệu lịch sử tham chiếu, không phải điều kiện hiện tại; không tự áp dụng vào kịch bản.",
         "provider": f"Local Research Baseline ({reason})",
         "glofas_cung_son_m3s": round(q_cs, 1),
+        # Heuristic +12% Cung Son -> Tuy Hoa downstream catchment scaling (offline fallback proxy only)
         "glofas_tuy_hoa_m3s": round(q_cs * 1.12, 1),
+        "tide_msl_m": None,
+        "tide_source": "offline_fallback_1.4m",
         "stations": station_rows,
-        "suggested_inputs": {
-            "discharge_rate": max(1000.0, suggested_q),
-            "rainfall_24h": round(min(500.0, max(0.0, max_r)), 0),
-            "tide_level": 1.4,
-        },
+        "subzones_8": subzones_8,
+        "downstream_rain_4zones_next24h_mm": downstream_4,
+        "suggested_inputs": None,
     }
 
 
-async def _fetch_from_open_meteo() -> Dict[str, Any]:
-    lats = ",".join(str(s["lat"]) for s in STATIONS)
-    lons = ",".join(str(s["lon"]) for s in STATIONS)
+def _finite_value(value: Any) -> float:
+    if value is None or not math.isfinite(float(value)):
+        raise ValueError("Missing or non-finite provider value")
+    return float(value)
 
-    weather_url = (
-        "https://api.open-meteo.com/v1/forecast"
-        f"?latitude={lats}&longitude={lons}"
-        "&hourly=precipitation,wind_speed_10m"
-        "&past_days=1&forecast_days=1&timezone=Asia%2FBangkok"
-    )
+
+def _rain_windows(hourly: dict, anchor: datetime) -> tuple[float, float, float]:
+    # Open-Meteo precipitation at t covers the hour ending at t.
+    end = int(anchor.timestamp())
+    times = hourly.get("time", [])
+    rain = hourly.get("precipitation", [])
+    wind = hourly.get("wind_speed_10m", [])
+    if len(times) != len(rain) or len(times) != len(wind):
+        raise ValueError("Incomplete hourly weather series")
+    samples = {int(t): (r, w) for t, r, w in zip(times, rain, wind)}
+    past = [samples[t][0] for t in range(end - 23 * 3600, end + 1, 3600)]
+    future = [samples[t][0] for t in range(end + 3600, end + 24 * 3600 + 1, 3600)]
+    future_wind = [samples[t][1] for t in range(end + 3600, end + 24 * 3600 + 1, 3600)]
+    return sum(map(_finite_value, past)), sum(map(_finite_value, future)), max(map(_finite_value, future_wind))
+
+
+async def _fetch_from_open_meteo() -> Dict[str, Any]:
+    now = datetime.now(timezone.utc)
+    anchor = now.replace(minute=0, second=0, microsecond=0)
+
+    def station_weather_url(station: Dict[str, Any]) -> str:
+        return (
+            "https://api.open-meteo.com/v1/forecast"
+            f"?latitude={station['lat']}&longitude={station['lon']}"
+            "&hourly=precipitation,wind_speed_10m"
+            "&past_days=2&forecast_days=2&timeformat=unixtime&timezone=GMT"
+        )
     flood_url = (
         "https://flood-api.open-meteo.com/v1/flood"
         "?latitude=13.048,13.095&longitude=109.054,109.305"
         "&daily=river_discharge,river_discharge_max"
-        "&past_days=1&forecast_days=2"
+        "&past_days=1&forecast_days=2&timezone=Asia%2FBangkok"
+    )
+    marine_url = (
+        "https://marine-api.open-meteo.com/v1/marine"
+        "?latitude=13.095&longitude=109.35"
+        "&hourly=sea_level_height_msl"
+        "&past_days=1&forecast_days=1&timeformat=unixtime&timezone=GMT"
     )
 
+    extra_weather_url = (
+        "https://api.open-meteo.com/v1/forecast"
+        f"?latitude={','.join(str(s['lat']) for s in _EXTRA_SUBZONES)}"
+        f"&longitude={','.join(str(s['lon']) for s in _EXTRA_SUBZONES)}"
+        "&hourly=precipitation,wind_speed_10m"
+        "&past_days=2&forecast_days=2&timeformat=unixtime&timezone=GMT"
+    )
+
+    async def _safe_get_marine(client: httpx.AsyncClient) -> Optional[Dict[str, Any]]:
+        try:
+            resp = await client.get(marine_url)
+            resp.raise_for_status()
+            return resp.json()
+        except Exception:
+            return None
+
+    async def _safe_get_extra_subzones(client: httpx.AsyncClient) -> Optional[List[Dict[str, Any]]]:
+        try:
+            resp = await client.get(extra_weather_url)
+            resp.raise_for_status()
+            raw = resp.json()
+            return raw if isinstance(raw, list) else [raw]
+        except Exception:
+            return None
+
     async with httpx.AsyncClient(timeout=4.5) as client:
-        w_resp, f_resp = await asyncio.gather(
-            client.get(weather_url),
+        async def fetch_station_weather(station: Dict[str, Any]) -> Dict[str, Any]:
+            resp = await client.get(station_weather_url(station))
+            resp.raise_for_status()
+            return resp.json()
+
+        weather_results, f_resp, marine_json, extra_subzone_json = await asyncio.gather(
+            asyncio.gather(*(fetch_station_weather(st) for st in STATIONS), return_exceptions=True),
             client.get(flood_url),
+            _safe_get_marine(client),
+            _safe_get_extra_subzones(client),
         )
-        w_resp.raise_for_status()
         f_resp.raise_for_status()
-        w_json = w_resp.json()
         f_json = f_resp.json()
 
-    w_list = w_json if isinstance(w_json, list) else [w_json]
     station_rows: List[Dict[str, Any]] = []
-    for idx, st in enumerate(STATIONS):
-        item = w_list[idx] if idx < len(w_list) else {}
+    for st, item in zip(STATIONS, weather_results):
+        if isinstance(item, Exception):
+            raise item
         hourly = item.get("hourly", {})
-        precip = [float(x or 0.0) for x in hourly.get("precipitation", [])]
-        wind = [float(x or 0.0) for x in hourly.get("wind_speed_10m", [])]
-        rain_past_24 = sum(precip[:24]) if len(precip) >= 24 else sum(precip)
-        rain_next_24 = sum(precip[24:48]) if len(precip) >= 48 else sum(precip[24:])
-        wind_max = max(wind) if wind else 0.0
+        rain_past_24, rain_next_24, wind_max = _rain_windows(hourly, anchor)
         station_rows.append({
             "id": st["id"],
             "name": st["name"],
@@ -115,26 +240,96 @@ async def _fetch_from_open_meteo() -> Dict[str, Any]:
         })
 
     f_list = f_json if isinstance(f_json, list) else [f_json]
-    cs_vals = [float(x or 0.0) for x in f_list[0].get("daily", {}).get("river_discharge", [])] if len(f_list) > 0 else [1000.0]
-    th_vals = [float(x or 0.0) for x in f_list[1].get("daily", {}).get("river_discharge", [])] if len(f_list) > 1 else cs_vals
-    q_cs = cs_vals[1] if len(cs_vals) > 1 else (cs_vals[0] if cs_vals else 1000.0)
-    q_th = th_vals[1] if len(th_vals) > 1 else (th_vals[0] if th_vals else q_cs)
+    local_day = now.astimezone(timezone(timedelta(hours=7))).date().isoformat()
+    def discharge_today(item):
+        daily = item["daily"]
+        idx = daily["time"].index(local_day)
+        return _finite_value(daily["river_discharge"][idx])
+    q_cs = discharge_today(f_list[0])
+    q_th = discharge_today(f_list[1])
 
-    hoa_thinh_rain = max(
-        station_rows[2]["rain_last_24h_mm"] if len(station_rows) > 2 else 0.0,
-        station_rows[2]["rain_next_24h_mm"] if len(station_rows) > 2 else 0.0,
-    )
+    hoa_thinh_rain = station_rows[2]["rain_next_24h_mm"]
+
+    tide_msl_m: Optional[float] = None
+    tide_level = 1.4
+    tide_source = "fallback_1.4m"
+    if isinstance(marine_json, dict):
+        m_hourly = marine_json.get("hourly", {})
+        m_times = m_hourly.get("time", [])
+        m_levels = m_hourly.get("sea_level_height_msl", [])
+        anchor_ts = int(anchor.timestamp())
+        best_val: Optional[float] = None
+        best_dist = 10**12
+        for t_raw, lvl_raw in zip(m_times, m_levels):
+            if lvl_raw is None:
+                continue
+            try:
+                lvl = float(lvl_raw)
+                t_val = int(t_raw)
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(lvl):
+                continue
+            dist = abs(t_val - anchor_ts)
+            if dist < best_dist:
+                best_dist = dist
+                best_val = lvl
+        if best_val is not None and best_dist <= 6 * 3600:
+            tide_msl_m = round(best_val, 3)
+            tide_level = round(min(2.5, max(0.5, 1.4 + best_val)), 2)
+            tide_source = "open_meteo_marine"
+
+    station_by_id = {r["id"]: r for r in station_rows}
+    extra_by_id: Dict[str, Dict[str, float]] = {}
+    if isinstance(extra_subzone_json, list) and len(extra_subzone_json) == len(_EXTRA_SUBZONES):
+        for sz, item in zip(_EXTRA_SUBZONES, extra_subzone_json):
+            try:
+                p24, n24, _ = _rain_windows(item.get("hourly", {}), anchor)
+                extra_by_id[sz["id"]] = {"rain_last_24h_mm": round(p24, 1), "rain_next_24h_mm": round(n24, 1)}
+            except Exception:
+                pass
+
+    subzones_8: List[Dict[str, Any]] = []
+    for sz in SUBZONES_8:
+        src = station_by_id.get(sz["id"]) or extra_by_id.get(sz["id"])
+        fallback_ref = station_by_id.get("Cung_Son", {"rain_last_24h_mm": 0.0, "rain_next_24h_mm": 0.0})
+        subzones_8.append({
+            "id": sz["id"],
+            "name": sz["name"],
+            "zone_group": sz["zone_group"],
+            "lat": sz["lat"],
+            "lon": sz["lon"],
+            "rain_last_24h_mm": src["rain_last_24h_mm"] if src else fallback_ref["rain_last_24h_mm"],
+            "rain_next_24h_mm": src["rain_next_24h_mm"] if src else fallback_ref["rain_next_24h_mm"],
+        })
+    sub_next = {s["id"]: float(s["rain_next_24h_mm"]) for s in subzones_8}
+    downstream_4 = [sub_next["Cung_Son"], sub_next["Tuy_Hoa"], sub_next["Hoa_Thinh"], sub_next["O_Loan"]]
+
     return {
         "source_mode": "live_open_meteo",
         "fetched_at": datetime.now(timezone.utc).isoformat(),
-        "provider": "Open-Meteo Forecast + GloFAS Hydrological API",
+        "valid_at": anchor.isoformat(),
+        "is_stale": False,
+        "source_note": (
+            "GloFAS là lưu lượng sông mô phỏng theo ngày, không phải số đo xả hồ; "
+            + (
+                "mực triều cập nhật từ Open-Meteo Marine (Tuy Hòa)."
+                if tide_source == "open_meteo_marine"
+                else "giữ triều tham chiếu 1,4 m."
+            )
+        ),
+        "provider": "Open-Meteo Forecast + Marine + GloFAS Hydrological API",
         "glofas_cung_son_m3s": round(q_cs, 1),
         "glofas_tuy_hoa_m3s": round(q_th, 1),
+        "tide_msl_m": tide_msl_m,
+        "tide_source": tide_source,
         "stations": station_rows,
+        "subzones_8": subzones_8,
+        "downstream_rain_4zones_next24h_mm": downstream_4,
         "suggested_inputs": {
-            "discharge_rate": round(min(17000.0, max(1000.0, q_cs)), -1),
+            "discharge_rate": round(min(20000.0, max(1000.0, q_cs)), -1),
             "rainfall_24h": round(min(500.0, max(0.0, hoa_thinh_rain)), 0),
-            "tide_level": 1.4,
+            "tide_level": tide_level,
         },
     }
 
@@ -142,12 +337,13 @@ async def _fetch_from_open_meteo() -> Dict[str, Any]:
 async def get_live_conditions(force_refresh: bool = False) -> Dict[str, Any]:
     global _CACHE_DATA, _CACHE_TS
     now = time.monotonic()
-    if not force_refresh and _CACHE_DATA is not None and (now - _CACHE_TS) < LIVE_METEO_TTL_S:
+    ttl = min(LIVE_METEO_TTL_S, 30) if force_refresh else LIVE_METEO_TTL_S
+    if _CACHE_DATA is not None and (now - _CACHE_TS) < ttl:
         return _CACHE_DATA
 
     async with _CACHE_LOCK:
         now = time.monotonic()
-        if not force_refresh and _CACHE_DATA is not None and (now - _CACHE_TS) < LIVE_METEO_TTL_S:
+        if _CACHE_DATA is not None and (now - _CACHE_TS) < ttl:
             return _CACHE_DATA
         try:
             data = await _fetch_from_open_meteo()
@@ -156,3 +352,700 @@ async def get_live_conditions(force_refresh: bool = False) -> Dict[str, Any]:
         _CACHE_DATA = data
         _CACHE_TS = time.monotonic()
         return data
+
+
+def _load_local_hydro_series() -> tuple[Dict[str, float], Dict[str, float], Dict[str, float]]:
+    """Load offline daily rain (Hoa Thinh, Tuy Hoa) and GloFAS discharge series if present."""
+    rain_ht: Dict[str, float] = {}
+    rain_th: Dict[str, float] = {}
+    q_cs: Dict[str, float] = {}
+    hm_path = SPATIAL_DIR / "hydro_meteo_2020_2025_2026.json"
+    if not hm_path.exists():
+        hm_path = SPATIAL_DIR / "research_metrics.json"
+        if not hm_path.exists():
+            return rain_ht, rain_th, q_cs
+        hm = json.loads(hm_path.read_text(encoding="utf-8")).get("hydro_meteo", {})
+    else:
+        hm = json.loads(hm_path.read_text(encoding="utf-8"))
+
+    for key in ("flood_2020_nov", "flood_2021_nov"):
+        block = hm.get(key, {})
+        for d_s, r_val, q_val in zip(
+            block.get("dates", []),
+            block.get("rain_downstream_tuy_hoa_mm", []),
+            block.get("glofas_daily_discharge_m3s", []),
+        ):
+            rain_th[d_s] = float(r_val)
+            rain_ht[d_s] = float(r_val)
+            q_cs[d_s] = float(q_val)
+
+    for key in ("flood_2025_nov", "flood_2026_nov"):
+        block = hm.get(key, {})
+        stations = block.get("stations", {})
+        ht = stations.get("Hoa_Thinh", {})
+        for d_s, r_val in zip(ht.get("dates", []), ht.get("precipitation_sum_mm", [])):
+            rain_ht[d_s] = float(r_val)
+        th = stations.get("Tuy_Hoa", {})
+        for d_s, r_val in zip(th.get("dates", []), th.get("precipitation_sum_mm", [])):
+            rain_th[d_s] = float(r_val)
+        for d_s, q_val in zip(block.get("dates", []), block.get("glofas_cung_son_m3s", [])):
+            q_cs[d_s] = float(q_val)
+    return rain_ht, rain_th, q_cs
+
+
+async def _fetch_daily_history_online(start_d: date, end_d: date, today_d: date) -> Dict[str, Any]:
+    archive_cutoff = today_d - timedelta(days=2)
+    ht_rain: Dict[str, float] = {}
+    th_rain: Dict[str, float] = {}
+    cs_q: Dict[str, float] = {}
+
+    async with httpx.AsyncClient(timeout=8.0) as client:
+        tasks = []
+        task_tags = []
+
+        if start_d <= archive_cutoff:
+            arch_end = min(end_d, archive_cutoff).isoformat()
+            arch_start = start_d.isoformat()
+            for tag, lat, lon in (("ht_arch", 12.946, 109.205), ("th_arch", 13.095, 109.305)):
+                url = (
+                    "https://archive-api.open-meteo.com/v1/archive"
+                    f"?latitude={lat}&longitude={lon}&start_date={arch_start}&end_date={arch_end}"
+                    "&daily=precipitation_sum&timezone=Asia%2FBangkok"
+                )
+                tasks.append(client.get(url))
+                task_tags.append(tag)
+
+        if end_d > archive_cutoff:
+            for tag, lat, lon in (("ht_recent", 12.946, 109.205), ("th_recent", 13.095, 109.305)):
+                url = (
+                    "https://api.open-meteo.com/v1/forecast"
+                    f"?latitude={lat}&longitude={lon}&daily=precipitation_sum"
+                    "&past_days=14&forecast_days=1&timezone=Asia%2FBangkok"
+                )
+                tasks.append(client.get(url))
+                task_tags.append(tag)
+
+        flood_url = (
+            "https://flood-api.open-meteo.com/v1/flood"
+            f"?latitude=13.048&longitude=109.054&start_date={start_d.isoformat()}&end_date={end_d.isoformat()}"
+            "&daily=river_discharge"
+        )
+        tasks.append(client.get(flood_url))
+        task_tags.append("glofas")
+
+        responses = await asyncio.gather(*tasks, return_exceptions=True)
+
+    any_online_ok = False
+    for tag, resp in zip(task_tags, responses):
+        if isinstance(resp, Exception):
+            continue
+        try:
+            resp.raise_for_status()
+            data = resp.json().get("daily", {})
+        except Exception:
+            continue
+        times = data.get("time", [])
+        if tag == "glofas":
+            vals = data.get("river_discharge", [])
+            for d_s, v in zip(times, vals):
+                if v is not None and math.isfinite(float(v)):
+                    cs_q[d_s] = float(v)
+                    any_online_ok = True
+        else:
+            vals = data.get("precipitation_sum", [])
+            target = ht_rain if tag.startswith("ht_") else th_rain
+            for d_s, v in zip(times, vals):
+                if v is not None and math.isfinite(float(v)):
+                    target[d_s] = float(v)
+                    any_online_ok = True
+
+    if not any_online_ok:
+        raise RuntimeError("No online hydrology/weather series available")
+
+    return {
+        "source_mode": "live_open_meteo",
+        "provider": "Open-Meteo ERA5 Archive / Forecast + GloFAS River Discharge",
+        "ht_rain": ht_rain,
+        "th_rain": th_rain,
+        "cs_q": cs_q,
+    }
+
+
+async def get_daily_history(
+    start_date: str,
+    end_date: str,
+    recorded_telemetry: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    tz_ict = timezone(timedelta(hours=7))
+    today_d = datetime.now(tz_ict).date()
+    try:
+        start_d = date.fromisoformat(start_date)
+        end_d = date.fromisoformat(end_date)
+    except ValueError as exc:
+        raise ValueError("start_date and end_date must use YYYY-MM-DD format") from exc
+
+    if start_d < date(2017, 1, 1):
+        raise ValueError("start_date must be >= 2017-01-01")
+    if end_d > today_d:
+        end_d = today_d
+    if start_d > end_d:
+        raise ValueError("start_date must be <= end_date")
+    if (end_d - start_d).days > 60:
+        raise ValueError("Date range cannot exceed 60 days per query")
+
+    cache_key = (start_d.isoformat(), end_d.isoformat())
+    now_mono = time.monotonic()
+    raw_series: Optional[Dict[str, Any]] = None
+
+    async with _HISTORY_CACHE_LOCK:
+        cached = _HISTORY_CACHE.get(cache_key)
+        if cached is not None and (now_mono - cached[0]) < LIVE_METEO_TTL_S:
+            _HISTORY_CACHE.move_to_end(cache_key)
+            raw_series = cached[1]
+        else:
+            try:
+                raw_series = await _fetch_daily_history_online(start_d, end_d, today_d)
+            except Exception as exc:
+                loc_ht, loc_th, loc_q = _load_local_hydro_series()
+                raw_series = {
+                    "source_mode": "offline_fallback",
+                    "provider": f"Local Research Baseline ({type(exc).__name__})",
+                    "ht_rain": loc_ht,
+                    "th_rain": loc_th,
+                    "cs_q": loc_q,
+                }
+            _HISTORY_CACHE[cache_key] = (time.monotonic(), raw_series)
+            while len(_HISTORY_CACHE) > 32:
+                _HISTORY_CACHE.popitem(last=False)
+
+    # Index operator SQLite telemetry by ICT calendar date (newest first)
+    tel_by_date: Dict[str, Dict[str, Any]] = {}
+    for rec in recorded_telemetry or []:
+        rec_at = str(rec.get("recorded_at") or "")
+        if not rec_at:
+            continue
+        try:
+            dt_utc = datetime.fromisoformat(rec_at.replace("Z", "+00:00"))
+            d_key = dt_utc.astimezone(tz_ict).date().isoformat()
+        except ValueError:
+            d_key = rec_at[:10]
+        if d_key not in tel_by_date:
+            tel_by_date[d_key] = rec
+
+    loc_ht, loc_th, loc_q = _load_local_hydro_series()
+    ht_rain = raw_series["ht_rain"]
+    th_rain = raw_series["th_rain"]
+    cs_q = raw_series["cs_q"]
+
+    days: List[Dict[str, Any]] = []
+    cur = end_d
+    while cur >= start_d:
+        d_s = cur.isoformat()
+        r_ht = ht_rain.get(d_s, loc_ht.get(d_s, 0.0))
+        r_th = th_rain.get(d_s, loc_th.get(d_s, 0.0))
+        q_glofas = cs_q.get(d_s, loc_q.get(d_s, 0.0))
+        tel = tel_by_date.get(d_s)
+
+        if tel is not None:
+            q_eff = float(tel["discharge_rate"])
+            q_src = "Công điện SQLite"
+            if tel.get("rainfall_24h") is not None:
+                r_24h = float(tel["rainfall_24h"])
+            else:
+                r_24h = max(r_ht, r_th)
+            tide_eff = float(tel["tide_level"]) if tel.get("tide_level") is not None else _KNOWN_TIDES.get(d_s, 1.4)
+        elif d_s in _PUBLISHED_PEAKS:
+            q_eff = _PUBLISHED_PEAKS[d_s]
+            q_src = "Đỉnh công bố SBH"
+            r_24h = max(r_ht, r_th)
+            tide_eff = _KNOWN_TIDES.get(d_s, 1.4)
+        else:
+            q_eff = float(q_glofas)
+            q_src = "GloFAS Online" if raw_series["source_mode"] == "live_open_meteo" else "Dự phòng cục bộ"
+            r_24h = max(r_ht, r_th)
+            tide_eff = _KNOWN_TIDES.get(d_s, 1.4)
+
+        days.append({
+            "date": d_s,
+            "rain_hoa_thinh_mm": round(float(r_ht), 1),
+            "rain_tuy_hoa_mm": round(float(r_th), 1),
+            "rainfall_24h_mm": round(float(r_24h), 1),
+            "glofas_discharge_m3s": round(float(q_glofas), 1),
+            "discharge_rate_m3s": round(float(q_eff), 1),
+            "discharge_source": q_src,
+            "tide_level_m": round(float(tide_eff), 2),
+            "infra_state": "S1" if cur < date(2025, 1, 1) else "S2",
+            "sar_overlay_id": _SAR_DATE_TO_ID.get(d_s),
+        })
+        cur -= timedelta(days=1)
+
+    return {
+        "start_date": start_d.isoformat(),
+        "end_date": end_d.isoformat(),
+        "source_mode": raw_series["source_mode"],
+        "provider": raw_series["provider"],
+        "days": days,
+    }
+
+
+_POINT_WEATHER_LOCK = asyncio.Lock()
+_POINT_WEATHER_CACHE: "OrderedDict[tuple[float, float], tuple[float, Dict[str, Any]]]" = OrderedDict()
+
+_VRAIN_LOCK = asyncio.Lock()
+_VRAIN_CACHE_TS: float = 0.0
+_VRAIN_CACHE_STATIONS: List[Dict[str, Any]] = []
+
+
+def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    r_km = 6371.0
+    p1 = math.radians(lat1)
+    p2 = math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2.0) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2.0) ** 2
+    return 2.0 * r_km * math.asin(min(1.0, math.sqrt(a)))
+
+
+def _first_finite(raw: Dict[str, Any], keys: tuple[str, ...]) -> Optional[float]:
+    for k in keys:
+        val = raw.get(k)
+        if val is None or isinstance(val, bool):
+            continue
+        try:
+            f = float(val)
+            if math.isfinite(f):
+                return f
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def _parse_vrain_station(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    if not isinstance(raw, dict):
+        return None
+    name_raw = raw.get("station_name") or raw.get("name") or raw.get("ten_tram") or raw.get("title")
+    name = str(name_raw).strip() if name_raw else "Trạm VRain"
+    lat = _first_finite(raw, ("lat", "latitude", "vido"))
+    lon = _first_finite(raw, ("lon", "lng", "longitude", "kinhdo"))
+    if lat is None or lon is None:
+        return None
+
+    rain_mm = _first_finite(raw, ("total", "total_rain", "rainfall_24h", "rain_24h", "value", "luong_mua"))
+    if rain_mm is None:
+        for list_key in ("records", "stats", "data"):
+            arr = raw.get(list_key)
+            if not isinstance(arr, list) or not arr:
+                continue
+            total = 0.0
+            found = False
+            for item in arr:
+                if isinstance(item, dict):
+                    v = _first_finite(item, ("total", "value", "rain", "rainfall", "luong_mua"))
+                else:
+                    try:
+                        v = float(item) if item is not None and not isinstance(item, bool) else None
+                        if v is not None and not math.isfinite(v):
+                            v = None
+                    except (TypeError, ValueError):
+                        v = None
+                if v is not None:
+                    total += v
+                    found = True
+            if found:
+                rain_mm = total
+                break
+    if rain_mm is None or rain_mm < 0.0:
+        return None
+    return {"name": name, "lat": lat, "lon": lon, "rain_mm": rain_mm}
+
+
+async def _fetch_vrain_measured_24h(lat: float, lon: float, max_km: float = 35.0) -> Optional[Dict[str, Any]]:
+    global _VRAIN_CACHE_TS, _VRAIN_CACHE_STATIONS
+    if not VRAIN_API_KEY:
+        return None
+
+    ttl = min(LIVE_METEO_TTL_S, 600)
+    now_mono = time.monotonic()
+    stations: List[Dict[str, Any]] = []
+
+    async with _VRAIN_LOCK:
+        if _VRAIN_CACHE_STATIONS and (now_mono - _VRAIN_CACHE_TS) < ttl:
+            stations = _VRAIN_CACHE_STATIONS
+        else:
+            tz_ict = timezone(timedelta(hours=7))
+            end_ict_dt = datetime.now(tz_ict)
+            start_ict_dt = end_ict_dt - timedelta(hours=24)
+            try:
+                async with httpx.AsyncClient(timeout=5.0) as client:
+                    resp = await client.get(
+                        f"{VRAIN_API_BASE_URL}/stations/stats",
+                        params={
+                            "start_time": start_ict_dt.strftime("%Y-%m-%d %H:%M:%S"),
+                            "end_time": end_ict_dt.strftime("%Y-%m-%d %H:%M:%S"),
+                        },
+                        headers={"x-api-key": VRAIN_API_KEY, "Accept": "application/json"},
+                    )
+                    resp.raise_for_status()
+                    body = resp.json()
+                raw_list: Any = body
+                if isinstance(body, dict):
+                    for k in ("data", "stations", "items"):
+                        if isinstance(body.get(k), list):
+                            raw_list = body[k]
+                            break
+                if isinstance(raw_list, list):
+                    parsed = [p for p in (_parse_vrain_station(item) for item in raw_list) if p is not None]
+                    if parsed:
+                        _VRAIN_CACHE_STATIONS = parsed
+                        _VRAIN_CACHE_TS = time.monotonic()
+                        stations = parsed
+            except Exception:
+                stations = _VRAIN_CACHE_STATIONS
+
+    best_st: Optional[Dict[str, Any]] = None
+    best_dist = max_km + 1e-6
+    for st in stations:
+        dist = _haversine_km(lat, lon, st["lat"], st["lon"])
+        if dist <= max_km and dist < best_dist:
+            best_dist = dist
+            best_st = st
+
+    if best_st is None:
+        return None
+    return {
+        "rain_mm": round(best_st["rain_mm"], 1),
+        "station_name": best_st["name"],
+        "distance_km": round(best_dist, 1),
+    }
+
+_NLP_STOP_TOKENS = {
+    "thoi", "tiet", "ngap", "lu", "lut", "nuoc", "mua", "gio", "trieu", "o", "tai",
+    "gan", "khu", "vuc", "vung", "xa", "phuong", "thi", "tran", "huyen", "thanh",
+    "pho", "tp", "tinh", "xem", "tra", "cuu", "kiem", "du", "bao", "cho", "cua",
+    "den", "ve", "hien", "nay", "thuc", "te", "cau", "song", "dap",
+}
+
+_LOCAL_PLACES: List[Dict[str, Any]] = [
+    {"id": "hoa_thinh", "name": "Xã Hòa Thịnh", "region": "Tây Hòa • Đắk Lắk (Phú Yên cũ)", "lat": 12.978, "lon": 109.245, "zoom": 12.6, "aliases": ["hoa thinh", "hoathinh", "xa hoa thinh", "vung ron ngap hoa thinh"]},
+    {"id": "cp07_ql29", "name": "Nút giao QL.29 / Điểm nóng CT01-CP-07", "region": "Hòa Thịnh • Tây Hòa", "lat": 13.0004, "lon": 109.2938, "zoom": 13.4, "aliases": ["ql29", "ql 29", "cp07", "cp 07", "ct01 cp 07", "nut giao ql29"]},
+    {"id": "hoa_my_dong", "name": "Xã Hòa Mỹ Đông", "region": "Tây Hòa • Hạ du Sông Ba", "lat": 12.942, "lon": 109.228, "zoom": 12.8, "aliases": ["hoa my dong", "hoamydong"]},
+    {"id": "hoa_my_tay", "name": "Xã Hòa Mỹ Tây", "region": "Tây Hòa • Hạ du Sông Ba", "lat": 12.930, "lon": 109.185, "zoom": 12.6, "aliases": ["hoa my tay", "hoamytay"]},
+    {"id": "hoa_dong", "name": "Xã Hòa Đồng", "region": "Tây Hòa • Bờ Tây CT.01", "lat": 12.990, "lon": 109.218, "zoom": 12.8, "aliases": ["hoa dong", "hoadong"]},
+    {"id": "hoa_phong", "name": "Xã Hòa Phong", "region": "Tây Hòa • Thượng nguồn đồng bằng", "lat": 12.998, "lon": 109.165, "zoom": 12.6, "aliases": ["hoa phong", "hoaphong"]},
+    {"id": "hoa_tan_tay", "name": "Xã Hòa Tân Tây", "region": "Tây Hòa • Bờ Nam Sông Ba", "lat": 13.012, "lon": 109.215, "zoom": 12.8, "aliases": ["hoa tan tay", "hoatantay"]},
+    {"id": "phu_thu", "name": "Thị trấn Phú Thứ (Tây Hòa)", "region": "Tây Hòa • Trung tâm huyện cũ", "lat": 13.001, "lon": 109.245, "zoom": 13.0, "aliases": ["phu thu", "tay hoa", "trung tam tay hoa"]},
+    {"id": "phu_hoa", "name": "Phú Hòa & Cầu Đà Rằng", "region": "Phú Hòa • Bờ Bắc Sông Ba", "lat": 13.058, "lon": 109.266, "zoom": 12.6, "aliases": ["phu hoa", "cau da rang", "da rang", "hoa an", "hoa tri"]},
+    {"id": "hoa_tri", "name": "Xã Hòa Trị", "region": "Phú Hòa • Vùng trũng ven sông", "lat": 13.068, "lon": 109.255, "zoom": 12.8, "aliases": ["hoa tri", "hoatri"]},
+    {"id": "hoa_thang", "name": "Xã Hòa Thắng", "region": "Phú Hòa • Đông QL.1A", "lat": 13.052, "lon": 109.298, "zoom": 12.8, "aliases": ["hoa thang", "hoathang"]},
+    {"id": "tuy_hoa", "name": "TP. Tuy Hòa & Trạm Phú Lâm", "region": "Tuy Hòa • Hạ lưu Sông Ba", "lat": 13.085, "lon": 109.305, "zoom": 12.4, "aliases": ["tuy hoa", "tuyhoa", "phu lam", "phulam", "tp tuy hoa"]},
+    {"id": "da_dien", "name": "Cửa biển Đà Diễn", "region": "Tuy Hòa • Cửa thoát lũ chính", "lat": 13.055, "lon": 109.342, "zoom": 12.8, "aliases": ["da dien", "cua da dien", "cua bien da dien"]},
+    {"id": "dong_hoa", "name": "Đông Hòa – Sông Bàn Thạch", "region": "Đông Hòa • Vùng rút lũ chậm", "lat": 12.956, "lon": 109.335, "zoom": 12.6, "aliases": ["dong hoa", "ban thach", "song ban thach", "hoa vinh", "hoa xuan"]},
+    {"id": "hoa_hiep", "name": "Hòa Hiệp Trung – Hòa Hiệp Nam", "region": "Đông Hòa • Ven biển", "lat": 12.978, "lon": 109.355, "zoom": 12.8, "aliases": ["hoa hiep", "hoa hiep trung", "hoa hiep nam", "cua da nong"]},
+    {"id": "tuy_an", "name": "Huyện Tuy An & Thị trấn Chí Thạnh", "region": "Bắc Tuy An • Hành lang CT.01", "lat": 13.185, "lon": 109.225, "zoom": 12.2, "aliases": ["tuy an", "chi thanh", "bac tuy an"]},
+    {"id": "o_loan", "name": "Đèo Ô Loan / Km1288", "region": "Tuy An Nam • Khu vực đèo", "lat": 13.210, "lon": 109.268, "zoom": 12.5, "aliases": ["o loan", "deo o loan", "km1288"]},
+    {"id": "cung_son", "name": "Trạm Thủy văn Củng Sơn (Sơn Hòa)", "region": "Sơn Hòa • Đầu vào hạ du", "lat": 13.048, "lon": 109.054, "zoom": 12.2, "aliases": ["cung son", "son hoa", "tram cung son"]},
+    {"id": "song_ba_ha_dam", "name": "Đập Thủy điện Sông Ba Hạ", "region": "Sơn Hòa / Sông Hinh • Đầu nguồn", "lat": 13.025, "lon": 108.905, "zoom": 12.2, "aliases": ["song ba ha", "dap song ba ha", "thuy dien song ba ha", "sbh"]},
+    {"id": "song_hinh", "name": "Huyện Sông Hinh", "region": "Thượng lưu phụ lưu Sông Ba", "lat": 12.942, "lon": 108.940, "zoom": 11.8, "aliases": ["song hinh", "songhinh"]},
+    {"id": "song_cau", "name": "Thị xã Sông Cầu", "region": "Bắc Phú Yên cũ • Ven biển", "lat": 13.455, "lon": 109.223, "zoom": 12.0, "aliases": ["song cau", "songcau"]},
+]
+
+
+def _strip_vi_accents(text: str) -> str:
+    s = text.replace("đ", "d").replace("Đ", "D")
+    s = unicodedata.normalize("NFD", s)
+    s = "".join(ch for ch in s if unicodedata.category(ch) != "Mn")
+    s = re.sub(r"[^a-zA-Z0-9\s.]", " ", s.lower())
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _extract_nlp_place_query(raw_query: str) -> tuple[str, str]:
+    norm = _strip_vi_accents(raw_query)
+    tokens = [tok for tok in norm.split() if tok not in _NLP_STOP_TOKENS]
+    cleaned = " ".join(tokens).strip() or norm
+    return norm, cleaned
+
+
+def _in_baha_domain(lat: float, lon: float) -> bool:
+    return 12.75 <= lat <= 13.35 and 108.85 <= lon <= 109.55
+
+
+async def search_locations_nlp(query: str, limit: int = 6) -> List[Dict[str, Any]]:
+    norm_full, cleaned = _extract_nlp_place_query(query)
+    if not norm_full:
+        return []
+
+    scored_local: List[tuple[float, Dict[str, Any]]] = []
+    for place in _LOCAL_PLACES:
+        candidates = [_strip_vi_accents(place["name"]), *place["aliases"]]
+        best_score = 0.0
+        for cand in candidates:
+            if cleaned == cand or norm_full == cand:
+                best_score = max(best_score, 1.0)
+            elif cleaned and cleaned in cand:
+                best_score = max(best_score, 0.88 + 0.08 * (len(cleaned) / max(len(cand), 1)))
+            elif cand in norm_full:
+                best_score = max(best_score, 0.85)
+            else:
+                q_toks = set(cleaned.split())
+                c_toks = set(cand.split())
+                if q_toks and c_toks:
+                    overlap = len(q_toks & c_toks) / len(q_toks)
+                    seq = SequenceMatcher(None, cleaned, cand).ratio()
+                    best_score = max(best_score, 0.55 * overlap + 0.45 * seq)
+        if best_score >= 0.48:
+            scored_local.append((
+                best_score,
+                {
+                    "id": place["id"],
+                    "name": place["name"],
+                    "region": place["region"],
+                    "lat": place["lat"],
+                    "lon": place["lon"],
+                    "zoom": place["zoom"],
+                    "in_baha_domain": _in_baha_domain(place["lat"], place["lon"]),
+                    "source": "local_nlp",
+                    "score": round(best_score, 3),
+                },
+            ))
+
+    scored_local.sort(key=lambda item: item[0], reverse=True)
+    results: List[Dict[str, Any]] = [item[1] for item in scored_local[:limit]]
+
+    # Also query Open-Meteo Geocoding API so users can search any province/city outside Phu Yen
+    online_items: List[Dict[str, Any]] = []
+    geo_query = cleaned if len(cleaned) >= 2 else norm_full
+    if len(geo_query) >= 2:
+        try:
+            async with httpx.AsyncClient(timeout=4.5) as client:
+                resp = await client.get(
+                    "https://geocoding-api.open-meteo.com/v1/search",
+                    params={"name": geo_query, "count": 6, "language": "vi", "format": "json"},
+                )
+                resp.raise_for_status()
+                raw_results = resp.json().get("results") or []
+                # Sort Vietnam results first while keeping geocoding relevance
+                raw_results.sort(key=lambda r: 0 if r.get("country_code") == "VN" else 1)
+                for row in raw_results:
+                    lat_v = float(row["latitude"])
+                    lon_v = float(row["longitude"])
+                    admin_parts = [p for p in (row.get("admin1"), row.get("country")) if p]
+                    online_items.append({
+                        "id": f"geo_{row.get('id', f'{lat_v:.3f}_{lon_v:.3f}')}",
+                        "name": str(row.get("name") or geo_query),
+                        "region": " • ".join(admin_parts) if admin_parts else "Toàn cầu",
+                        "lat": round(lat_v, 4),
+                        "lon": round(lon_v, 4),
+                        "zoom": 12.2 if _in_baha_domain(lat_v, lon_v) else 11.2,
+                        "in_baha_domain": _in_baha_domain(lat_v, lon_v),
+                        "source": "open_meteo_geocoding",
+                        "score": 0.72 if row.get("country_code") == "VN" else 0.55,
+                    })
+        except Exception:
+            online_items = []
+
+    merged: List[Dict[str, Any]] = list(results)
+    for item in online_items:
+        duplicate = any(
+            abs(ex["lat"] - item["lat"]) < 0.03 and abs(ex["lon"] - item["lon"]) < 0.03
+            for ex in merged
+        )
+        if not duplicate:
+            merged.append(item)
+        if len(merged) >= limit:
+            break
+
+    return merged[:limit]
+
+
+async def _attach_measured_rain(
+    base: Dict[str, Any],
+    lat: float,
+    lon: float,
+    display_name: str,
+    operator_rain_24h: Optional[float] = None,
+    operator_source: Optional[str] = None,
+) -> Dict[str, Any]:
+    res = dict(base)
+    res["location_name"] = display_name
+    vrain_obs = await _fetch_vrain_measured_24h(lat, lon)
+    if vrain_obs is not None:
+        res["rain_measured_24h_mm"] = vrain_obs["rain_mm"]
+        res["rain_measured_source"] = "vrain_api"
+        res["rain_measured_station"] = f"{vrain_obs['station_name']} (~{vrain_obs['distance_km']:.1f} km)"
+        res["source_note"] = (
+            f"Mưa 24h qua đo thật tại trạm VRain {vrain_obs['station_name']} "
+            f"(~{vrain_obs['distance_km']:.1f} km); dự báo 24h tới & triều từ Open-Meteo."
+        )
+    elif (
+        res.get("in_baha_domain")
+        and operator_rain_24h is not None
+        and math.isfinite(float(operator_rain_24h))
+    ):
+        res["rain_measured_24h_mm"] = round(float(operator_rain_24h), 1)
+        res["rain_measured_source"] = "operator_telemetry"
+        res["rain_measured_station"] = (operator_source or "Công điện trực ban").strip()
+        res["source_note"] = (
+            f"Mưa 24h qua theo số đo trực ban ({res['rain_measured_station']}); "
+            "dự báo 24h tới & triều từ Open-Meteo."
+        )
+    else:
+        res["rain_measured_24h_mm"] = None
+        res["rain_measured_source"] = "unavailable"
+        res["rain_measured_station"] = None
+        if res.get("source_mode") == "live_open_meteo":
+            res["source_note"] = (
+                f"Chưa kết nối trạm đo mưa thực tế tại {display_name} "
+                f"({lat:.4f}°N, {lon:.4f}°E); dự báo 24h tới, nhiệt độ & triều từ mô hình Open-Meteo."
+            )
+    return res
+
+
+async def get_live_weather_at(
+    lat: float,
+    lon: float,
+    name: str = "",
+    operator_rain_24h: Optional[float] = None,
+    operator_source: Optional[str] = None,
+) -> Dict[str, Any]:
+    key = (round(float(lat), 3), round(float(lon), 3))
+    now_mono = time.monotonic()
+    ttl = min(LIVE_METEO_TTL_S, 600)
+
+    async with _POINT_WEATHER_LOCK:
+        cached = _POINT_WEATHER_CACHE.get(key)
+        if cached is not None and (now_mono - cached[0]) < ttl:
+            _POINT_WEATHER_CACHE.move_to_end(key)
+            base_cached = cached[1]
+            display_cached = name.strip() or str(base_cached.get("location_name") or f"{lat:.4f}°N, {lon:.4f}°E")
+            return await _attach_measured_rain(
+                base_cached, lat, lon, display_cached, operator_rain_24h, operator_source
+            )
+
+    now = datetime.now(timezone.utc)
+    anchor = now.replace(minute=0, second=0, microsecond=0)
+    local_day = now.astimezone(timezone(timedelta(hours=7))).date().isoformat()
+    in_domain = _in_baha_domain(lat, lon)
+    display_name = name.strip() or f"{lat:.4f}°N, {lon:.4f}°E"
+
+    weather_url = (
+        "https://api.open-meteo.com/v1/forecast"
+        f"?latitude={lat:.4f}&longitude={lon:.4f}"
+        "&current=temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m"
+        "&hourly=precipitation,wind_speed_10m"
+        "&past_days=2&forecast_days=2&timeformat=unixtime&timezone=GMT"
+    )
+    marine_url = (
+        "https://marine-api.open-meteo.com/v1/marine"
+        f"?latitude={lat:.4f}&longitude={lon:.4f}"
+        "&hourly=sea_level_height_msl&past_days=1&forecast_days=1&timeformat=unixtime&timezone=GMT"
+    )
+    flood_url = (
+        "https://flood-api.open-meteo.com/v1/flood"
+        f"?latitude={lat:.4f}&longitude={lon:.4f}"
+        "&daily=river_discharge&past_days=1&forecast_days=2&timezone=Asia%2FBangkok"
+    )
+
+    async def _safe_get(client: httpx.AsyncClient, url: str) -> Optional[Dict[str, Any]]:
+        try:
+            r = await client.get(url)
+            r.raise_for_status()
+            return r.json()
+        except Exception:
+            return None
+
+    try:
+        async with httpx.AsyncClient(timeout=6.0) as client:
+            w_json, m_json, f_json = await asyncio.gather(
+                client.get(weather_url),
+                _safe_get(client, marine_url),
+                _safe_get(client, flood_url),
+            )
+            w_json.raise_for_status()
+            w_data = w_json.json()
+
+        rain_past_24, rain_next_24, wind_max = _rain_windows(w_data.get("hourly", {}), anchor)
+        cur = w_data.get("current") or {}
+        temp_c = cur.get("temperature_2m")
+        hum_pct = cur.get("relative_humidity_2m")
+        cur_rain = cur.get("precipitation")
+
+        tide_msl_m: Optional[float] = None
+        tide_level_m: Optional[float] = None
+        if isinstance(m_json, dict) and not m_json.get("error"):
+            m_hourly = m_json.get("hourly", {})
+            anchor_ts = int(anchor.timestamp())
+            best_val: Optional[float] = None
+            best_dist = 10**12
+            for t_raw, lvl_raw in zip(m_hourly.get("time", []), m_hourly.get("sea_level_height_msl", [])):
+                if lvl_raw is None:
+                    continue
+                try:
+                    lvl = float(lvl_raw)
+                    t_val = int(t_raw)
+                except (TypeError, ValueError):
+                    continue
+                if math.isfinite(lvl) and abs(t_val - anchor_ts) < best_dist:
+                    best_dist = abs(t_val - anchor_ts)
+                    best_val = lvl
+            if best_val is not None and best_dist <= 6 * 3600:
+                tide_msl_m = round(best_val, 3)
+                tide_level_m = round(min(2.5, max(0.5, 1.4 + best_val)), 2)
+
+        q_glofas: Optional[float] = None
+        if isinstance(f_json, dict) and not f_json.get("error"):
+            daily = f_json.get("daily", {})
+            times = daily.get("time", [])
+            q_arr = daily.get("river_discharge", [])
+            if local_day in times:
+                val = q_arr[times.index(local_day)]
+                if val is not None and math.isfinite(float(val)):
+                    q_glofas = round(float(val), 1)
+
+        payload: Dict[str, Any] = {
+            "location_name": display_name,
+            "lat": round(float(lat), 4),
+            "lon": round(float(lon), 4),
+            "in_baha_domain": in_domain,
+            "source_mode": "live_open_meteo",
+            "fetched_at": now.isoformat(),
+            "provider": "Open-Meteo Forecast + Marine + GloFAS (Theo tọa độ riêng)",
+            "temperature_c": round(float(temp_c), 1) if temp_c is not None else None,
+            "humidity_pct": round(float(hum_pct), 0) if hum_pct is not None else None,
+            "current_precip_mm": round(float(cur_rain), 1) if cur_rain is not None else None,
+            "rain_last_24h_mm": round(rain_past_24, 1),
+            "rain_next_24h_mm": round(rain_next_24, 1),
+            "wind_max_kmh": round(wind_max, 1),
+            "tide_msl_m": tide_msl_m,
+            "tide_level_m": tide_level_m,
+            "glofas_discharge_m3s": q_glofas,
+            "source_note": f"Dữ liệu thời tiết thực tế lấy riêng tại {display_name} ({lat:.4f}°N, {lon:.4f}°E).",
+        }
+    except Exception as exc:
+        payload = {
+            "location_name": display_name,
+            "lat": round(float(lat), 4),
+            "lon": round(float(lon), 4),
+            "in_baha_domain": in_domain,
+            "source_mode": "offline_fallback",
+            "fetched_at": now.isoformat(),
+            "provider": f"Local Fallback ({type(exc).__name__})",
+            "temperature_c": None,
+            "humidity_pct": None,
+            "current_precip_mm": None,
+            "rain_last_24h_mm": 0.0,
+            "rain_next_24h_mm": 0.0,
+            "wind_max_kmh": 0.0,
+            "tide_msl_m": None,
+            "tide_level_m": None,
+            "glofas_discharge_m3s": None,
+            "source_note": f"Không thể kết nối Open-Meteo tại {display_name}; giữ giá trị dự phòng 0 mm.",
+        }
+
+    async with _POINT_WEATHER_LOCK:
+        _POINT_WEATHER_CACHE[key] = (time.monotonic(), payload)
+        while len(_POINT_WEATHER_CACHE) > 64:
+            _POINT_WEATHER_CACHE.popitem(last=False)
+
+    return await _attach_measured_rain(
+        payload, lat, lon, display_name, operator_rain_24h, operator_source
+    )

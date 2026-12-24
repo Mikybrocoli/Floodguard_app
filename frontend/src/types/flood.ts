@@ -1,18 +1,34 @@
 export type InfraState = "S0" | "S1" | "S2";
-export type BaselineState = "S0" | "S1";
+export type BaselineState = "S0" | "S1" | "S2";
 export type EngineMode = "fast_lgbm" | "lsg_hybrid";
+
+export interface CustomBarrierSpec {
+  name: string;
+  lat_start: number;
+  lon_start: number;
+  lat_end: number;
+  lon_end: number;
+  crest_rise_m: number;
+  culvert_alpha: number;
+}
+
+export interface CustomBarrierImpactSummary {
+  barrier_count: number;
+  total_length_km: number;
+  rasterized_600m_cells: number;
+  affected_area_km2: number;
+  p95_delta_h_m: number;
+  max_delta_h_m: number;
+  barriers: Array<Record<string, unknown>>;
+}
 export type OverlayMode =
   | "depth"
   | "delta_h"
   | "duration"
   | "nested_30m_hotspot"
-  | "sar_20251121"
-  | "sar_20251128"
-  | "sar_20251116"
-  | "sar_20251115"
-  | "sar_20211130"
-  | "sar_20201111";
+  | `sar_${string}`;
 export type BasemapMode = "dark" | "satellite" | "topo";
+export type UiTheme = "dark" | "light";
 
 export interface PresetScenario {
   id: string;
@@ -27,17 +43,46 @@ export interface PresetScenario {
 }
 
 export interface SarOverlayMeta {
-  id:
-    | "sar_20251121"
-    | "sar_20251128"
-    | "sar_20251116"
-    | "sar_20251115"
-    | "sar_20211130"
-    | "sar_20201111";
+  id: `sar_${string}`;
   label: string;
   url: string;
   date_ict: string;
   area_km2: number;
+  stac_item_id?: string;
+  corners_lonlat?: number[][];
+}
+
+export interface FieldCalibrationComparison {
+  checkpoint_id: string;
+  segment_index: number;
+  modeled_delta_h_m: number;
+  observed_delta_h_m: number;
+  error_m: number;
+}
+
+export interface FieldCalibrationProfile {
+  design_id: string;
+  total_checkpoints: number;
+  n_verified_surveys: number;
+  n_verified_culverts: number;
+  n_verified_hwm: number;
+  ready_for_simulation: boolean;
+  seg_alphas: number[];
+  segment_sample_counts: number[];
+  mae_m: number | null;
+  rmse_m: number | null;
+  mean_bias_m: number | null;
+  comparisons: FieldCalibrationComparison[];
+}
+
+export interface StacSceneCandidate {
+  item_id: string;
+  datetime: string;
+  platform: string;
+  orbit_state: string;
+  relative_orbit: number | null;
+  has_vv_vh: boolean;
+  already_ingested: boolean;
 }
 
 export interface Hotspot30mMeta {
@@ -138,6 +183,8 @@ export interface MetadataResponse {
   surrogate_benchmark: Record<string, Record<string, number>>;
   duration_benchmark: Record<string, number>;
   lsg_available?: boolean;
+  field_calibration?: FieldCalibrationProfile;
+  telemetry_feed_configured?: boolean;
 }
 
 export interface ShapFeature {
@@ -205,6 +252,8 @@ export interface PredictFloodRequest {
   engine_mode: EngineMode;
   culvert_alpha: number;
   retrofit_design_id?: string | null;
+  downstream_rain_4zones_mm?: number[] | null;
+  custom_barriers?: CustomBarrierSpec[];
 }
 
 export interface SyncStatus {
@@ -217,6 +266,7 @@ export interface SyncStatus {
 }
 
 export interface PredictFloodResponse {
+  data_version: number;
   inference_time_ms: number;
   speedup_vs_physics: number;
   engine_mode_used: string;
@@ -248,6 +298,8 @@ export interface PredictFloodResponse {
   duration_overlay_data_url: string;
   mesh_corners_lonlat: number[][];
   cross_section: CrossSectionResponse;
+  custom_barrier_summary?: CustomBarrierImpactSummary | null;
+  downstream_rain_mode?: "uniform" | "idw_4zone";
 }
 
 export interface PointInspectResponse {
@@ -264,7 +316,7 @@ export interface PointInspectResponse {
   extra_duration_hours: number;
   signed_dist_ct01_km: number;
   side_of_ct01: "WEST_UPSTREAM" | "EAST_DOWNSTREAM" | "CORRIDOR";
-  risk_tier: "SAFE" | "CAUTION" | "HIGH" | "EXTREME";
+  risk_tier: "SAFE" | "CAUTION" | "HIGH" | "EXTREME" | "NO_DATA" | "OUT_OF_DOMAIN";
   advisory_vi: string;
   nested_30m_available: boolean;
   nested_30m_delta_h_m?: number | null;
@@ -284,15 +336,99 @@ export interface LiveStationWeather {
 export interface LiveConditionsResponse {
   source_mode: "live_open_meteo" | "offline_fallback";
   fetched_at: string;
+  valid_at: string | null;
+  is_stale: boolean;
+  source_note: string;
   provider: string;
   glofas_cung_son_m3s: number;
   glofas_tuy_hoa_m3s: number;
+  tide_msl_m?: number | null;
+  tide_source?: string;
   stations: LiveStationWeather[];
+  subzones_8?: SubzoneRainRow[];
+  downstream_rain_4zones_next24h_mm?: number[] | null;
   suggested_inputs: {
     discharge_rate: number;
     rainfall_24h: number;
     tide_level: number;
+  } | null;
+}
+
+export interface SubzoneRainRow {
+  id: string;
+  name: string;
+  zone_group: "upstream" | "downstream";
+  lat: number;
+  lon: number;
+  rain_last_24h_mm: number;
+  rain_next_24h_mm: number;
+}
+
+export interface Paper2PredictabilityRegime {
+  id: "ROUTING_0_2H" | "AUTOREGRESSIVE_3_12H" | "ENVELOPE_12_24H" | string;
+  horizon_h: string;
+  title_vi: string;
+  summary_vi: string;
+}
+
+export interface Paper2PredictabilitySummary {
+  decision: string;
+  regimes: Paper2PredictabilityRegime[];
+  s3_nwp_latency: {
+    w6_cycles: number;
+    w6_lag48_median_h: number;
+    w6_lag48_max_h: number;
+    w7_cycles: number;
+    w7_lag48_median_h: number;
+    w7_lag48_max_h: number;
+    w7_delayed_cycles: number;
   };
+  zero_s2_ood_16000: {
+    pure_code_csi_015m: number;
+    pure_geometry_csi_015m: number;
+    lsg_conserved_csi_015m: number;
+    lsg_raw_csi_015m: number;
+  };
+}
+
+export interface ForecastEnvelopeRequest {
+  sbh_release_m3s: number;
+  sh_release_m3s: number;
+  sbh_inflow_m3s?: number | null;
+  sh_inflow_m3s?: number | null;
+  inflow_trend_m3s_per_h?: number;
+  rainfall_24h: number;
+  downstream_rain_4zones_mm?: number[] | null;
+  tide_level: number;
+  infra_state: InfraState;
+  culvert_alpha: number;
+  scada_lag_h: number;
+  custom_barriers?: CustomBarrierSpec[];
+}
+
+export interface ForecastHorizonPoint {
+  lead_h: number;
+  regime: "ROUTING_0_2H" | "AUTOREGRESSIVE_3_12H" | "ENVELOPE_12_24H" | string;
+  regime_label_vi: string;
+  hold_q_m3s: number;
+  trend_q_m3s: number;
+  balance_q_m3s: number;
+  hold_area_km2: number;
+  trend_area_km2: number;
+  balance_area_km2: number;
+  hold_max_depth_m: number;
+  balance_max_depth_m: number;
+  balance_alert_level: string;
+}
+
+export interface ForecastEnvelopeResponse {
+  methodology_note_vi: string;
+  nwp_latency_warning_vi: string;
+  disclaimer_vi: string;
+  scada_lag_h: number;
+  short_lead_096_q_m3s: number;
+  horizons: ForecastHorizonPoint[];
+  balance_24h_prediction: PredictFloodResponse;
 }
 
 export interface FieldSurveyRecord {
@@ -331,6 +467,9 @@ export interface FloodIncident {
   measured_depth_m: number | null;
   reporter_name: string;
   description: string;
+  photo_url?: string;
+  ai_triage_status?: "UNCHECKED" | "VALID" | "SPAM";
+  ai_triage_reason?: string;
   status: "OPEN" | "VERIFIED" | "RESOLVED";
 }
 
@@ -352,10 +491,154 @@ export interface OperationalBulletin {
   is_active: boolean;
 }
 
+export interface DamTelemetryRecord {
+  id: number;
+  recorded_at: string;
+  expires_at: string;
+  ttl_hours: number;
+  discharge_rate: number;
+  cung_son_level_m: number | null;
+  rainfall_24h: number | null;
+  tide_level: number | null;
+  source_ref: string;
+  operator: string;
+  notes: string;
+  use_field_verified_culverts?: boolean;
+  is_active: boolean;
+  is_expired: boolean;
+  remaining_minutes: number;
+}
+
+export interface DamTelemetryCreate {
+  discharge_rate: number;
+  cung_son_level_m: number | null;
+  rainfall_24h: number | null;
+  tide_level: number | null;
+  source_ref: string;
+  operator: string;
+  ttl_hours: number;
+  notes: string;
+  use_field_verified_culverts?: boolean;
+}
+
+export interface PublicUncertaintySummary {
+  nominal_alpha: number;
+  worst_case_alpha: number;
+  nominal_area_km2: number;
+  worst_case_area_km2: number;
+  nominal_max_depth_m: number;
+  worst_case_max_depth_m: number;
+  nominal_road_impassable_pct: number;
+  worst_case_road_impassable_pct: number;
+  nominal_alert_level: string;
+  worst_case_alert_level: string;
+}
+
+export interface PublicLiveStatusResponse {
+  mode: "LIVE_OFFICIAL" | "BACKGROUND_WATCH";
+  cadence_summary_vi: string;
+  disclaimer_vi: string;
+  live_conditions: LiveConditionsResponse;
+  active_telemetry: DamTelemetryRecord | null;
+  latest_telemetry: DamTelemetryRecord | null;
+  active_bulletin: OperationalBulletin | null;
+  open_incidents_count: number;
+  uncertainty_summary: PublicUncertaintySummary | null;
+  baseline_prediction: PredictFloodResponse | null;
+  worst_case_prediction: PredictFloodResponse | null;
+}
+
 export interface OpsSummary {
   total_field_checkpoints: number;
   verified_field_checkpoints: number;
   open_incidents_count: number;
   total_incidents_count: number;
   active_bulletin: OperationalBulletin | null;
+  active_telemetry?: DamTelemetryRecord | null;
+  field_calibration?: FieldCalibrationProfile;
+}
+
+export interface DailyHistoryDay {
+  date: string;
+  rain_hoa_thinh_mm: number;
+  rain_tuy_hoa_mm: number;
+  rainfall_24h_mm: number;
+  glofas_discharge_m3s: number;
+  discharge_rate_m3s: number;
+  discharge_source: string;
+  tide_level_m: number;
+  infra_state: InfraState;
+  sar_overlay_id: string | null;
+}
+
+export interface DailyHistoryResponse {
+  start_date: string;
+  end_date: string;
+  source_mode: "live_open_meteo" | "offline_fallback";
+  provider: string;
+  days: DailyHistoryDay[];
+}
+
+export interface LocationSearchItem {
+  id: string;
+  name: string;
+  region: string;
+  lat: number;
+  lon: number;
+  zoom: number;
+  in_baha_domain: boolean;
+  source?: string;
+  score?: number;
+}
+
+export interface PointLiveWeather {
+  location_name: string;
+  lat: number;
+  lon: number;
+  in_baha_domain: boolean;
+  source_mode: "live_open_meteo" | "offline_fallback";
+  fetched_at: string;
+  provider: string;
+  temperature_c: number | null;
+  humidity_pct: number | null;
+  current_precip_mm: number | null;
+  rain_last_24h_mm: number;
+  rain_next_24h_mm: number;
+  rain_measured_24h_mm?: number | null;
+  rain_measured_source?: "vrain_api" | "operator_telemetry" | "unavailable";
+  rain_measured_station?: string | null;
+  wind_max_kmh: number;
+  tide_msl_m: number | null;
+  tide_level_m: number | null;
+  glofas_discharge_m3s: number | null;
+  source_note: string;
+}
+
+export interface TelegramBroadcastLog {
+  id: number;
+  sent_at: string;
+  trigger_type: string;
+  trigger_ref: string;
+  recipient_count: number;
+  sent_count: number;
+  failed_count: number;
+  summary: string;
+}
+
+export interface TelegramBotStatus {
+  configured: boolean;
+  enabled: boolean;
+  running: boolean;
+  transport: string;
+  bot_username: string | null;
+  last_error: string | null;
+  gemini_fallback_enabled: boolean;
+  early_rain_threshold_mm: number;
+  cooldown_hours: number;
+  active_subscribers: number;
+  in_domain_subscribers: number;
+  top_areas: { location_name: string; count: number }[];
+  total_alerts_sent: number;
+  total_broadcasts: number;
+  last_broadcast: TelegramBroadcastLog | null;
 }

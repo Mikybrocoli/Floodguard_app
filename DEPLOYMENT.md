@@ -5,9 +5,9 @@
 - **Chạy Container:** Docker `24+` & Docker Compose `v2+`.
 
 ## 2. Biến môi trường (`.env`)
-Sao chép `.env.example` thành `.env` và đổi `BAHA_OPERATOR_API_KEY`:
+Sao chép `.env.example` thành `.env` và đặt `BAHA_OPERATOR_API_KEY` riêng (ít nhất 32 ký tự ngẫu nhiên). Production từ chối khởi động nếu khóa trống, quá ngắn hoặc là khóa mẫu cũ. Có thể tạo khóa bằng `python -c "import secrets; print(secrets.token_urlsafe(32))"`; lưu riêng và không commit `.env`.
 - `BAHA_ENV`: `production` hoặc `development`.
-- `BAHA_OPERATOR_API_KEY`: khóa xác thực header `X-API-Key` khi phát hành bản tin chỉ huy, xác minh/đóng sự cố, hoặc chạy `reload-research-data?force_full=true`.
+- `BAHA_OPERATOR_API_KEY`: khóa xác thực header `X-API-Key` khi sửa/xác minh khảo sát, xem lịch sử khảo sát, phát hành bản tin, xác minh/đóng sự cố và **mọi** lần gọi `reload-research-data`. Docker Compose đọc `.env`, không đọc `.env.example`. Trên UI, nhập khóa trong Trung tâm Điều hành; khóa chỉ giữ trong bộ nhớ của tab.
 - `BAHA_CORS_ORIGINS`: danh sách origin hợp lệ phân tách bằng dấu phẩy.
 - `BAHA_LIVE_METEO_TTL_SECONDS`: chu kỳ cache API Open-Meteo / GloFAS (mặc định `900` giây = `15 phút`).
 - `BAHA_ENABLE_AUTO_SYNC`: `true` khi chạy cạnh thư mục nghiên cứu `02_Xu_ly/`, đặt `false` trong container độc lập.
@@ -19,7 +19,14 @@ Sao chép `.env.example` thành `.env` và đổi `BAHA_OPERATOR_API_KEY`:
 Lệnh này thực hiện tuần tự:
 1. Đồng bộ gói dữ liệu không gian (`150m`, `600m`, `30m`), `6` lớp SAR, và trọng số `LightGBM` + `LSG`.
 2. Biên dịch TypeScript + Vite thành tệp tĩnh tại `frontend/dist/`.
-3. Chạy bộ kiểm thử tự động `backend/tests/test_api.py` (kiểm định tính đơn điệu vật lý, SQLite WAL, Auth, Live Weather, SPA).
+3. Chạy `backend/tests/test_security_regressions.py` và `backend/tests/test_api.py` (bảo mật, tính nhất quán dữ liệu, tính đơn điệu vật lý, SQLite WAL, Live Weather, SPA). Tests dùng database tạm, khóa ngẫu nhiên, tắt auto-sync và không tái tạo dữ liệu nghiên cứu.
+
+Kiểm tra hồi quy trình duyệt sau khi build frontend:
+```powershell
+cd frontend
+node tests/security-regressions.mjs
+```
+Test dùng Chrome/Edge headless với profile tạm và API giả trên localhost, kiểm tra popup XSS và báo cáo khi phản hồi đến muộn/lỗi. Nếu không tìm được trình duyệt, đặt `CHROME_BIN` tới executable đã cài.
 
 ## 4. Vận hành & Sao lưu Dữ liệu Hiện trường
 - Cơ sở dữ liệu vận hành SQLite nằm tại `backend/data/operational/floodguard_ops.db` (chế độ `WAL`).
@@ -29,3 +36,16 @@ Lệnh này thực hiện tuần tự:
   ```
 - Giám sát sức khỏe dịch vụ qua endpoint `GET /api/health` (liveness) và `GET /api/ready` (readiness).
 - Khi triển khai sau Nginx / Caddy với HTTPS: proxy toàn bộ `/` về `http://127.0.0.1:8000` (single-origin cho cả SPA, `/api/*`, và `/static/tiles/*`).
+
+## 5. Thay đổi vận hành của đợt sửa chặng 9
+
+- Lưu số đo luôn đưa khảo sát về `PENDING`. Duyệt riêng qua nút **Xác minh số đo đã lưu**, cần tên người đo, chênh lệch HWM và tên người duyệt. Lịch sử trước/sau và dấu vết khóa được lưu trong `field_survey_audit`; API `GET /api/ops/field-surveys/{id}/history` cần khóa. Đây vẫn là khóa dùng chung, chưa phải tài khoản và phân quyền cá nhân.
+- Khi khởi động bản mới, các khảo sát `VERIFIED` cũ không có lịch sử duyệt được chuyển về `PENDING`, giữ nguyên số đo và ghi `REVIEW_REQUIRED`. Bản tin tham chiếu khẩn cấp do bản cũ tự tạo được vô hiệu hóa bằng đối chiếu chính xác nội dung; bản ghi vẫn được giữ. Database mới không tự tạo sự cố/bản tin minh họa. Sao lưu trước lần khởi động nâng cấp.
+- Reload: một tác vụ tại một thời điểm, tối đa một lần/phút. Dự báo/tra cứu/xuất GIS: tối đa hai tác vụ đồng thời và 120 yêu cầu/phút/IP. Gửi sự cố: 10 lần/phút/IP. Giới hạn trong RAM áp dụng cho **mỗi process**; khi chạy nhiều worker/replica cần giới hạn dùng chung tại reverse proxy. Làm mới khí tượng được gộp trong ít nhất 30 giây.
+- Ngoài miền mô phỏng trả `OUT_OF_DOMAIN`; ô không thuộc vùng tính toán trả `NO_DATA`. Không suy diễn độ sâu bằng 0 trong các ô này là an toàn. Tham chiếu 30m chỉ hiện trong tra cứu khi khớp kịch bản Q=16.100, R=260, triều=1,9, S2−S1, α=6%; lớp raster 30m có nhãn tham chiếu cố định.
+- Báo cáo chỉ dùng kết quả khớp đầu vào và phiên bản dữ liệu đang biết. Khi dữ liệu thay đổi, GeoJSON có phiên bản cũ bị từ chối `409` và cần chạy lại. Phiên bản hiện tại là bộ đếm trong process; định danh mô hình bền vững qua lần khởi động thuộc bước vận hành tiếp theo.
+- Mưa được tổng hợp theo timestamp, với mốc là giờ UTC hoàn chỉnh gần nhất. Dữ liệu thiếu không được thay bằng 0 để giả định không mưa. Fallback lịch sử được ghi rõ và không thể tự áp dụng như điều kiện hiện tại. GloFAS là lưu lượng sông mô phỏng theo ngày, không phải số đo xả hồ; khi áp dụng Q/mưa, UI giữ nguyên triều đang nhập.
+
+## 6. Việc còn lại trước nghiệm thu vận hành
+
+Chặng 9 xử lý lỗi phần mềm, không thay thế chặng 10 kiểm định thực địa. Cần đối soát HWM, thời điểm SAR, mực nước và trận lũ độc lập; công bố sai số, bất định và phạm vi áp dụng. Sau đó thực hiện chặng 11 diễn tập người dùng, tài khoản/phân quyền cá nhân, kiểm thử tải và khôi phục backup; chặng 12 mở rộng kết nối quan trắc và dữ liệu phơi lộ theo kết quả thử nghiệm. Không coi việc build/test phần mềm đạt là xác nhận độ chính xác cảnh báo ngập ngoài thực địa.

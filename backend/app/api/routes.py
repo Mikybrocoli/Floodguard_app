@@ -1,38 +1,71 @@
 """Production REST API routes for BaHa-FloodGuard WebGIS & Operational DSS."""
 
+import asyncio
+import csv
+import io
 import json
-from typing import Optional
-from fastapi import APIRouter, Header, HTTPException, Query
-from fastapi.responses import PlainTextResponse
+import hashlib
+import re
+import secrets
+from typing import List, Literal, Optional
+import urllib.parse
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi.responses import FileResponse, PlainTextResponse
+import httpx
 
+from app.core import config as core_config
 from app.core.config import (
     ENV_MODE,
+    EXPERT_ACCESS_PASSWORD,
     HOTSPOT_30M_META,
     KEY_LOCATIONS,
     OPERATOR_API_KEY,
     PRESET_SCENARIOS,
-    SAR_OVERLAY_META,
+    TELEMETRY_FEED_URL,
 )
 from app.models.auto_sync import sync_manager
+from app.bot import flood_formatter, telegram_bot
+from app.bot.gemini_fallback import classify_incident_spam_with_gemini
+from app.core.request_limits import limits
 from app.models.surrogate_engine import get_engine
 from app.schemas.flood import (
     BulletinCreate,
     CrossSectionResponse,
+    CustomBarrierSpec,
+    DamTelemetryCreate,
+    ExpertAuthRequest,
     FieldSurveyUpdate,
+    FieldSurveyVerification,
+    ForecastEnvelopeRequest,
+    ForecastEnvelopeResponse,
+    IncidentAiFilterRequest,
     IncidentCreate,
     IncidentStatusPatch,
     PointInspectResponse,
     PredictFloodRequest,
     PredictFloodResponse,
+    PublicLiveStatusResponse,
+    PublicUncertaintySummary,
+    StacIngestRequest,
 )
-from app.services import live_weather, ops_db
+from app.services import live_weather, ops_db, paper2_forecast, sar_stac_ingest
 
 router = APIRouter(prefix="/api", tags=["flood"])
 
 
 def _require_operator_key(x_api_key: Optional[str]) -> None:
-    if x_api_key != OPERATOR_API_KEY:
+    if not OPERATOR_API_KEY or not x_api_key or not secrets.compare_digest(x_api_key, OPERATOR_API_KEY):
         raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key for operator action")
+
+
+def _prediction_slot(request: Request):
+    limits.check(f"predict:{request.client.host if request.client else 'unknown'}", 120, 60)
+    with limits.slot("prediction", maximum=2):
+        yield
+
+
+def _operator_ref() -> str:
+    return "operator-key:" + hashlib.sha256(OPERATOR_API_KEY.encode()).hexdigest()[:12]
 
 
 @router.get("/health")
@@ -46,6 +79,7 @@ def health_check():
         "models_loaded": True,
         "lsg_available": eng.lsg_available,
         "data_version": sync_manager.data_version,
+        "telegram_bot_running": telegram_bot.is_running,
     }
 
 
@@ -72,9 +106,10 @@ def reload_research_data(
     force_full: bool = Query(False),
     x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
 ):
-    if force_full:
-        _require_operator_key(x_api_key)
-    return sync_manager.check_and_sync(force_sync=True, force_full=force_full)
+    _require_operator_key(x_api_key)
+    with limits.slot("reload"):
+        limits.check("reload", 1, 60)
+        return sync_manager.check_and_sync(force_sync=True, force_full=force_full)
 
 
 @router.get("/metadata")
@@ -85,7 +120,7 @@ def get_metadata():
     n25 = m["nov2025_sar_did_shap"]
     return {
         "presets": PRESET_SCENARIOS,
-        "sar_overlays": SAR_OVERLAY_META,
+        "sar_overlays": sar_stac_ingest.load_sar_catalog(),
         "hotspot_30m_meta": HOTSPOT_30M_META,
         "key_locations": KEY_LOCATIONS,
         "mesh_corners_lonlat": eng.mesh_corners_lonlat,
@@ -104,6 +139,8 @@ def get_metadata():
         "nov2025_era5": m["hydro_meteo"]["flood_2025_nov"],
         "verified_milestones": m["hydro_meteo"].get("verified_operational_milestones", {}),
         "lsg_available": eng.lsg_available,
+        "field_calibration": ops_db.compute_field_calibration_profile(),
+        "telemetry_feed_configured": bool(TELEMETRY_FEED_URL),
     }
 
 
@@ -128,47 +165,91 @@ def get_shap_explain():
     }
 
 
-@router.post("/predict-flood", response_model=PredictFloodResponse)
+@router.post("/predict-flood", response_model=PredictFloodResponse, dependencies=[Depends(_prediction_slot)])
 def predict_flood(req: PredictFloodRequest):
+    version = sync_manager.data_version
     eng = get_engine()
-    return eng.predict_scenario(req)
+    result = eng.predict_scenario(req)
+    if version != sync_manager.data_version:
+        raise HTTPException(409, "Research data changed; run the scenario again")
+    result.data_version = version
+    return result
 
 
-@router.get("/cross-section", response_model=CrossSectionResponse)
+def _parse_optional_spatial_overrides(
+    downstream_rain_4zones_json: Optional[str],
+    custom_barriers_json: Optional[str],
+) -> tuple[Optional[List[float]], Optional[List[CustomBarrierSpec]]]:
+    rain_raw = None
+    barriers_raw = None
+    try:
+        if downstream_rain_4zones_json is not None:
+            s = downstream_rain_4zones_json.strip()
+            if s and s != "null":
+                parsed_r = json.loads(s)
+                if not isinstance(parsed_r, list):
+                    raise ValueError("downstream_rain_4zones_json must be a JSON list")
+                rain_raw = parsed_r
+        if custom_barriers_json is not None:
+            s = custom_barriers_json.strip()
+            if s and s != "null":
+                parsed_b = json.loads(s)
+                if not isinstance(parsed_b, list):
+                    raise ValueError("custom_barriers_json must be a JSON list")
+                barriers_raw = parsed_b if len(parsed_b) > 0 else None
+        if rain_raw is None and barriers_raw is None:
+            return None, None
+        # Keep cross_section_lat at default (13.0004) so /point-inspect's wider lat range never triggers a 422.
+        validated = PredictFloodRequest(
+            downstream_rain_4zones_mm=rain_raw,
+            custom_barriers=barriers_raw,
+        )
+        return validated.downstream_rain_4zones_mm, validated.custom_barriers
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid spatial query override: {exc}") from exc
+
+
+@router.get("/cross-section", response_model=CrossSectionResponse, dependencies=[Depends(_prediction_slot)])
 def get_cross_section(
     lat: float = Query(13.0004, ge=12.89, le=13.17),
-    discharge_rate: float = Query(16100.0, ge=500.0, le=18000.0),
+    discharge_rate: float = Query(18133.43, ge=0.0, le=20000.0),
     rainfall_24h: float = Query(260.0, ge=0.0, le=600.0),
     tide_level: float = Query(1.9, ge=0.0, le=3.0),
-    infra_state: str = Query("S2"),
-    compare_baseline: str = Query("S1"),
-    engine_mode: str = Query("fast_lgbm"),
+    infra_state: Literal["S0", "S1", "S2"] = Query("S2"),
+    compare_baseline: Literal["S0", "S1", "S2"] = Query("S1"),
+    engine_mode: Literal["fast_lgbm", "lsg_hybrid"] = Query("fast_lgbm"),
     culvert_alpha: float = Query(0.06, ge=0.01, le=0.40),
     retrofit_design_id: Optional[str] = Query(None),
+    downstream_rain_4zones_json: Optional[str] = Query(None, max_length=256),
+    custom_barriers_json: Optional[str] = Query(None, max_length=4096),
 ):
+    rain4, barriers = _parse_optional_spatial_overrides(downstream_rain_4zones_json, custom_barriers_json)
     eng = get_engine()
-    h_act, h_base, _, _, _, _, _, _ = eng._predict_grids(
-        discharge_rate, rainfall_24h, tide_level, infra_state, compare_baseline, engine_mode, culvert_alpha, retrofit_design_id, None
+    h_act, h_base, _, _, _, _, _, _ = eng.predict_grids(
+        discharge_rate, rainfall_24h, tide_level, infra_state, compare_baseline, engine_mode, culvert_alpha, retrofit_design_id, None, rain4, barriers
     )
     return eng.extract_cross_section_from_grids(h_act, h_base, lat, infra_state, compare_baseline)
 
 
-@router.get("/point-inspect", response_model=PointInspectResponse)
+@router.get("/point-inspect", response_model=PointInspectResponse, dependencies=[Depends(_prediction_slot)])
 def point_inspect(
     lat: float = Query(..., ge=12.75, le=13.35),
     lon: float = Query(..., ge=108.85, le=109.55),
-    discharge_rate: float = Query(16100.0, ge=500.0, le=18000.0),
+    discharge_rate: float = Query(18133.43, ge=0.0, le=20000.0),
     rainfall_24h: float = Query(260.0, ge=0.0, le=600.0),
     tide_level: float = Query(1.9, ge=0.0, le=3.0),
-    infra_state: str = Query("S2"),
-    compare_baseline: str = Query("S1"),
-    engine_mode: str = Query("fast_lgbm"),
+    infra_state: Literal["S0", "S1", "S2"] = Query("S2"),
+    compare_baseline: Literal["S0", "S1", "S2"] = Query("S1"),
+    engine_mode: Literal["fast_lgbm", "lsg_hybrid"] = Query("fast_lgbm"),
     culvert_alpha: float = Query(0.06, ge=0.01, le=0.40),
     retrofit_design_id: Optional[str] = Query(None),
+    downstream_rain_4zones_json: Optional[str] = Query(None, max_length=256),
+    custom_barriers_json: Optional[str] = Query(None, max_length=4096),
 ):
+    rain4, barriers = _parse_optional_spatial_overrides(downstream_rain_4zones_json, custom_barriers_json)
     eng = get_engine()
     return eng.inspect_point(
-        lat, lon, discharge_rate, rainfall_24h, tide_level, infra_state, compare_baseline, engine_mode, culvert_alpha, retrofit_design_id
+        lat, lon, discharge_rate, rainfall_24h, tide_level, infra_state, compare_baseline, engine_mode, culvert_alpha, retrofit_design_id, rain4, barriers
     )
 
 
@@ -177,17 +258,188 @@ async def get_live_conditions(force_refresh: bool = Query(False)):
     return await live_weather.get_live_conditions(force_refresh=force_refresh)
 
 
-@router.get("/export/scenario.geojson")
+@router.get("/live-weather-at")
+async def get_live_weather_at(
+    lat: float = Query(..., ge=-90.0, le=90.0),
+    lon: float = Query(..., ge=-180.0, le=180.0),
+    name: str = Query("", max_length=120),
+):
+    active_tel = ops_db.get_active_dam_telemetry()
+    op_rain = active_tel.get("rainfall_24h") if active_tel else None
+    op_source = active_tel.get("source_ref") if active_tel else None
+    return await live_weather.get_live_weather_at(
+        lat=lat,
+        lon=lon,
+        name=name,
+        operator_rain_24h=op_rain,
+        operator_source=op_source,
+    )
+
+
+@router.get("/locations/search")
+async def search_locations(
+    q: str = Query(..., min_length=1, max_length=120),
+    limit: int = Query(6, ge=1, le=10),
+):
+    items = await live_weather.search_locations_nlp(query=q, limit=limit)
+    return {"query": q, "items": items}
+
+
+@router.post("/auth/verify-expert")
+def verify_expert_password(payload: ExpertAuthRequest, request: Request):
+    limits.check(f"expert_auth:{request.client.host if request.client else 'unknown'}", 20, 300)
+    if not EXPERT_ACCESS_PASSWORD or not secrets.compare_digest(payload.password.strip(), EXPERT_ACCESS_PASSWORD):
+        raise HTTPException(status_code=401, detail="Mật khẩu Chuyên gia không đúng")
+    return {"authorized": True}
+
+
+@router.get("/daily-history")
+async def get_daily_history(
+    start_date: Optional[str] = Query(None, description="Start date YYYY-MM-DD"),
+    end_date: Optional[str] = Query(None, description="End date YYYY-MM-DD"),
+):
+    from datetime import datetime, timedelta, timezone
+    tz_ict = timezone(timedelta(hours=7))
+    today_ict = datetime.now(tz_ict).date()
+    end_s = end_date or today_ict.isoformat()
+    start_s = start_date or (today_ict - timedelta(days=13)).isoformat()
+    try:
+        recorded = ops_db.list_dam_telemetry(limit=100)
+        return await live_weather.get_daily_history(start_s, end_s, recorded_telemetry=recorded)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/public/live-status", response_model=PublicLiveStatusResponse, dependencies=[Depends(_prediction_slot)])
+async def get_public_live_status(force_refresh: bool = Query(False)):
+    live = await live_weather.get_live_conditions(force_refresh=force_refresh)
+    active_tel = ops_db.get_active_dam_telemetry()
+    recent_tel = ops_db.list_dam_telemetry(limit=1)
+    latest_tel = recent_tel[0] if recent_tel else None
+    summary = ops_db.get_ops_summary()
+
+    cadence_vi = (
+        "Kiến trúc 3 tầng (Multi-Cadence): Tầng 1 mưa & triều tự động mỗi 15 phút (Open-Meteo Forecast + Marine); "
+        "Tầng 2 xả đập Sông Ba Hạ chính thức (TTL 6 giờ) kích hoạt bản đồ vùng nguy cơ & dải bất định; "
+        "Tầng 3 vệ tinh Sentinel-1 (chu kỳ 6–12 ngày) chỉ dùng hậu kiểm lịch sử trong chế độ /dss, không dùng chạy live."
+    )
+    val_sar = (
+        get_engine()
+        .research_metrics.get("five_gaps_physics_surrogate", {})
+        .get("nov_2025_superflood_Q16100_physics", {})
+        .get("validation_vs_nov2025_sar", {})
+    )
+    csi_val = val_sar.get("csi")
+    pod_val = val_sar.get("hit_rate_pod")
+    if isinstance(csi_val, (int, float)) and isinstance(pod_val, (int, float)):
+        sar_note = (
+            f"CSI đối chiếu SAR = {csi_val:.4f}; POD = {pod_val:.4f}".replace(".", ",")
+        )
+    else:
+        sar_note = "chưa có chỉ số hiệu chuẩn SAR"
+    disclaimer_vi = (
+        f"Lưu ý an toàn: Mô phỏng lưới 150 m chưa có bản vẽ hoàn công cống & vết lũ thực địa xác minh ({sar_note}). "
+        "Kết quả chỉ mang tính tham khảo sàng lọc — người dân tuyệt đối tuân thủ lệnh sơ tán của Ban Chỉ huy PCTT địa phương."
+    )
+
+    if active_tel is None:
+        return PublicLiveStatusResponse(
+            mode="BACKGROUND_WATCH",
+            cadence_summary_vi=cadence_vi,
+            disclaimer_vi=disclaimer_vi,
+            live_conditions=live,
+            active_telemetry=None,
+            latest_telemetry=latest_tel,
+            active_bulletin=summary.get("active_bulletin"),
+            open_incidents_count=int(summary.get("open_incidents_count", 0)),
+            uncertainty_summary=None,
+            baseline_prediction=None,
+            worst_case_prediction=None,
+        )
+
+    suggested = live.get("suggested_inputs") or {}
+    q = float(active_tel["discharge_rate"])
+    r = float(active_tel["rainfall_24h"]) if active_tel.get("rainfall_24h") is not None else float(suggested.get("rainfall_24h", 0.0))
+    tide = float(active_tel["tide_level"]) if active_tel.get("tide_level") is not None else float(suggested.get("tide_level", 1.4))
+
+    def _run_uncertainty_pair():
+        version = sync_manager.data_version
+        eng = get_engine()
+        mode_to_use = "lsg_hybrid" if eng.lsg_available else "fast_lgbm"
+        req_base = PredictFloodRequest(
+            discharge_rate=q,
+            rainfall_24h=r,
+            tide_level=tide,
+            infra_state="S2",
+            compare_baseline="S1",
+            engine_mode=mode_to_use,  # type: ignore[arg-type]
+            culvert_alpha=0.06,
+            retrofit_design_id="FIELD_VERIFIED" if active_tel.get("use_field_verified_culverts") else None,
+        )
+        req_worst = PredictFloodRequest(
+            discharge_rate=q,
+            rainfall_24h=r,
+            tide_level=tide,
+            infra_state="S2",
+            compare_baseline="S1",
+            engine_mode=mode_to_use,  # type: ignore[arg-type]
+            culvert_alpha=0.02,
+        )
+        base_p = eng.predict_scenario(req_base)
+        worst_p = eng.predict_scenario(req_worst)
+        if version != sync_manager.data_version:
+            raise HTTPException(409, "Research data changed; retry")
+        base_p.data_version = version
+        worst_p.data_version = version
+        return base_p, worst_p
+
+    base_pred, worst_pred = await asyncio.to_thread(_run_uncertainty_pair)
+    unc_summary = PublicUncertaintySummary(
+        nominal_alpha=0.06,
+        worst_case_alpha=0.02,
+        nominal_area_km2=base_pred.inundated_area_km2,
+        worst_case_area_km2=worst_pred.inundated_area_km2,
+        nominal_max_depth_m=base_pred.max_flood_depth_m,
+        worst_case_max_depth_m=worst_pred.max_flood_depth_m,
+        nominal_road_impassable_pct=base_pred.road_impassable_pct,
+        worst_case_road_impassable_pct=worst_pred.road_impassable_pct,
+        nominal_alert_level=base_pred.alert_level,
+        worst_case_alert_level=worst_pred.alert_level,
+    )
+
+    return PublicLiveStatusResponse(
+        mode="LIVE_OFFICIAL",
+        cadence_summary_vi=cadence_vi,
+        disclaimer_vi=disclaimer_vi,
+        live_conditions=live,
+        active_telemetry=active_tel,
+        latest_telemetry=latest_tel,
+        active_bulletin=summary.get("active_bulletin"),
+        open_incidents_count=int(summary.get("open_incidents_count", 0)),
+        uncertainty_summary=unc_summary,
+        baseline_prediction=base_pred,
+        worst_case_prediction=worst_pred,
+    )
+
+
+@router.get("/export/scenario.geojson", dependencies=[Depends(_prediction_slot)])
 def export_scenario_geojson(
-    discharge_rate: float = Query(16100.0, ge=500.0, le=18000.0),
+    discharge_rate: float = Query(18133.43, ge=0.0, le=20000.0),
     rainfall_24h: float = Query(260.0, ge=0.0, le=600.0),
     tide_level: float = Query(1.9, ge=0.0, le=3.0),
-    infra_state: str = Query("S2"),
-    compare_baseline: str = Query("S1"),
-    engine_mode: str = Query("fast_lgbm"),
+    infra_state: Literal["S0", "S1", "S2"] = Query("S2"),
+    compare_baseline: Literal["S0", "S1", "S2"] = Query("S1"),
+    engine_mode: Literal["fast_lgbm", "lsg_hybrid"] = Query("fast_lgbm"),
     culvert_alpha: float = Query(0.06, ge=0.01, le=0.40),
     retrofit_design_id: Optional[str] = Query(None),
+    data_version: Optional[int] = Query(None, ge=1),
+    downstream_rain_4zones_json: Optional[str] = Query(None, max_length=256),
+    custom_barriers_json: Optional[str] = Query(None, max_length=4096),
 ):
+    version = sync_manager.data_version
+    if data_version is not None and data_version != version:
+        raise HTTPException(409, "Research data changed; run the scenario again before exporting")
+    rain4, barriers = _parse_optional_spatial_overrides(downstream_rain_4zones_json, custom_barriers_json)
     eng = get_engine()
     req = PredictFloodRequest(
         discharge_rate=discharge_rate,
@@ -198,8 +450,13 @@ def export_scenario_geojson(
         engine_mode=engine_mode,  # type: ignore[arg-type]
         culvert_alpha=culvert_alpha,
         retrofit_design_id=retrofit_design_id,
+        downstream_rain_4zones_mm=rain4,
+        custom_barriers=barriers,
     )
     fc = eng.export_scenario_geojson(req)
+    if version != sync_manager.data_version:
+        raise HTTPException(409, "Research data changed during export; retry")
+    fc["metadata"]["data_version"] = version
     return PlainTextResponse(
         content=json.dumps(fc, ensure_ascii=False),
         media_type="application/geo+json",
@@ -223,17 +480,56 @@ def ops_summary():
     return ops_db.get_ops_summary()
 
 
+@router.get("/ops/telegram/status")
+def get_telegram_status():
+    return telegram_bot.get_status()
+
+
+@router.get("/bot/current-map", dependencies=[Depends(_prediction_slot)])
+async def get_bot_current_map(
+    lat: float = Query(..., ge=-90.0, le=90.0),
+    lon: float = Query(..., ge=-180.0, le=180.0),
+    label: str = Query("", max_length=120),
+):
+    return await flood_formatter.get_current_map_payload(lat=lat, lon=lon, location_name=label)
+
+
 @router.get("/ops/field-surveys")
 def get_field_surveys():
     return {"items": ops_db.list_field_surveys()}
 
 
 @router.put("/ops/field-surveys/{checkpoint_id}")
-def update_field_survey(checkpoint_id: str, payload: FieldSurveyUpdate):
-    updated = ops_db.update_field_survey(checkpoint_id, payload.model_dump(exclude_unset=True))
+def update_field_survey(
+    checkpoint_id: str, payload: FieldSurveyUpdate,
+    x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
+):
+    _require_operator_key(x_api_key)
+    updated = ops_db.update_field_survey(checkpoint_id, payload.model_dump(exclude_unset=True), actor=_operator_ref())
     if updated is None:
         raise HTTPException(status_code=404, detail=f"Checkpoint not found: {checkpoint_id}")
     return updated
+
+
+@router.post("/ops/field-surveys/{checkpoint_id}/verify")
+def verify_field_survey(
+    checkpoint_id: str, payload: FieldSurveyVerification,
+    x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
+):
+    _require_operator_key(x_api_key)
+    try:
+        updated = ops_db.verify_field_survey(checkpoint_id, payload.reviewer_name, _operator_ref())
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if updated is None:
+        raise HTTPException(404, "Checkpoint not found")
+    return updated
+
+
+@router.get("/ops/field-surveys/{checkpoint_id}/history")
+def survey_history(checkpoint_id: str, x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")):
+    _require_operator_key(x_api_key)
+    return {"items": ops_db.list_survey_history(checkpoint_id)}
 
 
 @router.get("/ops/field-surveys/export.csv")
@@ -246,14 +542,89 @@ def export_field_surveys_csv():
     )
 
 
+_PHOTO_NAME_RE = re.compile(r"^[a-f0-9]{16,32}\.(?:jpg|jpeg|png|webp)$")
+_PHOTO_URL_PREFIX = "/api/ops/incidents/photos/"
+
+
 @router.get("/ops/incidents")
 def get_incidents(status: Optional[str] = Query(None)):
     return {"items": ops_db.list_incidents(status=status)}
 
 
+@router.get("/ops/incidents/photos/{filename}")
+def get_incident_photo(filename: str):
+    if not _PHOTO_NAME_RE.fullmatch(filename):
+        raise HTTPException(status_code=404, detail="Photo not found")
+    root = core_config.INCIDENT_PHOTOS_DIR.resolve()
+    candidate = (root / filename).resolve()
+    if root not in candidate.parents or not candidate.is_file():
+        raise HTTPException(status_code=404, detail="Photo not found")
+    return FileResponse(candidate)
+
+
 @router.post("/ops/incidents", status_code=201)
-def create_incident(payload: IncidentCreate):
+def create_incident(payload: IncidentCreate, request: Request):
+    limits.check(f"incident:{request.client.host if request.client else 'unknown'}", 10, 60)
     return ops_db.create_incident(payload.model_dump())
+
+
+@router.post("/ops/incidents/ai-filter")
+async def ai_filter_incidents(
+    payload: IncidentAiFilterRequest,
+    x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
+):
+    _require_operator_key(x_api_key)
+    limits.check("incident_ai_filter", 6, 60)
+    if not core_config.GEMINI_API_KEY:
+        raise HTTPException(status_code=503, detail="Chưa cấu hình BAHA_GEMINI_API_KEY trên máy chủ.")
+
+    open_items = ops_db.list_incidents(status="OPEN")
+    targets = [
+        inc
+        for inc in open_items
+        if not payload.only_unchecked or inc.get("ai_triage_status", "UNCHECKED") == "UNCHECKED"
+    ][: payload.max_items]
+
+    valid_count = 0
+    spam_count = 0
+    failed_count = 0
+    updated_items = []
+    photo_root = core_config.INCIDENT_PHOTOS_DIR.resolve()
+
+    for inc in targets:
+        img_bytes: Optional[bytes] = None
+        photo_url = str(inc.get("photo_url") or "")
+        if photo_url.startswith(_PHOTO_URL_PREFIX):
+            fname = photo_url[len(_PHOTO_URL_PREFIX) :]
+            if _PHOTO_NAME_RE.fullmatch(fname):
+                candidate = (photo_root / fname).resolve()
+                if photo_root in candidate.parents and candidate.is_file():
+                    img_bytes = candidate.read_bytes()
+
+        res = await classify_incident_spam_with_gemini(inc, image_bytes=img_bytes)
+        if res is None:
+            failed_count += 1
+            continue
+        saved = ops_db.update_incident_ai_triage(
+            int(inc["id"]),
+            res["verdict"],
+            res["reason_vi"],
+            auto_resolve=payload.auto_resolve_spam,
+        )
+        if saved is not None:
+            updated_items.append(saved)
+        if res["verdict"] == "VALID":
+            valid_count += 1
+        else:
+            spam_count += 1
+
+    return {
+        "scanned": len(targets),
+        "valid_count": valid_count,
+        "spam_count": spam_count,
+        "failed_count": failed_count,
+        "items": updated_items,
+    }
 
 
 @router.patch("/ops/incidents/{incident_id}")
@@ -280,4 +651,167 @@ def create_bulletin(
     x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
 ):
     _require_operator_key(x_api_key)
-    return ops_db.create_bulletin(payload.model_dump())
+    saved = ops_db.create_bulletin(payload.model_dump())
+    telegram_bot.schedule_bulletin_alert(saved)
+    return saved
+
+
+@router.get("/ops/telemetry")
+def get_dam_telemetry(limit: int = Query(20, ge=1, le=100)):
+    return {
+        "active": ops_db.get_active_dam_telemetry(),
+        "items": ops_db.list_dam_telemetry(limit=limit),
+    }
+
+
+@router.post("/ops/telemetry", status_code=201)
+def record_dam_telemetry(
+    payload: DamTelemetryCreate,
+    x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
+):
+    _require_operator_key(x_api_key)
+    saved = ops_db.record_dam_telemetry(payload.model_dump(), actor=_operator_ref())
+    telegram_bot.schedule_telemetry_alert(saved)
+    return saved
+
+
+@router.delete("/ops/telemetry/active")
+def clear_active_dam_telemetry(
+    x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
+):
+    _require_operator_key(x_api_key)
+    cleared = ops_db.clear_active_dam_telemetry()
+    return {"cleared": cleared}
+
+
+@router.get("/ops/field-calibration")
+def get_field_calibration():
+    return ops_db.compute_field_calibration_profile()
+
+
+@router.get("/ops/telemetry/draft-feed")
+async def fetch_telemetry_draft_feed(
+    x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
+):
+    _require_operator_key(x_api_key)
+    if not TELEMETRY_FEED_URL:
+        return {
+            "configured": False,
+            "draft": None,
+            "note": "Chưa cấu hình biến môi trường BAHA_TELEMETRY_FEED_URL.",
+        }
+    parsed_url = urllib.parse.urlparse(TELEMETRY_FEED_URL)
+    if parsed_url.scheme not in ("http", "https"):
+        raise HTTPException(400, "BAHA_TELEMETRY_FEED_URL must use http or https")
+
+    async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+        resp = await client.get(TELEMETRY_FEED_URL)
+        resp.raise_for_status()
+        raw_text = resp.text[:524288]
+
+    draft: dict
+    try:
+        obj = json.loads(raw_text)
+        if isinstance(obj, list):
+            obj = obj[0] if obj else {}
+        if not isinstance(obj, dict):
+            raise ValueError("JSON feed must be an object or array of objects")
+        draft = {
+            "discharge_rate": obj.get("discharge_rate"),
+            "cung_son_level_m": obj.get("cung_son_level_m"),
+            "rainfall_24h": obj.get("rainfall_24h"),
+            "tide_level": obj.get("tide_level"),
+            "source_ref": str(obj.get("source_ref") or f"Feed {parsed_url.netloc}"),
+            "notes": str(obj.get("notes") or ""),
+        }
+    except ValueError:
+        if raw_text.lstrip().startswith("<") or "<html" in raw_text[:2048].lower():
+            plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", raw_text))
+            m_date = re.search(r"Ngày:\s*([0-9]{1,2}/[0-9]{1,2}/[0-9]{4})", plain)
+            m_up = re.search(r"Mực nước thượng lưu:\s*([0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?)", plain, re.I)
+            m_down = re.search(r"Mực nước hạ lưu:\s*([0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?)", plain, re.I)
+            m_in = re.search(r"Lưu lượng về:\s*([0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?)", plain, re.I)
+            m_out = re.search(r"Lưu lượng xả:\s*([0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?)", plain, re.I)
+            if not m_out:
+                raise HTTPException(422, "HTML feed did not contain recognizable reservoir discharge telemetry")
+            q_out = float(m_out.group(1).replace(",", ""))
+            source_ref = (
+                f"SBH.vn — Tình hình sản xuất ngày {m_date.group(1)}"
+                if m_date
+                else f"SBH.vn ({parsed_url.netloc})"
+            )
+            note_parts = []
+            if m_up:
+                note_parts.append(f"MN thượng lưu {m_up.group(1)} m")
+            if m_down:
+                note_parts.append(f"MN hạ lưu {m_down.group(1)} m")
+            if m_in:
+                note_parts.append(f"Q về {m_in.group(1)} m³/s")
+            if q_out < 500.0:
+                note_parts.append("Hồ không xả lũ (<500 m³/s; giữ Theo dõi nền)")
+            draft = {
+                "discharge_rate": q_out,
+                "cung_son_level_m": None,
+                "rainfall_24h": None,
+                "tide_level": None,
+                "source_ref": source_ref,
+                "notes": " • ".join(note_parts),
+            }
+        else:
+            reader = csv.DictReader(io.StringIO(raw_text))
+            row = next(reader, None)
+            if not row:
+                raise HTTPException(422, "Telemetry feed returned empty CSV/JSON payload")
+            draft = {
+                "discharge_rate": float(row["discharge_rate"]) if row.get("discharge_rate") else None,
+                "cung_son_level_m": float(row["cung_son_level_m"]) if row.get("cung_son_level_m") else None,
+                "rainfall_24h": float(row["rainfall_24h"]) if row.get("rainfall_24h") else None,
+                "tide_level": float(row["tide_level"]) if row.get("tide_level") else None,
+                "source_ref": str(row.get("source_ref") or f"CSV Feed {parsed_url.netloc}"),
+                "notes": str(row.get("notes") or ""),
+            }
+
+    return {"configured": True, "draft": draft}
+
+
+@router.get("/ops/sar/stac-search")
+async def search_sar_stac(
+    days_back: int = Query(45, ge=1, le=365),
+    limit: int = Query(8, ge=1, le=20),
+    x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
+):
+    _require_operator_key(x_api_key)
+    limits.check("stac_search", 10, 60)
+    return await asyncio.to_thread(sar_stac_ingest.search_sentinel1_stac, days_back, limit)
+
+
+@router.post("/ops/sar/stac-ingest")
+async def ingest_sar_stac(
+    payload: StacIngestRequest,
+    x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
+):
+    _require_operator_key(x_api_key)
+    limits.check("stac_ingest", 3, 60)
+    with limits.slot("stac_ingest"):
+        try:
+            entry = await asyncio.to_thread(sar_stac_ingest.ingest_sentinel1_scene, payload.item_id)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        status = sync_manager.bump_version(entry["id"])
+        return {"ingested": entry, **status}
+
+
+@router.get("/paper2/predictability")
+def get_paper2_predictability():
+    return paper2_forecast.load_paper2_predictability_summary()
+
+
+@router.post("/paper2/forecast-envelope", response_model=ForecastEnvelopeResponse, dependencies=[Depends(_prediction_slot)])
+def post_paper2_forecast_envelope(req: ForecastEnvelopeRequest):
+    version = sync_manager.data_version
+    eng = get_engine()
+    resp = paper2_forecast.compute_forecast_envelope(req, eng)
+    if version != sync_manager.data_version:
+        raise HTTPException(409, "Research data changed; retry forecast envelope")
+    resp.balance_24h_prediction.data_version = version
+    return resp

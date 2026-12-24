@@ -1,13 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { BarChart3, Layers, Waves, Wrench, X } from "lucide-react";
 import { AnalyticsDrawer } from "./components/AnalyticsDrawer";
 import { KpiHeaderBar } from "./components/KpiHeaderBar";
 import { MapView } from "./components/MapView";
-import { OpsCenterModal } from "./components/OpsCenterModal";
-import { ReportExportModal } from "./components/ReportExportModal";
-import { ScenarioControlPanel } from "./components/ScenarioControlPanel";
+import { ScenarioControlPanel, type FloatingControlGroup } from "./components/ScenarioControlPanel";
+import { UI_TEXT, readInitialLang, type UiLang } from "./i18n";
 import {
   getBulletins,
-  getCrossSection,
   getFieldSurveys,
   getIncidents,
   getLiveConditions,
@@ -23,6 +22,8 @@ import {
 import type {
   BasemapMode,
   BaselineState,
+  CustomBarrierSpec,
+  DailyHistoryDay,
   EngineMode,
   FieldSurveyRecord,
   FloodIncident,
@@ -38,7 +39,36 @@ import type {
   PresetScenario,
   ShapExplainResponse,
   SyncStatus,
+  UiTheme,
 } from "./types/flood";
+
+const OpsCenterModal = lazy(() =>
+  import("./components/OpsCenterModal").then((m) => ({ default: m.OpsCenterModal }))
+);
+const ReportExportModal = lazy(() =>
+  import("./components/ReportExportModal").then((m) => ({ default: m.ReportExportModal }))
+);
+const DailyFloodHistoryModal = lazy(() =>
+  import("./components/DailyFloodHistoryModal").then((m) => ({ default: m.DailyFloodHistoryModal }))
+);
+
+type DockPanel = FloatingControlGroup | "analytics";
+
+function readInitialTheme(): UiTheme {
+  let theme: UiTheme = "dark";
+  try {
+    const saved = window.localStorage.getItem("baha_ui_theme");
+    if (saved === "light" || saved === "dark") {
+      theme = saved;
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  if (typeof document !== "undefined") {
+    document.documentElement.dataset.theme = theme;
+  }
+  return theme;
+}
 
 function parseInitialParams() {
   const sp = new URLSearchParams(window.location.search);
@@ -53,11 +83,11 @@ function parseInitialParams() {
   const m = sp.get("m");
   return {
     hasUrlParams: sp.toString().length > 0,
-    q: num("q", 16100, 1000, 17000),
-    r: num("r", 260, 0, 500),
-    t: num("t", 1.9, 0.5, 2.5),
+    q: num("q", 290, 0, 20000),
+    r: num("r", 0, 0, 500),
+    t: num("t", 1.4, 0.5, 2.5),
     s: (s === "S0" || s === "S1" || s === "S2" ? s : "S2") as InfraState,
-    b: (b === "S0" || b === "S1" ? b : "S1") as BaselineState,
+    b: (b === "S0" || b === "S1" || b === "S2" ? b : "S1") as BaselineState,
     m: (m === "fast_lgbm" || m === "lsg_hybrid" ? m : "fast_lgbm") as EngineMode,
     a: num("a", 0.06, 0.02, 0.30),
     p: sp.get("p") || null,
@@ -65,20 +95,40 @@ function parseInitialParams() {
   };
 }
 
-export function App() {
+interface DssWorkspaceProps {
+  uiTheme: UiTheme;
+  uiLang: UiLang;
+  basemapMode: BasemapMode;
+  onChangeTheme: (theme: UiTheme) => void;
+  onChangeLang: (lang: UiLang) => void;
+  onChangeBasemap: (mode: BasemapMode) => void;
+}
+
+function DssWorkspace({
+  uiTheme,
+  uiLang,
+  basemapMode,
+  onChangeTheme,
+  onChangeLang,
+  onChangeBasemap,
+}: DssWorkspaceProps) {
   const initRef = useRef(parseInitialParams());
   const init = initRef.current;
+  const didAutoInitLiveRef = useRef(init.hasUrlParams);
 
   const [metadata, setMetadata] = useState<MetadataResponse | null>(null);
   const [shap, setShap] = useState<ShapExplainResponse | null>(null);
   const [corridors, setCorridors] = useState<GeoJSON.FeatureCollection | null>(null);
   const [bridgesCulverts, setBridgesCulverts] = useState<GeoJSON.FeatureCollection | null>(null);
   const [checkpoints, setCheckpoints] = useState<GeoJSON.FeatureCollection | null>(null);
-  const [prediction, setPrediction] = useState<PredictFloodResponse | null>(null);
+  const [predictionSnapshot, setPredictionSnapshot] = useState<{ key: string; data: PredictFloodResponse } | null>(null);
 
-  const [activePresetId, setActivePresetId] = useState<string | null>(init.hasUrlParams ? null : "nov2025_superflood");
+  const [activePresetId, setActivePresetId] = useState<string | null>(null);
   const [dischargeRate, setDischargeRate] = useState<number>(init.q);
   const [rainfall24h, setRainfall24h] = useState<number>(init.r);
+  const [rainfallReferenceName, setRainfallReferenceName] = useState(
+    init.hasUrlParams ? { vi: "Tham số URL", en: "Shared link" } : { vi: "Đang đồng bộ…", en: "Updating…" }
+  );
   const [tideLevel, setTideLevel] = useState<number>(init.t);
   const [infraState, setInfraState] = useState<InfraState>(init.s);
   const [compareBaseline, setCompareBaseline] = useState<BaselineState>(init.b);
@@ -86,9 +136,20 @@ export function App() {
   const [culvertAlpha, setCulvertAlpha] = useState<number>(init.a);
   const [retrofitDesignId, setRetrofitDesignId] = useState<string | null>(init.p);
   const [crossSectionLat, setCrossSectionLat] = useState<number>(init.lat);
+  const [use4ZoneRain, setUse4ZoneRain] = useState<boolean>(false);
+  const [customBarriers, setCustomBarriers] = useState<CustomBarrierSpec[]>([]);
+  const [drawingBarrierMode, setDrawingBarrierMode] = useState<boolean>(false);
+  const [barrierDraftStart, setBarrierDraftStart] = useState<{ lat: number; lon: number } | null>(null);
+  const [draftBarrierStyle, setDraftBarrierStyle] = useState<{ crestRiseM: number; culvertAlpha: number }>({
+    crestRiseM: 2.5,
+    culvertAlpha: 0.05,
+  });
 
+  // Start with an unobstructed map on compact screens.
+  const [activePanel, setActivePanel] = useState<DockPanel | null>(() =>
+    window.matchMedia("(min-width: 960px)").matches ? "scenario" : null
+  );
   const [overlayMode, setOverlayMode] = useState<OverlayMode>("depth");
-  const [basemapMode, setBasemapMode] = useState<BasemapMode>("dark");
   const [overlayOpacity, setOverlayOpacity] = useState<number>(0.85);
   const [showCheckpoints, setShowCheckpoints] = useState<boolean>(true);
   const [showCulverts, setShowCulverts] = useState<boolean>(false);
@@ -98,6 +159,7 @@ export function App() {
   const [loading, setLoading] = useState<boolean>(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
   const [syncing, setSyncing] = useState<boolean>(false);
+  const [operatorKey, setOperatorKey] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [liveConditions, setLiveConditions] = useState<LiveConditionsResponse | null>(null);
@@ -107,17 +169,58 @@ export function App() {
   const [bulletins, setBulletins] = useState<OperationalBulletin[]>([]);
 
   const [opsOpen, setOpsOpen] = useState(false);
-  const [opsInitialTab, setOpsInitialTab] = useState<"bulletins" | "incidents" | "surveys">("bulletins");
+  const [opsInitialTab, setOpsInitialTab] = useState<"telemetry" | "bulletins" | "incidents" | "surveys">("telemetry");
   const [reportLatLon, setReportLatLon] = useState<{ lat: number; lon: number } | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [copiedToast, setCopiedToast] = useState(false);
+  const [dismissedIncidentId, setDismissedIncidentId] = useState<number | null>(null);
 
   const [flyToTarget, setFlyToTarget] = useState<{ lat: number; lon: number; zoom: number; seq: number } | null>(null);
-  const [inspectedPoint, setInspectedPoint] = useState<PointInspectResponse | null>(null);
+  const [pointSnapshot, setPointSnapshot] = useState<{ key: string; data: PointInspectResponse } | null>(null);
   const [inspectLoading, setInspectLoading] = useState(false);
+
+  const downstreamRain4ZonesMm = useMemo(() => {
+    if (!use4ZoneRain) return null;
+    const live4 = liveConditions?.downstream_rain_4zones_next24h_mm;
+    const liveMean =
+      live4 && live4.length === 4 ? live4.reduce((a, b) => a + b, 0) / 4 : 0;
+    if (live4 && live4.length === 4 && !liveConditions?.is_stale && liveMean > 1.0) {
+      const factor = rainfall24h > 0 ? rainfall24h / liveMean : 0;
+      return live4.map((v) => Number((v * factor).toFixed(1)));
+    }
+    return [
+      Number((rainfall24h * 0.88).toFixed(1)),
+      Number((rainfall24h * 0.96).toFixed(1)),
+      Number((rainfall24h * 1.24).toFixed(1)),
+      Number((rainfall24h * 0.92).toFixed(1)),
+    ];
+  }, [use4ZoneRain, liveConditions, rainfall24h]);
+
+  const scenarioKey = JSON.stringify([
+    dischargeRate,
+    rainfall24h,
+    tideLevel,
+    infraState,
+    compareBaseline,
+    engineMode,
+    culvertAlpha,
+    retrofitDesignId,
+    crossSectionLat,
+    downstreamRain4ZonesMm,
+    customBarriers,
+    syncStatus?.data_version,
+  ]);
+  const currentScenarioRef = useRef(scenarioKey);
+  useEffect(() => {
+    currentScenarioRef.current = scenarioKey;
+  }, [scenarioKey]);
+  const prediction = predictionSnapshot?.data ?? null;
+  const inspectedPoint = pointSnapshot?.key === scenarioKey ? pointSnapshot.data : null;
 
   const debounceRef = useRef<number | null>(null);
   const predictAbortRef = useRef<AbortController | null>(null);
+  const inspectAbortRef = useRef<AbortController | null>(null);
   const knownVersionRef = useRef<number | null>(null);
 
   const loadStaticData = useCallback(() => {
@@ -146,13 +249,17 @@ export function App() {
         setIncidents(inc.items);
         setBulletins(bul.items);
       })
-      .catch(() => {});
+      .catch((err: Error) => {
+        setErrorMsg((prev) => prev ?? `Không thể đồng bộ dữ liệu điều hành (đang giữ bản gần nhất): ${err.message}`);
+      });
   }, []);
 
   const refreshLive = useCallback((force = false) => {
     return getLiveConditions(force)
       .then((res) => setLiveConditions(res))
-      .catch(() => {});
+      .catch((err: Error) => {
+        setErrorMsg((prev) => prev ?? `Không thể cập nhật khí tượng thực tế (giữ số liệu gần nhất): ${err.message}`);
+      });
   }, []);
 
   const runPrediction = useCallback(() => {
@@ -161,6 +268,7 @@ export function App() {
     }
     const ctrl = new AbortController();
     predictAbortRef.current = ctrl;
+    const requestKey = scenarioKey;
     setLoading(true);
     return predictFlood(
       {
@@ -173,19 +281,34 @@ export function App() {
         engine_mode: engineMode,
         culvert_alpha: culvertAlpha,
         retrofit_design_id: retrofitDesignId,
+        downstream_rain_4zones_mm: downstreamRain4ZonesMm,
+        custom_barriers: customBarriers,
       },
       ctrl.signal
     )
       .then((res) => {
-        setPrediction(res);
+        if (ctrl.signal.aborted || currentScenarioRef.current !== requestKey) return;
+        if (knownVersionRef.current !== null && res.data_version !== knownVersionRef.current) {
+          setErrorMsg("Dữ liệu đã thay đổi; đang cập nhật lại kịch bản.");
+          getSyncStatus()
+            .then((st) => {
+              knownVersionRef.current = st.data_version;
+              setSyncStatus(st);
+            })
+            .catch(() => {});
+          return;
+        }
+        setPredictionSnapshot({ key: requestKey, data: res });
         setErrorMsg(null);
       })
       .catch((err: Error) => {
-        if (err.name !== "AbortError") {
+        if (err.name !== "AbortError" && currentScenarioRef.current === requestKey) {
           setErrorMsg(err.message);
         }
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (predictAbortRef.current === ctrl) setLoading(false);
+      });
   }, [
     dischargeRate,
     rainfall24h,
@@ -196,6 +319,9 @@ export function App() {
     engineMode,
     culvertAlpha,
     retrofitDesignId,
+    downstreamRain4ZonesMm,
+    customBarriers,
+    scenarioKey,
   ]);
 
   useEffect(() => {
@@ -210,7 +336,67 @@ export function App() {
       .catch(() => {});
   }, [loadStaticData, refreshOpsData, refreshLive]);
 
-  // Sync URL query parameters cleanly for sharing scenarios
+  useEffect(() => {
+    const liveTimer = window.setInterval(() => refreshLive(false), 60_000);
+    const opsTimer = window.setInterval(() => refreshOpsData(), 180_000);
+    const syncTimer = window.setInterval(() => {
+      getSyncStatus()
+        .then((st) => {
+          if (knownVersionRef.current !== st.data_version) loadStaticData();
+          knownVersionRef.current = st.data_version;
+          setSyncStatus(st);
+        })
+        .catch(() => {});
+    }, 15_000);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === "baha_incident_submitted") refreshOpsData();
+    };
+    const onVisibility = () => {
+      if (!document.hidden) refreshOpsData();
+    };
+    window.addEventListener("storage", onStorage);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(liveTimer);
+      window.clearInterval(opsTimer);
+      window.clearInterval(syncTimer);
+      window.removeEventListener("storage", onStorage);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [loadStaticData, refreshLive, refreshOpsData]);
+
+  // Default Expert workspace to current/latest real-time telemetry when opened without URL params
+  useEffect(() => {
+    if (didAutoInitLiveRef.current || !liveConditions || !opsSummary) return;
+    didAutoInitLiveRef.current = true;
+    const activeTel = opsSummary.active_telemetry;
+    const hoa = liveConditions.stations.find((st) => st.id === "Hoa_Thinh") ?? liveConditions.stations[0];
+    if (activeTel) {
+      setDischargeRate(Math.round(activeTel.discharge_rate));
+      const rTel = activeTel.rainfall_24h ?? (liveConditions.is_stale ? 0 : hoa?.rain_last_24h_mm ?? 0);
+      setRainfall24h(Math.round(rTel));
+      setTideLevel(activeTel.tide_level ?? liveConditions.suggested_inputs?.tide_level ?? 1.4);
+      setRainfallReferenceName({ vi: `Công điện Tầng 2 · ${activeTel.source_ref}`, en: `Dispatch · ${activeTel.source_ref}` });
+    } else {
+      setDischargeRate(Math.round(liveConditions.glofas_cung_son_m3s));
+      setRainfall24h(liveConditions.is_stale ? 0 : Math.round(hoa?.rain_last_24h_mm ?? 0));
+      setTideLevel(liveConditions.suggested_inputs?.tide_level ?? 1.4);
+      setRainfallReferenceName(
+        liveConditions.source_mode === "live_open_meteo"
+          ? { vi: "Hiện tại (Open-Meteo + GloFAS)", en: "Current (Open-Meteo + GloFAS)" }
+          : { vi: "Dữ liệu gần nhất (dự phòng)", en: "Latest available (fallback)" }
+      );
+    }
+    setInfraState("S2");
+    setCompareBaseline("S1");
+    setCulvertAlpha(0.06);
+    setRetrofitDesignId(null);
+    if (metadata?.lsg_available) {
+      setEngineMode("lsg_hybrid");
+    }
+  }, [liveConditions, opsSummary, metadata]);
+
+  // Sync URL query parameters cleanly at / for sharing scenarios
   useEffect(() => {
     const q = new URLSearchParams({
       q: String(dischargeRate),
@@ -223,34 +409,23 @@ export function App() {
       lat: String(crossSectionLat),
     });
     if (retrofitDesignId) q.set("p", retrofitDesignId);
-    window.history.replaceState(null, "", `?${q.toString()}`);
+    window.history.replaceState(null, "", `/?${q.toString()}`);
   }, [dischargeRate, rainfall24h, tideLevel, infraState, compareBaseline, engineMode, culvertAlpha, retrofitDesignId, crossSectionLat]);
 
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      getSyncStatus()
-        .then((st) => {
-          setSyncStatus(st);
-          if (knownVersionRef.current !== null && st.data_version > knownVersionRef.current) {
-            knownVersionRef.current = st.data_version;
-            loadStaticData();
-            runPrediction();
-          } else if (knownVersionRef.current === null) {
-            knownVersionRef.current = st.data_version;
-          }
-        })
-        .catch(() => {});
-    }, 5000);
-    return () => window.clearInterval(id);
-  }, [loadStaticData, runPrediction]);
-
   const handleManualSync = () => {
+    if (!operatorKey) {
+      setErrorMsg("Nhập mã chỉ huy trong Trung tâm Điều hành, sau đó thực hiện đồng bộ.");
+      setOpsOpen(true);
+      return;
+    }
     setSyncing(true);
-    triggerManualSync(false)
+    setPredictionSnapshot(null);
+    predictAbortRef.current?.abort();
+    triggerManualSync(operatorKey, false)
       .then((st) => {
         knownVersionRef.current = st.data_version;
         setSyncStatus(st);
-        return Promise.all([loadStaticData(), runPrediction(), refreshOpsData()]);
+        return Promise.all([loadStaticData(), refreshOpsData()]);
       })
       .catch((err: Error) => setErrorMsg(`Đồng bộ thất bại: ${err.message}`))
       .finally(() => setSyncing(false));
@@ -258,18 +433,24 @@ export function App() {
 
   useEffect(() => {
     if (debounceRef.current) window.clearTimeout(debounceRef.current);
+    inspectAbortRef.current?.abort();
+    setPointSnapshot(null);
+    setInspectLoading(false);
     debounceRef.current = window.setTimeout(() => {
       runPrediction();
     }, 100);
     return () => {
       if (debounceRef.current) window.clearTimeout(debounceRef.current);
+      predictAbortRef.current?.abort();
+      inspectAbortRef.current?.abort();
     };
-  }, [dischargeRate, rainfall24h, tideLevel, infraState, compareBaseline, engineMode, culvertAlpha, retrofitDesignId]);
+  }, [runPrediction]);
 
   const handleSelectPreset = (p: PresetScenario) => {
     setActivePresetId(p.id);
     setDischargeRate(p.discharge_rate);
     setRainfall24h(p.rainfall_24h);
+    setRainfallReferenceName({ vi: "Kịch bản hiện tại", en: "Current scenario" });
     setTideLevel(p.tide_level);
     setInfraState(p.infra_state);
     setCompareBaseline(p.compare_baseline);
@@ -289,7 +470,10 @@ export function App() {
   }) => {
     setActivePresetId(null);
     if (next.dischargeRate !== undefined) setDischargeRate(next.dischargeRate);
-    if (next.rainfall24h !== undefined) setRainfall24h(next.rainfall24h);
+    if (next.rainfall24h !== undefined) {
+      setRainfall24h(next.rainfall24h);
+      setRainfallReferenceName({ vi: "Tùy chỉnh", en: "Custom" });
+    }
     if (next.tideLevel !== undefined) setTideLevel(next.tideLevel);
     if (next.infraState !== undefined) setInfraState(next.infraState);
     if (next.compareBaseline !== undefined) setCompareBaseline(next.compareBaseline);
@@ -298,57 +482,127 @@ export function App() {
     if (next.retrofitDesignId !== undefined) setRetrofitDesignId(next.retrofitDesignId);
   };
 
-  const handleApplyLiveConditions = () => {
-    if (!liveConditions) return;
+  const handleApplyLiveConditions = (stationId: string) => {
+    if (
+      !liveConditions?.suggested_inputs ||
+      liveConditions.is_stale ||
+      Date.now() - Date.parse(liveConditions.fetched_at) > 20 * 60_000
+    ) {
+      setErrorMsg("Dữ liệu khí tượng không còn mới hoặc chỉ là tham chiếu lịch sử. Hãy tải lại trước khi áp dụng.");
+      return;
+    }
+    const station = liveConditions.stations.find((item) => item.id === stationId);
+    if (!station || !Number.isFinite(station.rain_next_24h_mm)) {
+      setErrorMsg("Không có dự báo mưa hợp lệ cho khu vực đã chọn.");
+      return;
+    }
     setActivePresetId(null);
     setDischargeRate(liveConditions.suggested_inputs.discharge_rate);
-    setRainfall24h(liveConditions.suggested_inputs.rainfall_24h);
-    setTideLevel(liveConditions.suggested_inputs.tide_level);
+    setRainfall24h(station.rain_next_24h_mm);
+    setRainfallReferenceName({ vi: station.name, en: station.name });
     setInfraState("S2");
     setCompareBaseline("S1");
   };
 
   const handleSelectCrossSectionLat = (lat: number) => {
     setCrossSectionLat(lat);
-    getCrossSection(lat, {
-      discharge_rate: dischargeRate,
-      rainfall_24h: rainfall24h,
-      tide_level: tideLevel,
-      infra_state: infraState,
-      compare_baseline: compareBaseline,
-      engine_mode: engineMode,
-      culvert_alpha: culvertAlpha,
-      retrofit_design_id: retrofitDesignId,
-    })
-      .then((xs) => {
-        setPrediction((prev) => (prev ? { ...prev, cross_section: xs } : prev));
+  };
+
+  const handleInspectPoint = (lat: number, lon: number) => {
+    if (window.matchMedia("(max-width: 959px)").matches) setActivePanel(null);
+    inspectAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    inspectAbortRef.current = ctrl;
+    const requestKey = scenarioKey;
+    setPointSnapshot(null);
+    setInspectLoading(true);
+    inspectPoint(
+      lat,
+      lon,
+      {
+        discharge_rate: dischargeRate,
+        rainfall_24h: rainfall24h,
+        tide_level: tideLevel,
+        infra_state: infraState,
+        compare_baseline: compareBaseline,
+        engine_mode: engineMode,
+        culvert_alpha: culvertAlpha,
+        retrofit_design_id: retrofitDesignId,
+        downstream_rain_4zones_mm: downstreamRain4ZonesMm,
+        custom_barriers: customBarriers,
+      },
+      ctrl.signal
+    )
+      .then((res) => {
+        if (!ctrl.signal.aborted && currentScenarioRef.current === requestKey) {
+          setPointSnapshot({ key: requestKey, data: res });
+        }
+      })
+      .catch((err: Error) => {
+        if (err.name !== "AbortError") setErrorMsg(`Tra cứu thất bại: ${err.message}`);
+      })
+      .finally(() => {
+        if (inspectAbortRef.current === ctrl) setInspectLoading(false);
+      });
+  };
+
+  const handleCopyShareLink = () => {
+    navigator.clipboard
+      ?.writeText(window.location.href)
+      .then(() => {
+        setCopiedToast(true);
+        window.setTimeout(() => setCopiedToast(false), 2000);
       })
       .catch(() => {});
   };
 
-  const handleInspectPoint = (lat: number, lon: number) => {
-    setInspectLoading(true);
-    inspectPoint(lat, lon, {
-      discharge_rate: dischargeRate,
-      rainfall_24h: rainfall24h,
-      tide_level: tideLevel,
-      infra_state: infraState,
-      compare_baseline: compareBaseline,
-      engine_mode: engineMode,
-      culvert_alpha: culvertAlpha,
-      retrofit_design_id: retrofitDesignId,
-    })
-      .then((res) => setInspectedPoint(res))
-      .catch(() => {})
-      .finally(() => setInspectLoading(false));
-  };
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      if (e.key === "Escape") {
+        if (reportOpen) {
+          setReportOpen(false);
+        } else if (historyOpen) {
+          setHistoryOpen(false);
+        } else if (opsOpen) {
+          setOpsOpen(false);
+        } else if (drawingBarrierMode) {
+          setDrawingBarrierMode(false);
+          setBarrierDraftStart(null);
+        } else if (inspectedPoint) {
+          inspectAbortRef.current?.abort();
+          setPointSnapshot(null);
+          setInspectLoading(false);
+        } else if (activePanel !== null) {
+          setActivePanel(null);
+        }
+        return;
+      }
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.key === "[" && !historyOpen && !reportOpen && !opsOpen) {
+        setActivePanel((prev) => (prev === null ? "scenario" : null));
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [reportOpen, historyOpen, opsOpen, drawingBarrierMode, inspectedPoint, activePanel]);
 
-  const handleCopyShareLink = () => {
-    navigator.clipboard?.writeText(window.location.href).then(() => {
-      setCopiedToast(true);
-      window.setTimeout(() => setCopiedToast(false), 2000);
-    }).catch(() => {});
-  };
+  const togglePanel = useCallback((panel: DockPanel) => {
+    setActivePanel((prev) => (prev === panel ? null : panel));
+  }, []);
+
+  const handleClearInspectedPoint = useCallback(() => {
+    inspectAbortRef.current?.abort();
+    setPointSnapshot(null);
+    setInspectLoading(false);
+  }, []);
+
+  const handleReportIncidentAtPoint = useCallback((lat: number, lon: number) => {
+    setReportLatLon({ lat, lon });
+    setOpsInitialTab("incidents");
+    setOpsOpen(true);
+  }, []);
 
   const handleApplyParetoDesign = (designId: string) => {
     setActivePresetId(null);
@@ -360,8 +614,148 @@ export function App() {
     setOverlayMode("delta_h");
   };
 
+  const applyAddedBarrierEffects = useCallback(() => {
+    setActivePresetId(null);
+    setEngineMode("lsg_hybrid");
+    if (infraState === "S2") {
+      setCompareBaseline("S2");
+    }
+    setOverlayMode("delta_h");
+  }, [infraState]);
+
+  const handleToggleDrawBarrier = (crestRiseM: number, culvertAlphaNew: number) => {
+    setDraftBarrierStyle({ crestRiseM, culvertAlpha: culvertAlphaNew });
+    setBarrierDraftStart(null);
+    setDrawingBarrierMode((prev) => !prev);
+  };
+
+  const handleBarrierMapClick = useCallback(
+    (lat: number, lon: number) => {
+      const clampedLat = Number(Math.min(13.18, Math.max(12.88, lat)).toFixed(5));
+      const clampedLon = Number(Math.min(109.42, Math.max(108.95, lon)).toFixed(5));
+      if (!barrierDraftStart) {
+        setBarrierDraftStart({ lat: clampedLat, lon: clampedLon });
+        return;
+      }
+      const dist = Math.hypot(clampedLat - barrierDraftStart.lat, clampedLon - barrierDraftStart.lon);
+      if (dist < 0.002) {
+        setErrorMsg("Hai điểm tuyến công trình mới quá gần nhau (< 200 m); hãy chọn điểm cuối cách xa hơn.");
+        return;
+      }
+      setCustomBarriers((prev) => [
+        ...prev,
+        {
+          name: `Công trình mới #${prev.length + 1}`,
+          lat_start: barrierDraftStart.lat,
+          lon_start: barrierDraftStart.lon,
+          lat_end: clampedLat,
+          lon_end: clampedLon,
+          crest_rise_m: draftBarrierStyle.crestRiseM,
+          culvert_alpha: draftBarrierStyle.culvertAlpha,
+        },
+      ]);
+      setDrawingBarrierMode(false);
+      setBarrierDraftStart(null);
+      setErrorMsg(null);
+      applyAddedBarrierEffects();
+    },
+    [barrierDraftStart, draftBarrierStyle, applyAddedBarrierEffects]
+  );
+
+  const handleAddTemplateBarrier = (barrier: CustomBarrierSpec) => {
+    setCustomBarriers((prev) => [...prev, barrier]);
+    setDrawingBarrierMode(false);
+    setBarrierDraftStart(null);
+    setErrorMsg(null);
+    applyAddedBarrierEffects();
+  };
+
+  const handleRemoveBarrier = (idx: number) => {
+    setCustomBarriers((prev) => {
+      const next = prev.filter((_, i) => i !== idx);
+      if (next.length === 0 && compareBaseline === "S2") {
+        setCompareBaseline(infraState === "S2" ? "S1" : "S0");
+      }
+      return next;
+    });
+  };
+
+  const handleClearBarriers = () => {
+    setCustomBarriers([]);
+    setDrawingBarrierMode(false);
+    setBarrierDraftStart(null);
+    if (compareBaseline === "S2") {
+      setCompareBaseline(infraState === "S2" ? "S1" : "S0");
+    }
+  };
+
+  const latestOpenIncident = incidents.find((inc) => inc.status === "OPEN") ?? null;
+  const hasCustomInfra =
+    infraState !== "S2" ||
+    compareBaseline !== "S1" ||
+    retrofitDesignId !== null ||
+    customBarriers.length > 0 ||
+    Math.abs(culvertAlpha - 0.06) > 0.005;
+  const hasCustomOverlay = overlayMode !== "depth";
+
+  const tDock = UI_TEXT[uiLang].dock;
+  const dockItems: Array<{
+    id: DockPanel;
+    label: string;
+    icon: typeof Waves;
+    dotColor?: string;
+  }> = [
+    { id: "scenario", label: tDock.scenario, icon: Waves },
+    {
+      id: "infra",
+      label: tDock.infra,
+      icon: Wrench,
+      dotColor: hasCustomInfra ? "bg-amber-500" : undefined,
+    },
+    {
+      id: "layers",
+      label: tDock.layers,
+      icon: Layers,
+      dotColor: hasCustomOverlay ? "bg-sky-500" : undefined,
+    },
+    { id: "analytics", label: tDock.analytics, icon: BarChart3 },
+  ];
+
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-950 text-slate-100">
+    <div className="workspace">
+      <div className="contents" inert={opsOpen || historyOpen || (reportOpen && Boolean(prediction))}>
+      <main className="map-stage no-print">
+        <MapView
+          uiLang={uiLang}
+          metadata={metadata}
+          prediction={prediction}
+          corridors={corridors}
+          bridgesCulverts={bridgesCulverts}
+          checkpoints={checkpoints}
+          fieldSurveys={fieldSurveys}
+          incidents={incidents}
+          overlayMode={overlayMode}
+          basemapMode={basemapMode}
+          overlayOpacity={overlayOpacity}
+          crossSectionLat={crossSectionLat}
+          showCheckpoints={showCheckpoints}
+          showCulverts={showCulverts}
+          showRoadStatus={showRoadStatus}
+          showIncidents={showIncidents}
+          flyToTarget={flyToTarget}
+          inspectedPoint={inspectedPoint}
+          inspectLoading={inspectLoading}
+          customBarriers={customBarriers}
+          drawingBarrierMode={drawingBarrierMode}
+          barrierDraftStart={barrierDraftStart}
+          onChangeBasemap={onChangeBasemap}
+          onSelectCrossSectionLat={handleSelectCrossSectionLat}
+          onInspectPoint={handleInspectPoint}
+          onClearInspectedPoint={handleClearInspectedPoint}
+          onReportIncidentAtPoint={handleReportIncidentAtPoint}
+          onBarrierMapClick={handleBarrierMapClick}
+        />
+      </main>
       <KpiHeaderBar
         prediction={prediction}
         loading={loading}
@@ -370,133 +764,262 @@ export function App() {
         opsSummary={opsSummary}
         liveConditions={liveConditions}
         copiedToast={copiedToast}
+        uiTheme={uiTheme}
+        uiLang={uiLang}
+        latestOpenIncident={latestOpenIncident}
+        dismissedIncidentId={dismissedIncidentId}
+        onChangeTheme={onChangeTheme}
+        onChangeLang={onChangeLang}
         onManualSync={handleManualSync}
         onOpenOps={() => {
-          setOpsInitialTab("bulletins");
+          setOpsInitialTab("telemetry");
           setOpsOpen(true);
         }}
         onOpenReport={() => setReportOpen(true)}
         onCopyShareLink={handleCopyShareLink}
         onRefreshLive={() => refreshLive(true)}
+        onDismissIncident={(id) => setDismissedIncidentId(id)}
+        onFlyToIncident={(inc) => {
+          setShowIncidents(true);
+          setFlyToTarget((prev) => ({
+            lat: inc.latitude_deg,
+            lon: inc.longitude_deg,
+            zoom: 14,
+            seq: (prev?.seq ?? 0) + 1,
+          }));
+        }}
+        onOpenIncidentsTab={() => {
+          setOpsInitialTab("incidents");
+          setOpsOpen(true);
+        }}
       />
 
+      {/* Dismissible Floating Error Toast */}
       {errorMsg && (
-        <div className="no-print border-b border-rose-500/40 bg-rose-500/15 px-4 py-1.5 text-xs text-rose-200">
-          {errorMsg}
+        <div role="alert" className="no-print workspace-error flex items-center gap-2 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-500/40 dark:bg-rose-950 dark:text-rose-200">
+          <span className="flex-1">{errorMsg}</span>
+          <button
+            type="button"
+            onClick={() => setErrorMsg(null)}
+            aria-label="Đóng thông báo lỗi"
+            className="rounded p-0.5 hover:bg-rose-200/60 dark:hover:bg-rose-500/20"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       )}
 
-      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        <ScenarioControlPanel
-          presets={metadata?.presets ?? []}
-          sarOverlays={metadata?.sar_overlays ?? []}
-          hotspot30mMeta={metadata?.hotspot_30m_meta}
-          keyLocations={metadata?.key_locations ?? []}
-          liveConditions={liveConditions}
-          activePresetId={activePresetId}
-          dischargeRate={dischargeRate}
-          rainfall24h={rainfall24h}
-          tideLevel={tideLevel}
-          infraState={infraState}
-          compareBaseline={compareBaseline}
-          engineMode={engineMode}
-          culvertAlpha={culvertAlpha}
-          retrofitDesignId={retrofitDesignId}
-          lsgAvailable={Boolean(metadata?.lsg_available)}
-          overlayMode={overlayMode}
-          basemapMode={basemapMode}
-          overlayOpacity={overlayOpacity}
-          showCheckpoints={showCheckpoints}
-          showCulverts={showCulverts}
-          showRoadStatus={showRoadStatus}
-          showIncidents={showIncidents}
-          onSelectPreset={handleSelectPreset}
-          onApplyLiveConditions={handleApplyLiveConditions}
-          onJumpLocation={(loc: KeyLocation) =>
-            setFlyToTarget((prev) => ({ lat: loc.lat, lon: loc.lon, zoom: loc.zoom, seq: (prev?.seq ?? 0) + 1 }))
-          }
-          onChangeParams={handleChangeParams}
-          onChangeOverlay={setOverlayMode}
-          onChangeBasemap={setBasemapMode}
-          onChangeOpacity={setOverlayOpacity}
-          onToggleCheckpoints={() => setShowCheckpoints((v) => !v)}
-          onToggleCulverts={() => setShowCulverts((v) => !v)}
-          onToggleRoadStatus={() => setShowRoadStatus((v) => !v)}
-          onToggleIncidents={() => setShowIncidents((v) => !v)}
-        />
-
-        <main className="flex min-h-0 flex-1 flex-col">
-          <div className="min-h-[340px] flex-1">
-            <MapView
-              metadata={metadata}
-              prediction={prediction}
-              corridors={corridors}
-              bridgesCulverts={bridgesCulverts}
-              checkpoints={checkpoints}
-              fieldSurveys={fieldSurveys}
-              incidents={incidents}
-              overlayMode={overlayMode}
-              basemapMode={basemapMode}
-              overlayOpacity={overlayOpacity}
-              crossSectionLat={crossSectionLat}
-              showCheckpoints={showCheckpoints}
-              showCulverts={showCulverts}
-              showRoadStatus={showRoadStatus}
-              showIncidents={showIncidents}
-              flyToTarget={flyToTarget}
-              inspectedPoint={inspectedPoint}
-              inspectLoading={inspectLoading}
-              onSelectCrossSectionLat={handleSelectCrossSectionLat}
-              onInspectPoint={handleInspectPoint}
-              onClearInspectedPoint={() => setInspectedPoint(null)}
-              onReportIncidentAtPoint={(lat, lon) => {
-                setReportLatLon({ lat, lon });
-                setOpsInitialTab("incidents");
-                setOpsOpen(true);
-              }}
-            />
-          </div>
-          <AnalyticsDrawer
-            prediction={prediction}
-            metadata={metadata}
-            shap={shap}
-            activeRetrofitDesign={retrofitDesignId}
-            onApplyParetoDesign={handleApplyParetoDesign}
-          />
-        </main>
-      </div>
-
-      <OpsCenterModal
-        open={opsOpen}
-        initialTab={opsInitialTab}
-        prefillLatLon={reportLatLon}
-        prediction={prediction}
+      <ScenarioControlPanel
+        uiLang={uiLang}
+        activeGroup={activePanel === "analytics" ? null : activePanel}
+        presets={metadata?.presets ?? []}
+        sarOverlays={metadata?.sar_overlays ?? []}
+        hotspot30mMeta={metadata?.hotspot_30m_meta}
+        keyLocations={metadata?.key_locations ?? []}
+        liveConditions={liveConditions}
+        fieldCalibration={opsSummary?.field_calibration ?? metadata?.field_calibration ?? null}
+        activePresetId={activePresetId}
         dischargeRate={dischargeRate}
         rainfall24h={rainfall24h}
-        tideLevel={tideLevel}
-        infraState={infraState}
-        culvertAlpha={culvertAlpha}
-        fieldSurveys={fieldSurveys}
-        incidents={incidents}
-        bulletins={bulletins}
-        onClose={() => setOpsOpen(false)}
-        onRefreshOps={refreshOpsData}
-      />
-
-      <ReportExportModal
-        open={reportOpen}
-        prediction={prediction}
-        dischargeRate={dischargeRate}
-        rainfall24h={rainfall24h}
+        rainfallReferenceName={rainfallReferenceName[uiLang]}
         tideLevel={tideLevel}
         infraState={infraState}
         compareBaseline={compareBaseline}
         engineMode={engineMode}
         culvertAlpha={culvertAlpha}
         retrofitDesignId={retrofitDesignId}
-        onClose={() => setReportOpen(false)}
+        lsgAvailable={Boolean(metadata?.lsg_available)}
+        crossSectionLat={crossSectionLat}
+        inferenceTimeMs={prediction?.inference_time_ms}
+        use4ZoneRain={use4ZoneRain}
+        customBarriers={customBarriers}
+        customBarrierSummary={prediction?.custom_barrier_summary}
+        drawingBarrierMode={drawingBarrierMode}
+        barrierDraftStart={barrierDraftStart}
+        overlayMode={overlayMode}
+        overlayOpacity={overlayOpacity}
+        showCheckpoints={showCheckpoints}
+        showCulverts={showCulverts}
+        showRoadStatus={showRoadStatus}
+        showIncidents={showIncidents}
+        onClose={() => setActivePanel(null)}
+        onOpenHistory={() => setHistoryOpen(true)}
+        onSelectPreset={handleSelectPreset}
+        onApplyLiveConditions={handleApplyLiveConditions}
+        onRefreshLive={() => refreshLive(true)}
+        onJumpLocation={(loc: KeyLocation) =>
+          setFlyToTarget((prev) => ({ lat: loc.lat, lon: loc.lon, zoom: loc.zoom, seq: (prev?.seq ?? 0) + 1 }))
+        }
+        onToggle4ZoneRain={() => setUse4ZoneRain((v) => !v)}
+        onToggleDrawBarrier={handleToggleDrawBarrier}
+        onAddTemplateBarrier={handleAddTemplateBarrier}
+        onRemoveBarrier={handleRemoveBarrier}
+        onClearBarriers={handleClearBarriers}
+        onChangeParams={handleChangeParams}
+        onChangeOverlay={setOverlayMode}
+        onChangeOpacity={setOverlayOpacity}
+        onToggleCheckpoints={() => setShowCheckpoints((v) => !v)}
+        onToggleCulverts={() => setShowCulverts((v) => !v)}
+        onToggleRoadStatus={() => setShowRoadStatus((v) => !v)}
+        onToggleIncidents={() => setShowIncidents((v) => !v)}
       />
+
+      <AnalyticsDrawer
+        uiLang={uiLang}
+        open={activePanel === "analytics"}
+        prediction={prediction}
+        metadata={metadata}
+        shap={shap}
+        activeRetrofitDesign={retrofitDesignId}
+        onApplyParetoDesign={handleApplyParetoDesign}
+        onClose={() => setActivePanel(null)}
+      />
+
+      <nav aria-label={tDock.navAria} className="workspace-nav no-print">
+        <span className="nav-meta">
+          {uiLang === "vi" ? "So sánh" : "Compare"} <strong>{infraState} − {compareBaseline}</strong>
+        </span>
+        {dockItems.map((item) => {
+          const Icon = item.icon;
+          const active = activePanel === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              aria-pressed={active}
+              onClick={() => togglePanel(item.id)}
+              className="nav-tab"
+            >
+              <Icon aria-hidden="true" />
+              <span>{item.label}</span>
+              {item.dotColor && (
+                <span className={`absolute right-1 top-2 size-1.5 rounded-full ${item.dotColor}`} />
+              )}
+            </button>
+          );
+        })}
+        <span className="nav-meta">
+          {uiLang === "vi" ? "Lưu lượng" : "Inflow"} <strong>{dischargeRate.toLocaleString(uiLang === "vi" ? "vi-VN" : "en-US")} m³/s</strong>
+        </span>
+      </nav>
+
+      </div>
+
+      <Suspense fallback={null}>
+        {opsOpen && (
+          <OpsCenterModal
+            apiKey={operatorKey}
+            onApiKeyChange={setOperatorKey}
+            open={opsOpen}
+            initialTab={opsInitialTab}
+            prefillLatLon={reportLatLon}
+            prediction={prediction}
+            dischargeRate={dischargeRate}
+            rainfall24h={rainfall24h}
+            tideLevel={tideLevel}
+            infraState={infraState}
+            culvertAlpha={culvertAlpha}
+            fieldSurveys={fieldSurveys}
+            incidents={incidents}
+            bulletins={bulletins}
+            fieldCalibration={opsSummary?.field_calibration ?? metadata?.field_calibration ?? null}
+            onClose={() => setOpsOpen(false)}
+            onRefreshOps={refreshOpsData}
+            onRefreshMetadata={loadStaticData}
+          />
+        )}
+        {reportOpen && (
+          <ReportExportModal
+            open={reportOpen}
+            prediction={prediction}
+            dischargeRate={dischargeRate}
+            rainfall24h={rainfall24h}
+            tideLevel={tideLevel}
+            infraState={infraState}
+            compareBaseline={compareBaseline}
+            engineMode={engineMode}
+            culvertAlpha={culvertAlpha}
+            retrofitDesignId={retrofitDesignId}
+            downstreamRain4ZonesMm={downstreamRain4ZonesMm}
+            customBarriers={customBarriers}
+            onClose={() => setReportOpen(false)}
+          />
+        )}
+        {historyOpen && (
+          <DailyFloodHistoryModal
+            open={historyOpen}
+            lsgAvailable={Boolean(metadata?.lsg_available)}
+            onClose={() => setHistoryOpen(false)}
+            onApplyReplay={(day: DailyHistoryDay) => {
+              setActivePresetId(null);
+              setDischargeRate(day.discharge_rate_m3s);
+              setRainfall24h(day.rainfall_24h_mm);
+              setTideLevel(day.tide_level_m);
+              setInfraState(day.infra_state);
+              setCompareBaseline(day.infra_state === "S2" ? "S1" : "S0");
+              setRetrofitDesignId(null);
+              setCulvertAlpha(0.06);
+              setRainfallReferenceName({
+                vi: `Lịch sử ${day.date} (${day.discharge_source})`,
+                en: `History ${day.date} (${day.discharge_source})`,
+              });
+              setOverlayMode("depth");
+            }}
+          />
+        )}
+      </Suspense>
     </div>
+  );
+}
+
+export function App() {
+  const [uiTheme, setUiTheme] = useState<UiTheme>(readInitialTheme);
+  const [uiLang, setUiLang] = useState<UiLang>(readInitialLang);
+  const [basemapMode, setBasemapMode] = useState<BasemapMode>(() => (uiTheme === "light" ? "topo" : "dark"));
+  const basemapManualRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = uiTheme;
+    try {
+      window.localStorage.setItem("baha_ui_theme", uiTheme);
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [uiTheme]);
+
+  useEffect(() => {
+    document.documentElement.lang = uiLang;
+    try {
+      window.localStorage.setItem("baha_ui_lang", uiLang);
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [uiLang]);
+
+  const handleChangeBasemap = useCallback((next: BasemapMode) => {
+    basemapManualRef.current = true;
+    setBasemapMode(next);
+  }, []);
+
+  const handleChangeTheme = useCallback(
+    (next: UiTheme) => {
+      setUiTheme(next);
+      if (!basemapManualRef.current && basemapMode !== "satellite") {
+        setBasemapMode(next === "light" ? "topo" : "dark");
+      }
+    },
+    [basemapMode]
+  );
+
+  return (
+    <DssWorkspace
+      uiTheme={uiTheme}
+      uiLang={uiLang}
+      basemapMode={basemapMode}
+      onChangeTheme={handleChangeTheme}
+      onChangeLang={setUiLang}
+      onChangeBasemap={handleChangeBasemap}
+    />
   );
 }
 

@@ -1,19 +1,35 @@
+import { useEffect, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
+  ChevronDown,
+  ChevronUp,
   ClipboardList,
   Clock,
   FileText,
   Gauge,
+  Globe,
   Layers,
   Link2,
+  Moon,
+  MoreHorizontal,
   Radio,
   RefreshCw,
   Route,
   ShieldAlert,
+  Sun,
   Waves,
+  X,
 } from "lucide-react";
-import type { LiveConditionsResponse, OpsSummary, PredictFloodResponse, SyncStatus } from "../types/flood";
+import { UI_TEXT, type UiLang } from "../i18n";
+import type {
+  FloodIncident,
+  LiveConditionsResponse,
+  OpsSummary,
+  PredictFloodResponse,
+  SyncStatus,
+  UiTheme,
+} from "../types/flood";
 
 interface Props {
   prediction: PredictFloodResponse | null;
@@ -23,18 +39,31 @@ interface Props {
   opsSummary: OpsSummary | null;
   liveConditions: LiveConditionsResponse | null;
   copiedToast: boolean;
+  uiTheme: UiTheme;
+  uiLang: UiLang;
+  latestOpenIncident?: FloodIncident | null;
+  dismissedIncidentId?: number | null;
+  onChangeTheme: (theme: UiTheme) => void;
+  onChangeLang: (lang: UiLang) => void;
   onManualSync: () => void;
   onOpenOps: () => void;
   onOpenReport: () => void;
   onCopyShareLink: () => void;
   onRefreshLive: () => void;
+  onDismissIncident?: (id: number) => void;
+  onFlyToIncident?: (inc: FloodIncident) => void;
+  onOpenIncidentsTab?: () => void;
 }
 
 const ALERT_BADGE_STYLES: Record<string, string> = {
-  LEVEL_4_EMERGENCY: "border-rose-500/60 bg-rose-500/20 text-rose-200 animate-pulse",
-  LEVEL_3_WARNING: "border-amber-500/60 bg-amber-500/20 text-amber-200",
-  LEVEL_2_WATCH: "border-sky-500/50 bg-sky-500/15 text-sky-200",
-  LEVEL_1_NORMAL: "border-emerald-500/40 bg-emerald-500/15 text-emerald-200",
+  LEVEL_4_EMERGENCY:
+    "text-rose-700 dark:text-rose-300",
+  LEVEL_3_WARNING:
+    "text-amber-800 dark:text-amber-300",
+  LEVEL_2_WATCH:
+    "text-sky-800 dark:text-sky-300",
+  LEVEL_1_NORMAL:
+    "text-emerald-800 dark:text-emerald-300",
 };
 
 export function KpiHeaderBar({
@@ -45,186 +74,484 @@ export function KpiHeaderBar({
   opsSummary,
   liveConditions,
   copiedToast,
+  uiTheme,
+  uiLang,
+  latestOpenIncident,
+  dismissedIncidentId,
+  onChangeTheme,
+  onChangeLang,
   onManualSync,
   onOpenOps,
   onOpenReport,
   onCopyShareLink,
   onRefreshLive,
+  onDismissIncident,
+  onFlyToIncident,
+  onOpenIncidentsTab,
 }: Props) {
+  const [kpiExpanded, setKpiExpanded] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const summaryRef = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!menuOpen && !kpiExpanded) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (!summaryRef.current?.contains(e.target as Node)) setKpiExpanded(false);
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      setMenuOpen(false);
+      setKpiExpanded(false);
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [menuOpen, kpiExpanded]);
+
+  const t = UI_TEXT[uiLang].header;
+  const locale = uiLang === "en" ? "en-US" : "vi-VN";
   const isBusy = syncing || Boolean(syncStatus?.is_rebuilding);
-  const alertStyle =
-    ALERT_BADGE_STYLES[prediction?.alert_level ?? "LEVEL_2_WATCH"] ?? ALERT_BADGE_STYLES.LEVEL_2_WATCH;
+  const alertLevel = prediction?.alert_level ?? "LEVEL_2_WATCH";
+  const alertStyle = ALERT_BADGE_STYLES[alertLevel] ?? ALERT_BADGE_STYLES.LEVEL_2_WATCH;
+  const formatNumber = (value: number, digits: number) =>
+    value.toLocaleString(locale, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  const alertLabel = prediction
+    ? uiLang === "vi"
+      ? prediction.alert_label_vi
+      : UI_TEXT.en.alertLevel[prediction.alert_level]
+    : "";
+
+  const backwaterHigh = Boolean(prediction && prediction.backwater_delta_H_p95_m >= 0.05);
+  const thrustHigh = Boolean(prediction && prediction.lateral_thrust_p95_kn_m >= 2.0);
+  const roadCritical = Boolean(prediction && prediction.road_impassable_pct >= 15);
+
+  const opsTitle = opsSummary
+    ? t.opsTitleSummary(
+        opsSummary.open_incidents_count,
+        opsSummary.verified_field_checkpoints,
+        opsSummary.total_field_checkpoints
+      )
+    : t.opsTitleDefault;
+
+  const showIncidentChip = Boolean(latestOpenIncident && latestOpenIncident.id !== dismissedIncidentId);
 
   return (
-    <header className="no-print flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-800 bg-slate-900/95 px-3.5 py-2 backdrop-blur">
-      <div className="flex items-center gap-2.5">
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-sky-500 to-cyan-400 text-slate-950 shadow-md shadow-sky-500/20">
-          <Waves className="h-5 w-5" />
-        </div>
+    <header className="workspace-header no-print">
+      <div className="brand">
+        <Waves aria-hidden="true" />
         <div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <h1 className="text-sm font-bold tracking-tight text-white sm:text-base">
-              BaHa-FloodGuard WebGIS
-            </h1>
-            <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 ring-1 ring-sky-500/30">
-              PRODUCTION v3.0
-            </span>
-            {prediction && (
-              <span className={`flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-bold ${alertStyle}`}>
-                <AlertTriangle className="h-3 w-3" />
-                {prediction.alert_label_vi}
-              </span>
-            )}
-          </div>
-
-          <div className="mt-1 flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={onRefreshLive}
-              title={
-                liveConditions
-                  ? `${liveConditions.provider} | Củng Sơn: ${liveConditions.glofas_cung_son_m3s} m³/s`
-                  : "Đồng bộ khí tượng thủy văn thực tế"
-              }
-              className="flex items-center gap-1 rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-300 ring-1 ring-cyan-500/30 transition hover:bg-cyan-500/25"
-            >
-              <Radio className="h-3 w-3" />
-              <span>
-                {liveConditions?.source_mode === "live_open_meteo"
-                  ? `Live Open-Meteo (${liveConditions.glofas_cung_son_m3s.toFixed(0)} m³/s)`
-                  : "Khí tượng Thực tế / Dự phòng"}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenOps}
-              className="flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 ring-1 ring-amber-500/35 transition hover:bg-amber-500/25"
-            >
-              <ClipboardList className="h-3 w-3" />
-              <span>
-                Điều hành &amp; Hiện trường
-                {opsSummary ? ` (${opsSummary.open_incidents_count} sự cố • ${opsSummary.verified_field_checkpoints}/${opsSummary.total_field_checkpoints} HWM)` : ""}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenReport}
-              className="flex items-center gap-1 rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-200 ring-1 ring-indigo-500/35 transition hover:bg-indigo-500/25"
-            >
-              <FileText className="h-3 w-3" />
-              <span>Báo cáo &amp; Xuất GIS</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onCopyShareLink}
-              className="flex items-center gap-1 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200 ring-1 ring-slate-700 transition hover:bg-slate-700"
-            >
-              <Link2 className="h-3 w-3" />
-              <span>{copiedToast ? "Đã sao chép Link!" : "Chia sẻ Kịch bản"}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onManualSync}
-              disabled={isBusy}
-              title={
-                syncStatus
-                  ? `Tự động đồng bộ ${syncStatus.watched_files_count} tệp (${syncStatus.last_sync_mode}) — Nhấp để nạp lại`
-                  : "Đồng bộ dữ liệu"
-              }
-              className="flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300 ring-1 ring-emerald-500/35 transition hover:bg-emerald-500/25 disabled:opacity-60"
-            >
-              <RefreshCw className={`h-3 w-3 ${isBusy ? "animate-spin" : ""}`} />
-              <span>
-                {isBusy
-                  ? "Đang đồng bộ..."
-                  : `Sync v${syncStatus?.data_version ?? 1}`}
-              </span>
-            </button>
-          </div>
+          <h1>BaHa-FloodGuard</h1>
+          <span>{uiLang === "vi" ? "Hạ du sông Ba" : "Lower Ba River"} · v3.1</span>
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-1.5">
-        <KpiPill
-          icon={<Gauge className="h-3.5 w-3.5 text-emerald-400" />}
-          label={prediction?.engine_mode_used === "lsg_hybrid" ? "AI Lai 2D LSG" : "AI Nhanh"}
-          value={prediction ? `${prediction.inference_time_ms.toFixed(0)} ms` : "—"}
-          sub={prediction ? `${prediction.speedup_vs_physics.toFixed(0)}× vs 150m` : undefined}
-          loading={loading}
-        />
-        <KpiPill
-          icon={<Layers className="h-3.5 w-3.5 text-sky-400" />}
-          label="Diện tích ngập"
-          value={prediction ? `${prediction.inundated_area_km2.toFixed(1)} km²` : "—"}
-          sub={prediction ? `Max ${prediction.max_flood_depth_m.toFixed(2)}m • ~${prediction.estimated_exposed_households.toLocaleString("vi-VN")} hộ` : undefined}
-          loading={loading}
-        />
-        <KpiPill
-          icon={<Activity className="h-3.5 w-3.5 text-amber-400" />}
-          label="Dềnh ΔH p95 (Tây)"
-          value={prediction ? `${prediction.backwater_delta_H_p95_m >= 0 ? "+" : ""}${prediction.backwater_delta_H_p95_m.toFixed(3)} m` : "—"}
-          sub={prediction ? `Hòa Thịnh ${prediction.hoa_thinh_p95_delta_H_m >= 0 ? "+" : ""}${prediction.hoa_thinh_p95_delta_H_m.toFixed(3)} m` : undefined}
-          highlight={Boolean(prediction && prediction.backwater_delta_H_p95_m > 0.05)}
-          loading={loading}
-        />
-        <KpiPill
-          icon={<Clock className="h-3.5 w-3.5 text-orange-400" />}
-          label="Ngâm lũ p95"
-          value={prediction ? `${prediction.stagnation_p95_hours.toFixed(1)} giờ` : "—"}
-          sub={prediction ? `Tăng +${Math.max(0, prediction.extra_stagnation_p95_hours).toFixed(2)} h` : undefined}
-          loading={loading}
-        />
-        <KpiPill
-          icon={<ShieldAlert className="h-3.5 w-3.5 text-rose-400" />}
-          label="Áp lực CT.01"
-          value={prediction ? `${prediction.lateral_thrust_p95_kn_m.toFixed(2)} kN/m` : "—"}
-          sub={prediction ? `α=${(prediction.effective_culvert_alpha * 100).toFixed(0)}%${prediction.active_retrofit_design ? ` • ${prediction.active_retrofit_design}` : ""}` : undefined}
-          loading={loading}
-        />
-        <KpiPill
-          icon={<Route className="h-3.5 w-3.5 text-red-400" />}
-          label="Đường chia cắt"
-          value={prediction ? `${prediction.road_impassable_pct.toFixed(1)}%` : "—"}
-          sub={prediction ? `Cảnh báo ${prediction.road_caution_pct.toFixed(1)}%` : undefined}
-          highlight={Boolean(prediction && prediction.road_impassable_pct >= 15)}
-          loading={loading}
-        />
+      <div className="summary" ref={summaryRef}>
+        <div className="summary-row">
+          <div role="status" title={alertLabel} className="model-level">
+            <span>{uiLang === "vi" ? "Mô phỏng" : "Simulation"}</span>
+            {prediction ? (
+              <span className={`level-label ${alertStyle}`}>
+                <AlertTriangle aria-hidden="true" />
+                {uiLang === "vi" ? "Cấp" : "Level"} {alertLevel.split("_")[1]}
+                <span className="level-name"> · {UI_TEXT[uiLang].alertLevel[alertLevel]}</span>
+              </span>
+            ) : <span>{loading ? "…" : "—"}</span>}
+          </div>
+          <div className="core-metrics">
+            <InlineKpi
+              label={t.floodedShort}
+              value={prediction ? `${formatNumber(prediction.inundated_area_km2, 1)} km²` : "—"}
+              loading={loading}
+            />
+            <InlineKpi
+              label={t.deltaHShort}
+              value={
+                prediction
+                  ? `${prediction.backwater_delta_H_p95_m >= 0 ? "+" : ""}${formatNumber(prediction.backwater_delta_H_p95_m, 3)} m`
+                  : "—"
+              }
+              tone={backwaterHigh ? "text-amber-700 dark:text-amber-300" : undefined}
+              loading={loading}
+            />
+            <InlineKpi
+              label={t.roadShort}
+              value={prediction ? `${formatNumber(prediction.road_impassable_pct, 1)}%` : "—"}
+              tone={roadCritical ? "text-rose-700 dark:text-rose-300" : undefined}
+              loading={loading}
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setKpiExpanded((v) => !v)}
+            aria-expanded={kpiExpanded}
+            title={kpiExpanded ? t.collapseKpi : t.expandKpi}
+            aria-label={kpiExpanded ? t.collapseKpi : t.expandKpi}
+            className="tool-btn summary-toggle"
+          >
+            {kpiExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+          </button>
+        </div>
+
+        {/* Expanded 6-KPI Telemetry Grid */}
+        {kpiExpanded && (
+          <div className="map-surface kpi-details grid grid-cols-2 sm:grid-cols-3">
+            {alertLabel && <p className="col-span-full border-b border-[var(--line)] px-3 py-2 text-xs">{alertLabel}</p>}
+            <KpiCell
+              icon={<Layers className="h-3.5 w-3.5 shrink-0 text-zinc-500 dark:text-[#a5afbc]" />}
+              label={t.kpiArea}
+              value={prediction ? formatNumber(prediction.inundated_area_km2, 1) : "—"}
+              unit={prediction ? "km²" : undefined}
+              sub={
+                prediction
+                  ? t.kpiAreaSub(
+                      formatNumber(prediction.max_flood_depth_m, 2),
+                      prediction.estimated_exposed_households.toLocaleString(locale)
+                    )
+                  : undefined
+              }
+              loading={loading}
+            />
+            <KpiCell
+              icon={<Activity className="h-3.5 w-3.5 shrink-0 text-zinc-500 dark:text-[#a5afbc]" />}
+              label={t.kpiDeltaH}
+              labelTone={backwaterHigh ? "text-amber-700 dark:text-amber-300" : undefined}
+              valueTone={backwaterHigh ? "text-amber-700 dark:text-amber-300" : undefined}
+              statusDot={backwaterHigh ? "bg-amber-500 dark:bg-amber-400" : undefined}
+              value={
+                prediction
+                  ? `${prediction.backwater_delta_H_p95_m >= 0 ? "+" : ""}${formatNumber(prediction.backwater_delta_H_p95_m, 3)}`
+                  : "—"
+              }
+              unit={prediction ? "m" : undefined}
+              sub={
+                prediction
+                  ? t.kpiHoaThinh(`${prediction.hoa_thinh_p95_delta_H_m >= 0 ? "+" : ""}${formatNumber(prediction.hoa_thinh_p95_delta_H_m, 3)}`)
+                  : undefined
+              }
+              loading={loading}
+            />
+            <KpiCell
+              icon={<Clock className="h-3.5 w-3.5 shrink-0 text-zinc-500 dark:text-[#a5afbc]" />}
+              label={t.kpiStagnation}
+              value={prediction ? formatNumber(prediction.stagnation_p95_hours, 1) : "—"}
+              unit={prediction ? t.hoursUnit : undefined}
+              sub={prediction ? t.kpiExtraStag(formatNumber(Math.max(0, prediction.extra_stagnation_p95_hours), 2)) : undefined}
+              loading={loading}
+            />
+            <KpiCell
+              icon={<ShieldAlert className="h-3.5 w-3.5 shrink-0 text-zinc-500 dark:text-[#a5afbc]" />}
+              label={t.kpiThrust}
+              labelTone={thrustHigh ? "text-rose-700 dark:text-rose-300" : undefined}
+              valueTone={thrustHigh ? "text-rose-700 dark:text-rose-300" : undefined}
+              statusDot={thrustHigh ? "bg-rose-500 dark:bg-rose-400" : undefined}
+              value={prediction ? formatNumber(prediction.lateral_thrust_p95_kn_m, 2) : "—"}
+              unit={prediction ? "kN/m" : undefined}
+              sub={
+                prediction
+                  ? `α=${(prediction.effective_culvert_alpha * 100).toFixed(0)}%${prediction.active_retrofit_design ? ` · ${prediction.active_retrofit_design}` : ""}`
+                  : undefined
+              }
+              loading={loading}
+            />
+            <KpiCell
+              icon={<Route className="h-3.5 w-3.5 shrink-0 text-zinc-500 dark:text-[#a5afbc]" />}
+              label={t.kpiRoad}
+              labelTone={roadCritical ? "text-rose-700 dark:text-rose-300" : undefined}
+              valueTone={roadCritical ? "text-rose-700 dark:text-rose-300" : undefined}
+              statusDot={roadCritical ? "bg-rose-500 dark:bg-rose-400" : undefined}
+              value={prediction ? formatNumber(prediction.road_impassable_pct, 1) : "—"}
+              unit={prediction ? "%" : undefined}
+              sub={prediction ? t.kpiCaution(formatNumber(prediction.road_caution_pct, 1)) : undefined}
+              loading={loading}
+            />
+            <KpiCell
+              icon={<Gauge className="h-3.5 w-3.5 shrink-0 text-zinc-500 dark:text-[#a5afbc]" />}
+              label={prediction?.engine_mode_used === "lsg_hybrid" ? t.kpiEngineLsg : t.kpiEngineFast}
+              value={prediction ? prediction.inference_time_ms.toFixed(0) : "—"}
+              unit={prediction ? "ms" : undefined}
+              sub={prediction ? t.kpiSpeedup(prediction.speedup_vs_physics.toFixed(0)) : undefined}
+              loading={loading}
+            />
+          </div>
+        )}
+      </div>
+
+      {/* Top-Center: Compact Open Incident Chip on wide screens when an incident from Telegram/field is open */}
+      {showIncidentChip && latestOpenIncident && (
+        <div className="hidden min-w-0 max-w-xs items-center gap-2 text-xs min-[1520px]:flex">
+          <span className="h-2 w-2 shrink-0 rounded-full bg-rose-500" />
+          <span className="truncate font-medium text-zinc-900 dark:text-[#ededef]">
+            {t.incidentBadge} · {latestOpenIncident.location_name}
+          </span>
+          {onFlyToIncident && (
+            <button
+              type="button"
+              onClick={() => onFlyToIncident(latestOpenIncident)}
+              className="shrink-0 rounded-md border border-zinc-200 bg-white/80 px-2 py-0.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 dark:border-white/[0.08] dark:bg-[#1a1d23] dark:text-[#ededef] dark:hover:bg-[#232730]"
+            >
+              {t.flyTo}
+            </button>
+          )}
+          {onOpenIncidentsTab && (
+            <button
+              type="button"
+              onClick={onOpenIncidentsTab}
+              className="shrink-0 rounded-md bg-rose-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-rose-500"
+            >
+              {t.view}
+            </button>
+          )}
+          {onDismissIncident && (
+            <button
+              type="button"
+              onClick={() => onDismissIncident(latestOpenIncident.id)}
+              title={t.hideNotice}
+              aria-label={t.hideNotice}
+              className="shrink-0 rounded p-0.5 text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-900 dark:text-[#a1a5b0] dark:hover:bg-[#232730] dark:hover:text-[#ededef]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Top-Right: 2 Grouped System Controls (Ops + Menu ⋯) + Standalone VI/EN + Light/Dark */}
+      <div className="header-actions">
+        <button
+          type="button"
+          onClick={onOpenOps}
+          title={opsTitle}
+          aria-label={opsTitle}
+          className="tool-btn ops-btn"
+        >
+          <ClipboardList className="h-3.5 w-3.5 shrink-0 text-zinc-500 dark:text-[#a1a5b0]" />
+          <span className="hidden sm:inline">{t.ops}</span>
+          {opsSummary && opsSummary.open_incidents_count > 0 && (
+            <span className="font-mono text-xs text-rose-700 dark:text-rose-300">
+              {opsSummary.open_incidents_count}
+            </span>
+          )}
+        </button>
+
+        {/* System Menu (⋯): Report, Share, Sync, Live Refresh */}
+        <div ref={menuRef} className="relative order-last">
+          <button
+            type="button"
+            onClick={() => setMenuOpen((v) => !v)}
+            aria-expanded={menuOpen}
+            title={t.menuTitle}
+            aria-label={t.menuTitle}
+            className="tool-btn relative"
+          >
+            {isBusy ? (
+              <RefreshCw className="h-4 w-4 animate-spin text-sky-500" />
+            ) : (
+              <MoreHorizontal className="h-4 w-4" />
+            )}
+            {copiedToast && (
+              <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-emerald-500" />
+            )}
+          </button>
+
+          {menuOpen && (
+            <div className="map-surface absolute right-0 top-11 z-40 max-h-[calc(100dvh-72px)] w-72 max-w-[calc(100vw-24px)] overflow-y-auto p-1 text-[13px]">
+              <button
+                type="button"
+                disabled={!prediction || loading}
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenReport();
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left font-medium text-zinc-800 transition-colors hover:bg-zinc-100 dark:text-[#ededef] dark:hover:bg-[#232730]"
+              >
+                <FileText className="h-3.5 w-3.5 shrink-0 text-zinc-500 dark:text-[#a1a5b0]" />
+                <span>{t.report}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onCopyShareLink();
+                  setMenuOpen(false);
+                }}
+                className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left font-medium text-zinc-800 transition-colors hover:bg-zinc-100 dark:text-[#ededef] dark:hover:bg-[#232730]"
+              >
+                <span className="flex items-center gap-2">
+                  <Link2 className="h-3.5 w-3.5 shrink-0 text-zinc-500 dark:text-[#a1a5b0]" />
+                  <span>{copiedToast ? t.copied : t.share}</span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => {
+                  setMenuOpen(false);
+                  onManualSync();
+                }}
+                title={
+                  syncStatus
+                    ? `${t.sync} (${syncStatus.watched_files_count} files · ${syncStatus.last_sync_mode})`
+                    : t.sync
+                }
+                className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left font-medium text-zinc-800 transition-colors hover:bg-zinc-100 disabled:opacity-60 dark:text-[#ededef] dark:hover:bg-[#232730]"
+              >
+                <span className="flex items-center gap-2">
+                  <RefreshCw className={`h-3.5 w-3.5 shrink-0 text-zinc-500 dark:text-[#a1a5b0] ${isBusy ? "animate-spin text-sky-500" : ""}`} />
+                  <span>{isBusy ? t.syncing : t.sync}</span>
+                </span>
+                <span className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-zinc-600 dark:border-white/[0.08] dark:bg-[#1a1d23] dark:text-[#a1a5b0]">
+                  v{syncStatus?.data_version ?? 1}
+                </span>
+              </button>
+
+              <div className="my-1 border-t border-zinc-200/80 dark:border-white/[0.08]" />
+
+              <button
+                type="button"
+                onClick={() => {
+                  onRefreshLive();
+                  setMenuOpen(false);
+                }}
+                title={
+                  liveConditions
+                    ? `${liveConditions.provider} | Cung Son: ${liveConditions.glofas_cung_son_m3s} m³/s`
+                    : t.refreshGlofas
+                }
+                className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-zinc-700 transition-colors hover:bg-zinc-100 dark:text-[#a1a5b0] dark:hover:bg-[#232730]"
+              >
+                <span className="flex items-center gap-2">
+                  <Radio className="h-3.5 w-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
+                  <span>{t.refreshGlofas}</span>
+                </span>
+                <span className="font-mono text-[11px] font-medium tabular-nums text-zinc-900 dark:text-[#ededef]">
+                  {liveConditions?.source_mode === "live_open_meteo"
+                    ? `${liveConditions.glofas_cung_son_m3s.toFixed(0)} m³/s`
+                    : t.fallback}
+                </span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Standalone Language Toggle (VI / EN) */}
+        <button
+          type="button"
+          onClick={() => onChangeLang(uiLang === "vi" ? "en" : "vi")}
+          title={t.langTitle}
+          aria-label={t.langTitle}
+          className="tool-btn"
+        >
+          <Globe className="hidden sm:block" />
+          <span className="font-mono text-[13px]">{t.langCode}</span>
+        </button>
+
+        {/* Standalone Light / Dark Theme Toggle */}
+        <button
+          type="button"
+          onClick={() => onChangeTheme(uiTheme === "dark" ? "light" : "dark")}
+          title={uiTheme === "dark" ? t.switchToLight : t.switchToDark}
+          aria-label={uiTheme === "dark" ? t.switchToLight : t.switchToDark}
+          className="tool-btn"
+        >
+          {uiTheme === "dark" ? <Sun /> : <Moon />}
+        </button>
       </div>
     </header>
   );
 }
 
-interface PillProps {
-  icon: React.ReactNode;
+function InlineKpi({
+  label,
+  value,
+  tone,
+  loading,
+}: {
   label: string;
   value: string;
+  tone?: string;
+  loading?: boolean;
+}) {
+  return (
+    <div className="metric">
+      <span>{label}</span>
+      <span
+        className={`font-mono font-semibold tabular-nums ${
+          loading ? "opacity-50" : tone ?? "text-zinc-900 dark:text-[#ededef]"
+        }`}
+      >
+        {value}
+      </span>
+    </div>
+  );
+}
+
+interface KpiCellProps {
+  icon: React.ReactNode;
+  label: string;
+  labelTone?: string;
+  value: string;
+  valueTone?: string;
+  unit?: string;
   sub?: string;
-  highlight?: boolean;
+  statusDot?: string;
   loading?: boolean;
 }
 
-function KpiPill({ icon, label, value, sub, highlight, loading }: PillProps) {
+function KpiCell({
+  icon,
+  label,
+  labelTone,
+  value,
+  valueTone,
+  unit,
+  sub,
+  statusDot,
+  loading,
+}: KpiCellProps) {
   return (
-    <div
-      className={`flex items-center gap-2 rounded-lg border px-2.5 py-1 transition-colors ${
-        highlight
-          ? "border-amber-500/40 bg-amber-500/10"
-          : "border-slate-800 bg-slate-950/80"
-      }`}
-    >
-      {icon}
-      <div className="leading-tight">
-        <div className="text-[9.5px] font-medium uppercase tracking-wider text-slate-400">{label}</div>
-        <div className="flex items-baseline gap-1.5">
-          <span className={`text-xs font-bold tabular-nums ${loading ? "opacity-50" : "text-slate-100"}`}>
-            {value}
+    <div className="flex min-w-0 flex-col justify-between px-3 py-2 transition-colors">
+      <div className="flex items-center justify-between gap-1.5">
+        <div className="flex min-w-0 items-center gap-1.5">
+          {icon}
+          <span
+            className={`text-xs font-medium ${
+              labelTone ?? "text-zinc-600 dark:text-[#a1a5b0]"
+            }`}
+          >
+            {label}
           </span>
-          {sub && <span className="text-[9.5px] text-slate-400 tabular-nums">{sub}</span>}
         </div>
+        {statusDot && <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDot}`} />}
+      </div>
+      <div className="mt-1 flex min-w-0 flex-col gap-1">
+        <span
+          className={`shrink-0 font-mono text-sm font-semibold leading-tight tabular-nums ${
+            loading ? "opacity-50" : valueTone ?? "text-zinc-900 dark:text-[#ededef]"
+          }`}
+        >
+          {value}
+          {unit && (
+            <span className="ml-1 font-sans text-xs font-normal text-[var(--muted)]">{unit}</span>
+          )}
+        </span>
+        {sub && (
+          <span
+            title={sub}
+            className="text-xs tabular-nums text-[var(--muted)]"
+          >
+            {sub}
+          </span>
+        )}
       </div>
     </div>
   );

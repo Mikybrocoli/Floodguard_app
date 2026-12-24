@@ -15,11 +15,14 @@ import pyproj
 from scipy import ndimage
 
 from app.core.config import PHYSICS_MEAN_MS, SPATIAL_DIR, WEIGHTS_DIR, evaluate_operational_alert
-from app.models.physics_2d import compute_ct01_lateral_thrust, run_2d_inertial_solver
+from app.models.physics_2d import compute_ct01_lateral_thrust, rasterize_custom_barriers, run_2d_inertial_solver
+from app.services import ops_db
 from app.schemas.flood import (
     CorridorSegmentStatus,
     CrossSectionPoint,
     CrossSectionResponse,
+    CustomBarrierImpactSummary,
+    CustomBarrierSpec,
     PointInspectResponse,
     PredictFloodRequest,
     PredictFloodResponse,
@@ -143,7 +146,10 @@ class SurrogateEngine:
         coarse_path = SPATIAL_DIR / "webapp_coarse_600m.npz"
         if coarse_path.exists():
             with np.load(coarse_path) as cm:
-                self.coarse_mesh = {k: (float(cm[k][0]) if k == "dx" else cm[k]) for k in cm.files}
+                self.coarse_mesh = {
+                    k: (float(cm[k][0]) if k in ("dx", "mesh_xmin", "mesh_ymax") else cm[k])
+                    for k in cm.files
+                }
 
         self.patch30: Optional[Dict[str, Any]] = None
         p30_path = SPATIAL_DIR / "nested_30m_patch.npz"
@@ -222,6 +228,11 @@ class SurrogateEngine:
             if seg_alphas is not None and len(seg_alphas) == 4:
                 resolved_seg = tuple(round(float(x), 4) for x in seg_alphas)
                 resolved_design = retrofit_design_id or "CUSTOM"
+            elif retrofit_design_id == "FIELD_VERIFIED":
+                cal = ops_db.compute_field_calibration_profile()
+                if cal["n_verified_surveys"] > 0:
+                    resolved_seg = tuple(float(x) for x in cal["seg_alphas"])
+                    resolved_design = "FIELD_VERIFIED"
             elif retrofit_design_id and retrofit_design_id in self.retrofit_designs:
                 resolved_seg = tuple(self.retrofit_designs[retrofit_design_id])
                 resolved_design = retrofit_design_id
@@ -230,7 +241,7 @@ class SurrogateEngine:
                     eff_alpha = 0.06
         return eff_alpha, resolved_seg, resolved_design
 
-    def _predict_grids(
+    def predict_grids(
         self,
         q: float,
         r: float,
@@ -241,14 +252,38 @@ class SurrogateEngine:
         culvert_alpha: float = 0.06,
         retrofit_design_id: Optional[str] = None,
         seg_alphas: Optional[List[float]] = None,
+        downstream_rain_4zones_mm: Optional[List[float]] = None,
+        custom_barriers: Optional[List[CustomBarrierSpec]] = None,
     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, float, str, float, Optional[str]]:
         eff_alpha, resolved_seg, resolved_design = self._resolve_engineering_params(
             infra_state, culvert_alpha, retrofit_design_id, seg_alphas
+        )
+        rain4_key = (
+            tuple(round(float(x), 1) for x in downstream_rain_4zones_mm)
+            if downstream_rain_4zones_mm is not None and len(downstream_rain_4zones_mm) == 4
+            else None
+        )
+        barriers_key = (
+            tuple(
+                (
+                    round(float(b.lat_start), 4),
+                    round(float(b.lon_start), 4),
+                    round(float(b.lat_end), 4),
+                    round(float(b.lon_end), 4),
+                    round(float(b.crest_rise_m), 2),
+                    round(float(b.culvert_alpha), 3),
+                )
+                for b in custom_barriers
+            )
+            if custom_barriers
+            else None
         )
         needs_physics = (
             engine_mode == "lsg_hybrid"
             or (infra_state in ("S1", "S2") and abs(eff_alpha - 0.06) > 1e-4)
             or (infra_state == "S2" and resolved_seg is not None)
+            or rain4_key is not None
+            or barriers_key is not None
         )
         mode_used = "lsg_hybrid" if (needs_physics and self.lsg_available) else "fast_lgbm"
 
@@ -261,6 +296,8 @@ class SurrogateEngine:
             mode_used,
             eff_alpha if infra_state in ("S1", "S2") else 0.06,
             resolved_seg,
+            rain4_key,
+            barriers_key,
         )
         with self._cache_lock:
             cached = self._grid_cache.get(cache_key)
@@ -271,6 +308,8 @@ class SurrogateEngine:
 
         id_act = STATE_TO_ID[infra_state]
         id_base = STATE_TO_ID[compare_baseline]
+        r_eff = float(np.mean(rain4_key)) if rain4_key is not None else float(r)
+        is_dry_forcing = (q <= 1.0) and (r_eff <= 0.1) and (rain4_key is None or max(rain4_key) <= 0.1)
 
         t0 = time.perf_counter()
         if mode_used == "lsg_hybrid" and self.coarse_mesh is not None and self.lsg_depth_model is not None and self.lsg_dur_model is not None:
@@ -280,39 +319,59 @@ class SurrogateEngine:
             hc_act, _, _ = run_2d_inertial_solver(
                 self.coarse_mesh,
                 q,
-                r,
+                r_eff,
                 tide,
                 infra_state=infra_state,
                 sim_hours=8.0,
                 culvert_alpha=eff_alpha,
                 seg_alphas=resolved_seg,
                 dt_max=24.0,
+                downstream_rain_4zones_mm=rain4_key,
+                custom_barriers=custom_barriers,
             )
             hc_act_up = ndimage.zoom(hc_act, zf, order=1).astype(np.float32)[self.active_fp]
-            X_lsg_act = _build_lsg_features(self.static_feats, q, r, tide, id_act, hc_act_up)
-            h_act_v = np.clip(hc_act_up + self.lsg_depth_model.predict(X_lsg_act), 0.0, None).astype(np.float32)
-            d_act_v = np.clip(self.lsg_dur_model.predict(X_lsg_act), 0.0, 12.0).astype(np.float32)
+            X_lsg_act = _build_lsg_features(self.static_feats, q, r_eff, tide, id_act, hc_act_up)
+            # Paper 2 post-lock finding: avoid clamping dry 600 m parents (LSG_raw recovers overbank storage)
+            if is_dry_forcing:
+                h_act_v = np.clip(hc_act_up, 0.0, None).astype(np.float32)
+            else:
+                h_act_v = np.clip(hc_act_up + self.lsg_depth_model.predict(X_lsg_act), 0.0, None).astype(np.float32)
+            d_act_v = np.where(
+                h_act_v < 0.05, 0.0, np.clip(self.lsg_dur_model.predict(X_lsg_act), 0.0, 12.0)
+            ).astype(np.float32)
             inf_ms = (time.perf_counter() - t0) * 1000.0
 
-            if id_base == id_act and abs(eff_alpha - 0.06) <= 1e-4 and resolved_seg is None:
+            if (
+                id_base == id_act
+                and abs(eff_alpha - 0.06) <= 1e-4
+                and resolved_seg is None
+                and barriers_key is None
+            ):
                 h_base_v = h_act_v
                 d_base_v = d_act_v
             else:
                 hc_base, _, _ = run_2d_inertial_solver(
                     self.coarse_mesh,
                     q,
-                    r,
+                    r_eff,
                     tide,
                     infra_state=compare_baseline,
                     sim_hours=8.0,
                     culvert_alpha=0.06,
                     seg_alphas=None,
                     dt_max=24.0,
+                    downstream_rain_4zones_mm=rain4_key,
+                    custom_barriers=None,
                 )
                 hc_base_up = ndimage.zoom(hc_base, zf, order=1).astype(np.float32)[self.active_fp]
-                X_lsg_base = _build_lsg_features(self.static_feats, q, r, tide, id_base, hc_base_up)
-                h_base_v = np.clip(hc_base_up + self.lsg_depth_model.predict(X_lsg_base), 0.0, None).astype(np.float32)
-                d_base_v = np.clip(self.lsg_dur_model.predict(X_lsg_base), 0.0, 12.0).astype(np.float32)
+                X_lsg_base = _build_lsg_features(self.static_feats, q, r_eff, tide, id_base, hc_base_up)
+                if is_dry_forcing:
+                    h_base_v = np.clip(hc_base_up, 0.0, None).astype(np.float32)
+                else:
+                    h_base_v = np.clip(hc_base_up + self.lsg_depth_model.predict(X_lsg_base), 0.0, None).astype(np.float32)
+                d_base_v = np.where(
+                    h_base_v < 0.05, 0.0, np.clip(self.lsg_dur_model.predict(X_lsg_base), 0.0, 12.0)
+                ).astype(np.float32)
         else:
             X_act = _build_pure_features(self.static_feats, q, r, tide, id_act)
             h_act_v = np.clip(self.depth_model.predict(X_act), 0.0, None).astype(np.float32)
@@ -343,6 +402,8 @@ class SurrogateEngine:
                 self._grid_cache.popitem(last=False)
 
         return h_act, h_base, d_act, d_base, inf_ms, mode_used, eff_alpha, resolved_design
+
+    _predict_grids = predict_grids
 
     def extract_cross_section_from_grids(
         self, h_act: np.ndarray, h_base: np.ndarray, lat_deg: float, infra_state: str, compare_baseline: str
@@ -411,9 +472,37 @@ class SurrogateEngine:
             req.culvert_alpha,
             req.retrofit_design_id,
             req.seg_alphas,
+            req.downstream_rain_4zones_mm,
+            req.custom_barriers,
         )
         dh = h_act - h_base
         dt_h = d_act - d_base
+
+        custom_summary: Optional[CustomBarrierImpactSummary] = None
+        if req.custom_barriers and self.coarse_mesh is not None:
+            c_mask_c, _, _, total_len_km = rasterize_custom_barriers(self.coarse_mesh, req.custom_barriers)
+            n_cells_600 = int(c_mask_c.sum())
+            affected_mask = self.active_fp & (dh >= 0.03)
+            aff_area = round(float(affected_mask.sum() * self.cell_area_km2), 2)
+            if n_cells_600 > 0:
+                c_mask_150 = np.repeat(np.repeat(c_mask_c, 4, axis=0), 4, axis=1)[: self.H, : self.W]
+                near_custom = (
+                    self.active_fp
+                    & (h_act > 0.05)
+                    & (ndimage.distance_transform_edt(~c_mask_150) * self.dx <= 5000.0)
+                )
+                dh_custom = dh[near_custom] if near_custom.any() else dh[affected_mask]
+            else:
+                dh_custom = dh[affected_mask]
+            custom_summary = CustomBarrierImpactSummary(
+                barrier_count=len(req.custom_barriers),
+                total_length_km=round(total_len_km, 2),
+                rasterized_600m_cells=n_cells_600,
+                affected_area_km2=aff_area,
+                p95_delta_h_m=round(float(np.percentile(dh_custom, 95)), 3) if len(dh_custom) else 0.0,
+                max_delta_h_m=round(float(dh_custom.max()), 3) if len(dh_custom) else 0.0,
+                barriers=req.custom_barriers,
+            )
 
         wet_act = self.active_fp & (h_act >= 0.15)
         wet_base = self.active_fp & (h_base >= 0.15)
@@ -440,8 +529,9 @@ class SurrogateEngine:
             imp_s = float((vals >= 0.30).mean() * 100.0)
             cau_s = float(((vals >= 0.15) & (vals < 0.30)).mean() * 100.0)
             mx = float(vals.max())
+            p95 = float(np.percentile(vals, 95))
             mn = float(vals.mean())
-            st = "IMPASSABLE" if imp_s >= 15.0 or mx >= 0.45 else ("CAUTION" if cau_s + imp_s >= 10.0 or mx >= 0.20 else "SAFE")
+            st = "IMPASSABLE" if imp_s >= 15.0 or p95 >= 0.45 else ("CAUTION" if cau_s + imp_s >= 10.0 or p95 >= 0.20 else "SAFE")
             seg_statuses.append(
                 CorridorSegmentStatus(
                     segment_name=sname,
@@ -483,6 +573,11 @@ class SurrogateEngine:
         deep_km2 = float((self.active_fp & (h_act >= 0.50)).sum() * self.cell_area_km2)
         est_households = int(round(deep_km2 * 78.0))
 
+        rain_mode = (
+            "idw_4zone"
+            if req.downstream_rain_4zones_mm is not None and len(req.downstream_rain_4zones_mm) == 4
+            else "uniform"
+        )
         return PredictFloodResponse(
             inference_time_ms=round(inf_ms, 2),
             speedup_vs_physics=round(PHYSICS_MEAN_MS / max(inf_ms, 1.0), 1),
@@ -491,7 +586,7 @@ class SurrogateEngine:
             active_retrofit_design=active_design,
             infra_state=infra_state,
             compare_baseline=req.compare_baseline,
-            max_flood_depth_m=round(float(h_act[self.active_fp].max()), 2),
+            max_flood_depth_m=round(float(h_act[self.active_fp].max()), 2) if self.active_fp.any() else 0.0,
             inundated_area_km2=inund_km2,
             baseline_inundated_area_km2=round(float(wet_base.sum() * self.cell_area_km2), 2),
             backwater_delta_H_mean_m=round(float(dh_w.mean()), 3) if len(dh_w) else 0.0,
@@ -515,6 +610,8 @@ class SurrogateEngine:
             duration_overlay_data_url=dur_url,
             mesh_corners_lonlat=self.mesh_corners_lonlat,
             cross_section=xs,
+            custom_barrier_summary=custom_summary,
+            downstream_rain_mode=rain_mode,
         )
 
     def inspect_point(
@@ -529,6 +626,8 @@ class SurrogateEngine:
         engine_mode: str = "fast_lgbm",
         culvert_alpha: float = 0.06,
         retrofit_design_id: Optional[str] = None,
+        downstream_rain_4zones_mm: Optional[List[float]] = None,
+        custom_barriers: Optional[List[CustomBarrierSpec]] = None,
     ) -> PointInspectResponse:
         h_act, h_base, d_act, d_base, _, _, _, _ = self._predict_grids(
             discharge_rate,
@@ -540,6 +639,8 @@ class SurrogateEngine:
             culvert_alpha,
             retrofit_design_id,
             None,
+            downstream_rain_4zones_mm,
+            custom_barriers,
         )
         x_utm, y_utm = self._wgs_to_utm.transform(lon, lat)
         col = int((x_utm - self.mesh_xmin) // self.dx)
@@ -548,7 +649,17 @@ class SurrogateEngine:
         n30_avail = False
         n30_dh = None
         n30_dem = None
-        if self.patch30 is not None:
+        if (
+            self.patch30 is not None
+            and infra_state == "S2" and compare_baseline == "S1"
+            and (abs(discharge_rate - 18133.43) < 1.0 or abs(discharge_rate - 16100.0) < 1.0)
+            and abs(rainfall_24h - 260.0) < 1e-6
+            and abs(tide_level - 1.9) < 1e-6
+            and abs(culvert_alpha - 0.06) < 1e-6
+            and retrofit_design_id in (None, "P-01")
+            and downstream_rain_4zones_mm is None
+            and not custom_barriers
+        ):
             pcol = int((x_utm - self.patch30["xmin"]) // self.patch30["dx"])
             prow = int((self.patch30["ymax"] - y_utm) // self.patch30["dx"])
             Hp30, Wp30 = self.patch30["dh30"].shape
@@ -572,7 +683,7 @@ class SurrogateEngine:
                 extra_duration_hours=0.0,
                 signed_dist_ct01_km=0.0,
                 side_of_ct01="CORRIDOR",
-                risk_tier="SAFE",
+                risk_tier="OUT_OF_DOMAIN",
                 advisory_vi="Vị trí nằm ngoài ranh giới lưới mô phỏng thủy lực Hạ du Sông Ba Hạ.",
             )
 
@@ -586,7 +697,11 @@ class SurrogateEngine:
         sd_km = float(self.signed_exp[row, col]) / 1000.0
         side = "CORRIDOR" if abs(sd_km) < 0.12 else ("WEST_UPSTREAM" if sd_km > 0 else "EAST_DOWNSTREAM")
 
-        if depth >= 1.2:
+        if not in_fp:
+            tier = "NO_DATA"
+            adv = "Ô này không thuộc vùng tính toán; không đủ dữ liệu để đánh giá an toàn ngập."
+            n30_avail, n30_dh, n30_dem = False, None, None
+        elif depth >= 1.2:
             tier = "EXTREME"
             adv = "NGUY HIỂM ĐẶC BIỆT: Ngập sâu ≥1,2m — Di dời người dân lên điểm cao kiên cố ngay lập tức, cắt điện hạ áp."
         elif depth >= 0.30:
@@ -631,6 +746,8 @@ class SurrogateEngine:
             req.culvert_alpha,
             req.retrofit_design_id,
             req.seg_alphas,
+            req.downstream_rain_4zones_mm,
+            req.custom_barriers,
         )
         dh = h_act - h_base
         rr, cc = np.where(self.active_fp & (h_act >= 0.15))

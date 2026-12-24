@@ -27,19 +27,50 @@ _load_dotenv_if_present()
 
 DATA_DIR = BASE_DIR / "data"
 SPATIAL_DIR = DATA_DIR / "spatial"
+SAR_CATALOG_PATH = SPATIAL_DIR / "sar_catalog.json"
 TILES_DIR = DATA_DIR / "tiles"
 WEIGHTS_DIR = DATA_DIR / "weights"
 OPS_DIR = DATA_DIR / "operational"
 OPS_DIR.mkdir(parents=True, exist_ok=True)
+INCIDENT_PHOTOS_DIR = OPS_DIR / "incident_photos"
+INCIDENT_PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
 OPS_DB_PATH = Path(os.getenv("BAHA_OPS_DB_PATH", str(OPS_DIR / "floodguard_ops.db")))
 FRONTEND_DIST_DIR = Path(os.getenv("BAHA_FRONTEND_DIST", str(APP_ROOT_DIR / "frontend" / "dist")))
 
 APP_TITLE = "BaHa-FloodGuard Production WebGIS & DSS"
-APP_VERSION = "3.0.0"
+APP_VERSION = "3.1.0"
 ENV_MODE = os.getenv("BAHA_ENV", "production").lower()
-OPERATOR_API_KEY = os.getenv("BAHA_OPERATOR_API_KEY", "baha-ops-2026")
+OPERATOR_API_KEY = os.getenv("BAHA_OPERATOR_API_KEY", "").strip()
+EXPERT_ACCESS_PASSWORD = os.getenv("BAHA_EXPERT_ACCESS_PASSWORD", "").strip()
 LIVE_METEO_TTL_S = int(os.getenv("BAHA_LIVE_METEO_TTL_SECONDS", "900"))
-ENABLE_AUTO_SYNC = os.getenv("BAHA_ENABLE_AUTO_SYNC", "true").lower() in ("1", "true", "yes")
+ENABLE_AUTO_SYNC = os.getenv("BAHA_ENABLE_AUTO_SYNC", "false").lower() in ("1", "true", "yes")
+ENABLE_LIGHT_AUTO_SYNC = os.getenv("BAHA_ENABLE_LIGHT_AUTO_SYNC", "true").lower() in ("1", "true", "yes")
+TELEMETRY_FEED_URL = os.getenv("BAHA_TELEMETRY_FEED_URL", "").strip()
+VRAIN_API_KEY = os.getenv("BAHA_VRAIN_API_KEY", os.getenv("VRAIN_API_KEY", "")).strip()
+VRAIN_API_BASE_URL = os.getenv("BAHA_VRAIN_API_BASE_URL", "https://openapi.vrain.vn/v1").strip().rstrip("/")
+TELEGRAM_BOT_TOKEN = os.getenv("BAHA_TELEGRAM_BOT_TOKEN", "").strip()
+TELEGRAM_ENABLED = os.getenv("BAHA_TELEGRAM_ENABLED", "true").lower() in ("1", "true", "yes")
+TELEGRAM_POLL_TIMEOUT_S = int(os.getenv("BAHA_TELEGRAM_POLL_TIMEOUT_SECONDS", "25"))
+TELEGRAM_EARLY_RAIN_MM = float(os.getenv("BAHA_TELEGRAM_EARLY_RAIN_THRESHOLD_MM", "100.0"))
+TELEGRAM_ALERT_COOLDOWN_H = float(os.getenv("BAHA_TELEGRAM_ALERT_COOLDOWN_HOURS", "6.0"))
+TELEGRAM_RAIN_WATCH_INTERVAL_S = int(os.getenv("BAHA_TELEGRAM_RAIN_WATCH_INTERVAL_SECONDS", "900"))
+GEMINI_API_KEY = os.getenv("BAHA_GEMINI_API_KEY", "").strip()
+GEMINI_MODEL = os.getenv("BAHA_GEMINI_MODEL", "").strip() or "gemini-2.5-flash"
+PUBLIC_BASE_URL = os.getenv("BAHA_PUBLIC_BASE_URL", "").strip().rstrip("/")
+
+
+def validate_operator_config() -> None:
+    if ENV_MODE == "production":
+        key = OPERATOR_API_KEY.strip()
+        if (
+            len(key) < 32
+            or key in ("baha-ops-2026", "CHANGE_ME", "01101101011010010110101101111001")
+        ):
+            raise RuntimeError("Production requires a private BAHA_OPERATOR_API_KEY of at least 32 characters")
+        if not EXPERT_ACCESS_PASSWORD.strip():
+            raise RuntimeError("Production requires a non-empty BAHA_EXPERT_ACCESS_PASSWORD")
+
+
 PHYSICS_MEAN_MS = 33310.8
 
 _default_origins = (
@@ -54,9 +85,9 @@ CORS_ORIGINS: List[str] = [
 PRESET_SCENARIOS = [
     {
         "id": "nov2025_superflood",
-        "name": "Đại hồng thủy 19/11/2025 (16.100 m³/s)",
-        "subtitle": "Kỷ lục vượt lũ 1993 — Sông Ba Hạ mở 12 cửa xả tràn + Cao tốc CT.01",
-        "discharge_rate": 16100.0,
+        "name": "Đại hồng thủy 19/11/2025 (18.133 m³/s hợp lưu)",
+        "subtitle": "Hợp lưu VPMC 4 đoạn từ SCADA EVN: Sông Ba Hạ (16.100) + Sông Hinh (2.756; tổng tức thời 18.856, đỉnh định tuyến 18.133,43 m³/s) + CT.01",
+        "discharge_rate": 18133.43,
         "rainfall_24h": 260.0,
         "tide_level": 1.9,
         "infra_state": "S2",
@@ -64,26 +95,37 @@ PRESET_SCENARIOS = [
         "badge": "KỶ LỤC 2025",
     },
     {
-        "id": "nov2021_historic",
-        "name": "Lũ lớn 30/11/2021 — Trước Cao tốc CT.01 (9.200 m³/s)",
-        "subtitle": "Hiện trạng tiền cao tốc (chỉ QL.1A) — Đối chứng vệ tinh Sentinel-1A",
-        "discharge_rate": 9200.0,
-        "rainfall_24h": 180.0,
-        "tide_level": 1.6,
-        "infra_state": "S1",
-        "compare_baseline": "S0",
-        "badge": "TIỀN CT.01",
+        "id": "nov2026_double_pulse",
+        "name": "Lũ kép sau thông xe CT.01 ngày 28–30/11/2026 (2.526 m³/s)",
+        "subtitle": "2 xung xả liên hồ dưới QĐ 2136/QĐ-TTg (Xung 1: 2.525,6 m³/s tối 28/11; Xung 2: 2.369,3 m³/s trưa 30/11) + mưa hạ du 224–319 mm",
+        "discharge_rate": 2525.6,
+        "rainfall_24h": 155.0,
+        "tide_level": 1.5,
+        "infra_state": "S2",
+        "compare_baseline": "S1",
+        "badge": "2026 · W7",
     },
     {
-        "id": "design_compound_q5000",
-        "name": "Lũ thiết kế mưa nội đồng cực đại (5.000 m³/s)",
-        "subtitle": "Mưa đồng bằng 300 mm/24h + triều cường + CT.01",
-        "discharge_rate": 5000.0,
-        "rainfall_24h": 300.0,
-        "tide_level": 1.8,
+        "id": "nov2025_recession",
+        "name": "Ngâm lũ rút chậm 28/11/2025 (1.190 m³/s)",
+        "subtitle": "Hậu đỉnh 9 ngày — Đối chứng Sentinel-1A vùng đọng Bàn Thạch / Đông Hòa",
+        "discharge_rate": 1190.0,
+        "rainfall_24h": 10.0,
+        "tide_level": 1.4,
         "infra_state": "S2",
-        "compare_baseline": "S0",
-        "badge": "MƯA CỰC ĐẠI",
+        "compare_baseline": "S1",
+        "badge": "2025",
+    },
+    {
+        "id": "nov2025_onset",
+        "name": "Khởi phát mưa lũ 16/11/2025 (1.037 m³/s)",
+        "subtitle": "3 ngày trước đỉnh lũ — Hợp lưu SCADA (SBH + Sông Hinh) + mưa Hòa Thịnh + CT.01",
+        "discharge_rate": 1036.74,
+        "rainfall_24h": 72.0,
+        "tide_level": 1.5,
+        "infra_state": "S2",
+        "compare_baseline": "S1",
+        "badge": "2025",
     },
     {
         "id": "nov2026_moderate",
@@ -95,6 +137,72 @@ PRESET_SCENARIOS = [
         "infra_state": "S2",
         "compare_baseline": "S1",
         "badge": "2026",
+    },
+    {
+        "id": "nov2021_historic",
+        "name": "Lũ lớn 30/11/2021 — Trước CT.01 (2.692 m³/s)",
+        "subtitle": "Hiện trạng tiền cao tốc (chỉ QL.1A) — SCADA hợp lưu (SBH 2.200 + SH 1.064) & SAR",
+        "discharge_rate": 2692.25,
+        "rainfall_24h": 180.0,
+        "tide_level": 1.6,
+        "infra_state": "S1",
+        "compare_baseline": "S0",
+        "badge": "2021",
+    },
+    {
+        "id": "nov2021_early",
+        "name": "Mưa lũ đợt 1 ngày 18/11/2021 — Trước CT.01 (2.827 m³/s)",
+        "subtitle": "Tiền cao tốc (chỉ QL.1A) — SCADA hợp lưu (SBH 1.400 + SH 1.555) & SAR (29,85 km²)",
+        "discharge_rate": 2827.25,
+        "rainfall_24h": 55.0,
+        "tide_level": 1.4,
+        "infra_state": "S1",
+        "compare_baseline": "S0",
+        "badge": "2021",
+    },
+    {
+        "id": "nov2020_storm12",
+        "name": "Lũ bão số 12 ngày 11/11/2020 — Trước CT.01 (3.615 m³/s)",
+        "subtitle": "Tiền cao tốc (chỉ QL.1A) — SCADA hợp lưu (SBH 3.500 + SH 255) & SAR (39,96 km²)",
+        "discharge_rate": 3615.44,
+        "rainfall_24h": 167.0,
+        "tide_level": 1.5,
+        "infra_state": "S1",
+        "compare_baseline": "S0",
+        "badge": "2020",
+    },
+    {
+        "id": "nov2020_late",
+        "name": "Mưa lũ cuối tháng 29/11/2020 — Trước CT.01 (894 m³/s)",
+        "subtitle": "Tiền cao tốc (chỉ QL.1A) — SCADA hợp lưu (SBH 389 + SH 728) & SAR (27,54 km²)",
+        "discharge_rate": 893.7,
+        "rainfall_24h": 58.0,
+        "tide_level": 1.4,
+        "infra_state": "S1",
+        "compare_baseline": "S0",
+        "badge": "2020",
+    },
+    {
+        "id": "nov2019_nakri",
+        "name": "Lũ bão số 6 Nakri 11/11/2019 — Trước CT.01 (1.878 m³/s)",
+        "subtitle": "Tiền cao tốc (chỉ QL.1A) — Ảnh SAR 11/11/2019 (55,69 km²)",
+        "discharge_rate": 1878.0,
+        "rainfall_24h": 156.0,
+        "tide_level": 1.5,
+        "infra_state": "S1",
+        "compare_baseline": "S0",
+        "badge": "2019",
+    },
+    {
+        "id": "design_compound_q5000",
+        "name": "Lũ thiết kế mưa nội đồng cực đại (5.000 m³/s)",
+        "subtitle": "Mưa đồng bằng 300 mm/24h + triều cường + CT.01",
+        "discharge_rate": 5000.0,
+        "rainfall_24h": 300.0,
+        "tide_level": 1.8,
+        "infra_state": "S2",
+        "compare_baseline": "S0",
+        "badge": "THIẾT KẾ",
     },
 ]
 
@@ -145,7 +253,7 @@ SAR_OVERLAY_META = [
 
 HOTSPOT_30M_META = {
     "id": "nested_30m_hotspot",
-    "label": "Điểm nóng Lưới lồng 30m Hòa Thịnh (+0,873m max)",
+    "label": "Tham chiếu 30m Hòa Thịnh — Q=16.100, R=260, triều=1,9; S2−S1, α=6%",
     "url": "/static/tiles/nested_30m_hotspot.png",
     "p95_delta_h_m": 0.28,
     "p99_delta_h_m": 0.515,

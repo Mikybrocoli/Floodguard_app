@@ -1,25 +1,56 @@
 import type {
   CrossSectionResponse,
+  DailyHistoryResponse,
+  DamTelemetryCreate,
+  DamTelemetryRecord,
+  FieldCalibrationProfile,
   FieldSurveyRecord,
   FloodIncident,
   LiveConditionsResponse,
+  LocationSearchItem,
   MetadataResponse,
   OperationalBulletin,
   OpsSummary,
   PointInspectResponse,
+  PointLiveWeather,
   PredictFloodRequest,
   PredictFloodResponse,
+  PublicLiveStatusResponse,
+  SarOverlayMeta,
   ShapExplainResponse,
+  ForecastEnvelopeRequest,
+  ForecastEnvelopeResponse,
+  Paper2PredictabilitySummary,
+  StacSceneCandidate,
   SyncStatus,
+  TelegramBotStatus,
 } from "../types/flood";
 
-async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init);
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`HTTP ${res.status}: ${text}`);
+const DEFAULT_FETCH_TIMEOUT_MS = 20_000;
+
+async function fetchJson<T>(url: string, init?: RequestInit, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS): Promise<T> {
+  const ctrl = new AbortController();
+  const extSignal = init?.signal;
+  const onExtAbort = () => ctrl.abort(extSignal?.reason);
+  if (extSignal) {
+    if (extSignal.aborted) {
+      ctrl.abort(extSignal.reason);
+    } else {
+      extSignal.addEventListener("abort", onExtAbort, { once: true });
+    }
   }
-  return res.json() as Promise<T>;
+  const timer = window.setTimeout(() => ctrl.abort(new DOMException("Request timed out", "TimeoutError")), timeoutMs);
+  try {
+    const res = await fetch(url, { ...init, signal: ctrl.signal });
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`HTTP ${res.status}: ${text}`);
+    }
+    return (await res.json()) as Promise<T>;
+  } finally {
+    window.clearTimeout(timer);
+    extSignal?.removeEventListener("abort", onExtAbort);
+  }
 }
 
 export function getMetadata(): Promise<MetadataResponse> {
@@ -52,10 +83,23 @@ export function getSyncStatus(): Promise<SyncStatus> {
   return fetchJson<SyncStatus>("/api/sync-status");
 }
 
-export function triggerManualSync(forceFull = false): Promise<SyncStatus & { updated: boolean }> {
+export function triggerManualSync(apiKey: string, forceFull = false): Promise<SyncStatus & { updated: boolean }> {
   return fetchJson<SyncStatus & { updated: boolean }>(`/api/reload-research-data?force_full=${forceFull}`, {
     method: "POST",
+    headers: { "X-API-Key": apiKey },
   });
+}
+
+function appendSpatialOverrides(
+  q: URLSearchParams,
+  params: Pick<PredictFloodRequest, "downstream_rain_4zones_mm" | "custom_barriers">
+): void {
+  if (Array.isArray(params.downstream_rain_4zones_mm) && params.downstream_rain_4zones_mm.length === 4) {
+    q.set("downstream_rain_4zones_json", JSON.stringify(params.downstream_rain_4zones_mm));
+  }
+  if (Array.isArray(params.custom_barriers) && params.custom_barriers.length > 0) {
+    q.set("custom_barriers_json", JSON.stringify(params.custom_barriers));
+  }
 }
 
 export function getCrossSection(
@@ -76,6 +120,7 @@ export function getCrossSection(
   if (params.retrofit_design_id) {
     q.set("retrofit_design_id", params.retrofit_design_id);
   }
+  appendSpatialOverrides(q, params);
   return fetchJson<CrossSectionResponse>(`/api/cross-section?${q.toString()}`, { signal });
 }
 
@@ -99,6 +144,7 @@ export function inspectPoint(
   if (params.retrofit_design_id) {
     q.set("retrofit_design_id", params.retrofit_design_id);
   }
+  appendSpatialOverrides(q, params);
   return fetchJson<PointInspectResponse>(`/api/point-inspect?${q.toString()}`, { signal });
 }
 
@@ -106,7 +152,42 @@ export function getLiveConditions(forceRefresh = false): Promise<LiveConditionsR
   return fetchJson<LiveConditionsResponse>(`/api/live-conditions?force_refresh=${forceRefresh}`);
 }
 
-export function buildGeoJsonExportUrl(params: Omit<PredictFloodRequest, "cross_section_lat">): string {
+export function getDailyHistory(
+  startDate?: string,
+  endDate?: string,
+  signal?: AbortSignal
+): Promise<DailyHistoryResponse> {
+  const q = new URLSearchParams();
+  if (startDate) q.set("start_date", startDate);
+  if (endDate) q.set("end_date", endDate);
+  const suffix = q.toString() ? `?${q.toString()}` : "";
+  return fetchJson<DailyHistoryResponse>(`/api/daily-history${suffix}`, { signal });
+}
+
+export function getPublicLiveStatus(forceRefresh = false): Promise<PublicLiveStatusResponse> {
+  return fetchJson<PublicLiveStatusResponse>(`/api/public/live-status?force_refresh=${forceRefresh}`);
+}
+
+export function getDamTelemetry(limit = 20): Promise<{ active: DamTelemetryRecord | null; items: DamTelemetryRecord[] }> {
+  return fetchJson<{ active: DamTelemetryRecord | null; items: DamTelemetryRecord[] }>(`/api/ops/telemetry?limit=${limit}`);
+}
+
+export function recordDamTelemetry(payload: DamTelemetryCreate, apiKey: string): Promise<DamTelemetryRecord> {
+  return fetchJson<DamTelemetryRecord>("/api/ops/telemetry", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-API-Key": apiKey },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function clearActiveDamTelemetry(apiKey: string): Promise<{ cleared: number }> {
+  return fetchJson<{ cleared: number }>("/api/ops/telemetry/active", {
+    method: "DELETE",
+    headers: { "X-API-Key": apiKey },
+  });
+}
+
+export function buildGeoJsonExportUrl(params: Omit<PredictFloodRequest, "cross_section_lat">, dataVersion: number): string {
   const q = new URLSearchParams({
     discharge_rate: String(params.discharge_rate),
     rainfall_24h: String(params.rainfall_24h),
@@ -119,11 +200,19 @@ export function buildGeoJsonExportUrl(params: Omit<PredictFloodRequest, "cross_s
   if (params.retrofit_design_id) {
     q.set("retrofit_design_id", params.retrofit_design_id);
   }
+  appendSpatialOverrides(q, params);
+  if (Number.isInteger(dataVersion) && dataVersion >= 1) {
+    q.set("data_version", String(dataVersion));
+  }
   return `/api/export/scenario.geojson?${q.toString()}`;
 }
 
 export function getOpsSummary(): Promise<OpsSummary> {
   return fetchJson<OpsSummary>("/api/ops/summary");
+}
+
+export function getTelegramBotStatus(): Promise<TelegramBotStatus> {
+  return fetchJson<TelegramBotStatus>("/api/ops/telegram/status");
 }
 
 export function getFieldSurveys(): Promise<{ items: FieldSurveyRecord[] }> {
@@ -132,12 +221,21 @@ export function getFieldSurveys(): Promise<{ items: FieldSurveyRecord[] }> {
 
 export function updateFieldSurvey(
   checkpointId: string,
-  payload: Partial<FieldSurveyRecord>
+  payload: Partial<FieldSurveyRecord>,
+  apiKey: string
 ): Promise<FieldSurveyRecord> {
   return fetchJson<FieldSurveyRecord>(`/api/ops/field-surveys/${checkpointId}`, {
     method: "PUT",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "X-API-Key": apiKey },
     body: JSON.stringify(payload),
+  });
+}
+
+export function verifyFieldSurvey(checkpointId: string, reviewerName: string, apiKey: string): Promise<FieldSurveyRecord> {
+  return fetchJson<FieldSurveyRecord>(`/api/ops/field-surveys/${checkpointId}/verify`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-API-Key": apiKey },
+    body: JSON.stringify({ reviewer_name: reviewerName }),
   });
 }
 
@@ -175,6 +273,31 @@ export function updateIncidentStatus(
   });
 }
 
+export function runIncidentAiFilter(
+  apiKey: string,
+  opts?: { only_unchecked?: boolean; auto_resolve_spam?: boolean; max_items?: number }
+): Promise<{
+  scanned: number;
+  valid_count: number;
+  spam_count: number;
+  failed_count: number;
+  items: FloodIncident[];
+}> {
+  return fetchJson(
+    "/api/ops/incidents/ai-filter",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-API-Key": apiKey },
+      body: JSON.stringify({
+        only_unchecked: opts?.only_unchecked ?? false,
+        auto_resolve_spam: opts?.auto_resolve_spam ?? false,
+        max_items: opts?.max_items ?? 20,
+      }),
+    },
+    60_000
+  );
+}
+
 export function getBulletins(): Promise<{ items: OperationalBulletin[] }> {
   return fetchJson<{ items: OperationalBulletin[] }>("/api/ops/bulletins");
 }
@@ -187,5 +310,91 @@ export function createBulletin(
     method: "POST",
     headers: { "Content-Type": "application/json", "X-API-Key": apiKey },
     body: JSON.stringify(payload),
+  });
+}
+
+export function getFieldCalibration(): Promise<FieldCalibrationProfile> {
+  return fetchJson<FieldCalibrationProfile>("/api/ops/field-calibration");
+}
+
+export function getTelemetryDraftFeed(apiKey: string): Promise<{
+  configured: boolean;
+  draft: {
+    discharge_rate?: number | null;
+    cung_son_level_m?: number | null;
+    rainfall_24h?: number | null;
+    tide_level?: number | null;
+    source_ref?: string;
+    notes?: string;
+  } | null;
+  note?: string;
+}> {
+  return fetchJson("/api/ops/telemetry/draft-feed", {
+    headers: { "X-API-Key": apiKey },
+  });
+}
+
+export function searchSentinel1Stac(
+  apiKey: string,
+  daysBack = 45,
+  limit = 8
+): Promise<{ provider: string; count: number; scenes: StacSceneCandidate[] }> {
+  return fetchJson(`/api/ops/sar/stac-search?days_back=${daysBack}&limit=${limit}`, {
+    headers: { "X-API-Key": apiKey },
+  });
+}
+
+export function ingestSentinel1Stac(
+  itemId: string,
+  apiKey: string
+): Promise<{ ingested: SarOverlayMeta; data_version: number }> {
+  return fetchJson("/api/ops/sar/stac-ingest", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-API-Key": apiKey },
+    body: JSON.stringify({ item_id: itemId }),
+  });
+}
+
+export function verifyExpertPassword(password: string): Promise<{ authorized: boolean }> {
+  return fetchJson<{ authorized: boolean }>("/api/auth/verify-expert", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ password }),
+  });
+}
+
+export function getLiveWeatherAt(
+  lat: number,
+  lon: number,
+  name = "",
+  signal?: AbortSignal
+): Promise<PointLiveWeather> {
+  const q = new URLSearchParams({ lat: String(lat), lon: String(lon) });
+  if (name) q.set("name", name);
+  return fetchJson<PointLiveWeather>(`/api/live-weather-at?${q.toString()}`, { signal });
+}
+
+export function searchLocationsNlp(
+  query: string,
+  limit = 6,
+  signal?: AbortSignal
+): Promise<{ query: string; items: LocationSearchItem[] }> {
+  const q = new URLSearchParams({ q: query, limit: String(limit) });
+  return fetchJson<{ query: string; items: LocationSearchItem[] }>(`/api/locations/search?${q.toString()}`, { signal });
+}
+
+export function getPaper2Predictability(signal?: AbortSignal): Promise<Paper2PredictabilitySummary> {
+  return fetchJson<Paper2PredictabilitySummary>("/api/paper2/predictability", { signal });
+}
+
+export function postForecastEnvelope(
+  payload: ForecastEnvelopeRequest,
+  signal?: AbortSignal
+): Promise<ForecastEnvelopeResponse> {
+  return fetchJson<ForecastEnvelopeResponse>("/api/paper2/forecast-envelope", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    signal,
   });
 }

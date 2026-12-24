@@ -1,23 +1,27 @@
 import { useState } from "react";
 import {
+  Calendar,
   ChevronDown,
-  ChevronUp,
-  CloudRain,
   Compass,
-  Cpu,
-  Eye,
   Flame,
+  Info,
   Layers,
   MapPin,
+  Plus,
   Radio,
-  Sliders,
+  RefreshCw,
+  Trash2,
   Waves,
   Wrench,
+  X,
 } from "lucide-react";
+import { UI_TEXT, type UiLang } from "../i18n";
 import type {
-  BasemapMode,
   BaselineState,
+  CustomBarrierImpactSummary,
+  CustomBarrierSpec,
   EngineMode,
+  FieldCalibrationProfile,
   Hotspot30mMeta,
   InfraState,
   KeyLocation,
@@ -27,15 +31,21 @@ import type {
   SarOverlayMeta,
 } from "../types/flood";
 
+export type FloatingControlGroup = "scenario" | "infra" | "layers";
+
 interface Props {
+  uiLang: UiLang;
+  activeGroup: FloatingControlGroup | null;
   presets: PresetScenario[];
   sarOverlays: SarOverlayMeta[];
   hotspot30mMeta?: Hotspot30mMeta;
   keyLocations: KeyLocation[];
   liveConditions: LiveConditionsResponse | null;
+  fieldCalibration?: FieldCalibrationProfile | null;
   activePresetId: string | null;
   dischargeRate: number;
   rainfall24h: number;
+  rainfallReferenceName: string;
   tideLevel: number;
   infraState: InfraState;
   compareBaseline: BaselineState;
@@ -43,16 +53,30 @@ interface Props {
   culvertAlpha: number;
   retrofitDesignId: string | null;
   lsgAvailable: boolean;
+  crossSectionLat?: number;
+  inferenceTimeMs?: number;
+  use4ZoneRain: boolean;
+  customBarriers: CustomBarrierSpec[];
+  customBarrierSummary?: CustomBarrierImpactSummary | null;
+  drawingBarrierMode: boolean;
+  barrierDraftStart: { lat: number; lon: number } | null;
   overlayMode: OverlayMode;
-  basemapMode: BasemapMode;
   overlayOpacity: number;
   showCheckpoints: boolean;
   showCulverts: boolean;
   showRoadStatus: boolean;
   showIncidents: boolean;
+  onClose: () => void;
+  onOpenHistory: () => void;
   onSelectPreset: (p: PresetScenario) => void;
-  onApplyLiveConditions: () => void;
+  onApplyLiveConditions: (stationId: string) => void;
+  onRefreshLive?: () => void;
   onJumpLocation: (loc: KeyLocation) => void;
+  onToggle4ZoneRain: () => void;
+  onToggleDrawBarrier: (crestRiseM: number, culvertAlpha: number) => void;
+  onAddTemplateBarrier: (barrier: CustomBarrierSpec) => void;
+  onRemoveBarrier: (idx: number) => void;
+  onClearBarriers: () => void;
   onChangeParams: (next: {
     dischargeRate?: number;
     rainfall24h?: number;
@@ -64,7 +88,6 @@ interface Props {
     retrofitDesignId?: string | null;
   }) => void;
   onChangeOverlay: (mode: OverlayMode) => void;
-  onChangeBasemap: (mode: BasemapMode) => void;
   onChangeOpacity: (v: number) => void;
   onToggleCheckpoints: () => void;
   onToggleCulverts: () => void;
@@ -72,32 +95,25 @@ interface Props {
   onToggleIncidents: () => void;
 }
 
-const CULVERT_STEPS = [
-  { alpha: 0.02, label: "2% Tắc rác" },
-  { alpha: 0.04, label: "4%" },
-  { alpha: 0.06, label: "6% Chuẩn" },
-  { alpha: 0.12, label: "12%" },
-  { alpha: 0.20, label: "20%" },
-  { alpha: 0.30, label: "30% Thoát" },
-];
-
-const PARETO_QUICK = [
-  { id: null, label: "Hiện trạng" },
-  { id: "P-02", label: "P-02 (-27%)" },
-  { id: "P-03", label: "P-03 (Cân bằng)" },
-  { id: "P-04", label: "P-04 (-46%)" },
-  { id: "P-07", label: "P-07 (Tối đa)" },
-];
+const GROUP_ICONS: Record<FloatingControlGroup, typeof Waves> = {
+  scenario: Waves,
+  infra: Wrench,
+  layers: Layers,
+};
 
 export function ScenarioControlPanel({
+  uiLang,
+  activeGroup,
   presets,
   sarOverlays,
   hotspot30mMeta,
   keyLocations,
   liveConditions,
+  fieldCalibration,
   activePresetId,
   dischargeRate,
   rainfall24h,
+  rainfallReferenceName,
   tideLevel,
   infraState,
   compareBaseline,
@@ -105,309 +121,350 @@ export function ScenarioControlPanel({
   culvertAlpha,
   retrofitDesignId,
   lsgAvailable,
+  crossSectionLat = 13.0,
+  inferenceTimeMs,
+  use4ZoneRain,
+  customBarriers,
+  customBarrierSummary,
+  drawingBarrierMode,
+  barrierDraftStart,
   overlayMode,
-  basemapMode,
   overlayOpacity,
   showCheckpoints,
   showCulverts,
   showRoadStatus,
   showIncidents,
+  onClose,
+  onOpenHistory,
   onSelectPreset,
   onApplyLiveConditions,
+  onRefreshLive,
   onJumpLocation,
+  onToggle4ZoneRain,
+  onToggleDrawBarrier,
+  onAddTemplateBarrier,
+  onRemoveBarrier,
+  onClearBarriers,
   onChangeParams,
   onChangeOverlay,
-  onChangeBasemap,
   onChangeOpacity,
   onToggleCheckpoints,
   onToggleCulverts,
   onToggleRoadStatus,
   onToggleIncidents,
 }: Props) {
-  const [mobileOpen, setMobileOpen] = useState(true);
+  const [selectedWeatherStationId, setSelectedWeatherStationId] = useState("Hoa_Thinh");
+  const [draftCrestRiseM, setDraftCrestRiseM] = useState<number>(2.5);
+  const [draftCulvertAlpha, setDraftCulvertAlpha] = useState<number>(0.05);
+
+  if (!activeGroup) return null;
+
+  const t = UI_TEXT[uiLang].panel;
+  const locale = uiLang === "en" ? "en-US" : "vi-VN";
+  const selectedWeatherStation = liveConditions?.stations.find((station) => station.id === selectedWeatherStationId);
+  const activePreset = presets.find((item) => item.id === activePresetId);
+  const HeaderIcon = GROUP_ICONS[activeGroup];
+  const paretoQuick = [
+    { id: null, label: t.paretoCurrent },
+    { id: "P-02", label: "P-02" },
+    { id: "P-03", label: t.paretoP03 },
+    { id: "P-04", label: "P-04" },
+    { id: "P-07", label: "P-07" },
+  ];
 
   return (
-    <aside className="no-print flex w-full shrink-0 flex-col border-b border-slate-800 bg-slate-900/90 lg:h-full lg:w-[355px] lg:border-b-0 lg:border-r">
-      <button
-        type="button"
-        onClick={() => setMobileOpen((v) => !v)}
-        className="flex items-center justify-between border-b border-slate-800 bg-slate-900 px-3.5 py-2 text-xs font-semibold text-sky-300 lg:hidden"
-      >
-        <span>Bảng Điều Khiển Kịch Bản &amp; Lớp Bản Đồ</span>
-        {mobileOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-      </button>
-
-      <div className={`${mobileOpen ? "flex" : "hidden"} max-h-[42vh] flex-col gap-3.5 overflow-y-auto p-3.5 lg:flex lg:max-h-none lg:flex-1`}>
-        {/* Location Jumper */}
-        {keyLocations.length > 0 && (
-          <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5">
-            <label className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-sky-300">
-              <Compass className="h-3.5 w-3.5" />
-              <span>Di chuyển nhanh Địa danh / Điểm nóng</span>
-            </label>
-            <select
-              defaultValue=""
-              onChange={(e) => {
-                const loc = keyLocations.find((l) => l.id === e.target.value);
-                if (loc) onJumpLocation(loc);
-              }}
-              className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-100 focus:border-sky-400 focus:outline-none"
-            >
-              <option value="" disabled>
-                -- Chọn vùng / trạm / điểm khảo sát --
-              </option>
-              {keyLocations.map((loc) => (
-                <option key={loc.id} value={loc.id}>
-                  {loc.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-
-        {/* Live Hydro-Meteo Quick Load */}
-        {liveConditions && (
-          <div className="rounded-lg border border-cyan-500/30 bg-cyan-950/20 p-2.5">
-            <div className="flex items-center justify-between gap-2 text-[11px]">
-              <span className="flex items-center gap-1.5 font-semibold text-cyan-300">
-                <Radio className="h-3.5 w-3.5" />
-                {liveConditions.source_mode === "live_open_meteo" ? "Quan trắc Thực tế" : "Mức nền Thực địa"}
-              </span>
-              <span className="text-[10px] text-slate-400 tabular-nums">
-                GloFAS: {liveConditions.glofas_cung_son_m3s.toFixed(0)} m³/s
-              </span>
-            </div>
-            <div className="mt-1 grid grid-cols-2 gap-1 text-[10px] text-slate-300">
-              <div>Mưa Hòa Thịnh: <b>{liveConditions.suggested_inputs.rainfall_24h} mm</b></div>
-              <div>Gợi ý xả: <b>{liveConditions.suggested_inputs.discharge_rate.toLocaleString("vi-VN")} m³/s</b></div>
-            </div>
-            <button
-              type="button"
-              onClick={onApplyLiveConditions}
-              className="mt-2 w-full rounded bg-cyan-500/20 px-2 py-1 text-[11px] font-semibold text-cyan-200 ring-1 ring-cyan-500/40 transition hover:bg-cyan-500/30"
-            >
-              Nạp Điều kiện Thực tế Hiện tại vào Mô hình
-            </button>
-          </div>
-        )}
-
-        {/* Section 1: Historical & Design Presets */}
-        <div>
-          <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-sky-300">
-            <Waves className="h-3.5 w-3.5" />
-            <span>Kịch bản Lịch sử &amp; Thiết kế</span>
-          </div>
-          <div className="grid gap-1.5">
-            {presets.map((p) => {
-              const active = activePresetId === p.id;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => onSelectPreset(p)}
-                  className={`rounded-lg border p-2 text-left transition ${
-                    active
-                      ? "border-sky-400/70 bg-sky-500/15 shadow-sm shadow-sky-500/10"
-                      : "border-slate-800 bg-slate-950/70 hover:border-slate-700 hover:bg-slate-800/60"
-                  }`}
+    <aside className="scenario-panel no-print" aria-label={t.groups[activeGroup]}>
+      <div className="panel-heading">
+        <HeaderIcon aria-hidden="true" />
+        <h2>{t.groups[activeGroup]}</h2>
+        <button type="button" onClick={onClose} title={t.closeTitle} aria-label={t.closeAria} className="tool-btn">
+          <X />
+        </button>
+      </div>
+      <div key={activeGroup} className="panel-body">
+        {activeGroup === "scenario" && (
+          <>
+            {/* Always visible: Preset Scenarios */}
+            <div>
+              <label htmlFor="scenario-preset" className="mb-2 block font-medium">{t.presetsLabel(presets.length)}</label>
+              <div className="preset-picker">
+                <span aria-hidden="true">{activePreset?.name ?? t.presetsPlaceholder}</span>
+                <ChevronDown className="size-4 text-[var(--muted)]" aria-hidden="true" />
+                <select
+                  id="scenario-preset"
+                  value={activePresetId ?? ""}
+                  onChange={(e) => {
+                    const p = presets.find((item) => item.id === e.target.value);
+                    if (p) onSelectPreset(p);
+                  }}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-slate-100">{p.name}</span>
-                    <span
-                      className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold ${
-                        p.id === "nov2025_superflood"
-                          ? "bg-rose-500/20 text-rose-300"
-                          : "bg-slate-800 text-slate-300"
-                      }`}
-                    >
-                      {p.badge}
-                    </span>
-                  </div>
-                  <p className="mt-0.5 text-[10px] leading-snug text-slate-400">{p.subtitle}</p>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Section 2: Real-Time Sliders */}
-        <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3">
-          <div className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-amber-300">
-            <Sliders className="h-3.5 w-3.5" />
-            <span>Điều khiển Thủy văn – Triều cường</span>
-          </div>
-
-          <SliderField
-            label="Lưu lượng xả Sông Ba Hạ (Q)"
-            valueText={`${dischargeRate.toLocaleString("vi-VN")} m³/s`}
-            min={1000}
-            max={17000}
-            step={100}
-            value={dischargeRate}
-            accent="accent-sky-400"
-            onChange={(v) => onChangeParams({ dischargeRate: v })}
-          />
-          <SliderField
-            label="Mưa nội đồng tích lũy 24h (R)"
-            valueText={`${rainfall24h.toFixed(0)} mm`}
-            min={0}
-            max={500}
-            step={10}
-            value={rainfall24h}
-            accent="accent-cyan-400"
-            onChange={(v) => onChangeParams({ rainfall24h: v })}
-          />
-          <SliderField
-            label="Mực nước triều Đà Diễn (H_triều)"
-            valueText={`${tideLevel.toFixed(1)} m`}
-            min={0.5}
-            max={2.5}
-            step={0.1}
-            value={tideLevel}
-            accent="accent-indigo-400"
-            onChange={(v) => onChangeParams({ tideLevel: v })}
-          />
-        </div>
-
-        {/* Section 3: Engine Mode + 3-State Infrastructure + Culvert Engineering */}
-        <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3">
-          <div className="mb-2 flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-violet-300">
-            <span className="flex items-center gap-1.5">
-              <Cpu className="h-3.5 w-3.5" />
-              Động cơ AI Suy luận
-            </span>
-          </div>
-          <div className="mb-3 grid grid-cols-2 gap-1.5">
-            <button
-              type="button"
-              onClick={() => onChangeParams({ engineMode: "fast_lgbm", culvertAlpha: 0.06, retrofitDesignId: null })}
-              className={`rounded-md border px-2 py-1.5 text-left transition ${
-                engineMode === "fast_lgbm"
-                  ? "border-violet-400 bg-violet-500/20 text-white"
-                  : "border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200"
-              }`}
-            >
-              <div className="text-[11px] font-bold">⚡ AI Nhanh</div>
-              <div className="text-[9px]">Pure LightGBM (~50ms)</div>
-            </button>
-            <button
-              type="button"
-              disabled={!lsgAvailable}
-              onClick={() => onChangeParams({ engineMode: "lsg_hybrid" })}
-              className={`rounded-md border px-2 py-1.5 text-left transition disabled:opacity-40 ${
-                engineMode === "lsg_hybrid"
-                  ? "border-violet-400 bg-violet-500/20 text-white"
-                  : "border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200"
-              }`}
-            >
-              <div className="text-[11px] font-bold">🌊 Lai Vật lý LSG</div>
-              <div className="text-[9px]">2D 600m + Dư 150m</div>
-            </button>
-          </div>
-
-          <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-rose-300">
-            <CloudRain className="h-3.5 w-3.5" />
-            <span>Trạng thái Hạ tầng 3 Cấp</span>
-          </div>
-          <div className="grid grid-cols-3 gap-1">
-            {(
-              [
-                { id: "S0", title: "S0: 1993", desc: "Tự nhiên" },
-                { id: "S1", title: "S1: 2021", desc: "Chỉ QL.1A" },
-                { id: "S2", title: "S2: 2025", desc: "QL1A+CT01" },
-              ] as const
-            ).map((st) => (
-              <button
-                key={st.id}
-                type="button"
-                onClick={() => onChangeParams({ infraState: st.id })}
-                className={`rounded-md border px-2 py-1.5 text-center transition ${
-                  infraState === st.id
-                    ? "border-rose-400 bg-rose-500/20 text-white"
-                    : "border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                <div className="text-[11px] font-bold">{st.title}</div>
-                <div className="text-[9px]">{st.desc}</div>
-              </button>
-            ))}
-          </div>
-
-          <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px]">
-            <span className="text-slate-400">Đối chứng ΔH so với:</span>
-            <div className="flex rounded-md border border-slate-800 bg-slate-900 p-0.5">
-              <button
-                type="button"
-                onClick={() => onChangeParams({ compareBaseline: "S1" })}
-                className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
-                  compareBaseline === "S1" ? "bg-amber-500/25 text-amber-200" : "text-slate-400"
-                }`}
-              >
-                S1 (Riêng CT.01)
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeParams({ compareBaseline: "S0" })}
-                className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
-                  compareBaseline === "S0" ? "bg-amber-500/25 text-amber-200" : "text-slate-400"
-                }`}
-              >
-                S0 (Tổng hạ tầng)
-              </button>
+                  <option value="" disabled>{t.presetsPlaceholder}</option>
+                  {presets.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      [{p.badge}] {p.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {activePreset && (
+                <p className="mt-2 text-xs leading-relaxed text-[var(--muted)]">{activePreset.subtitle}</p>
+              )}
             </div>
-          </div>
 
-          {infraState === "S2" && lsgAvailable && (
-            <div className="mt-3 border-t border-slate-800 pt-2.5">
-              <div className="mb-1.5 flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-amber-300">
-                <Wrench className="h-3.5 w-3.5" />
-                <span>Khẩu độ Cống &amp; Tắc rác (Gap A / E)</span>
-              </div>
-              <div className="grid grid-cols-3 gap-1">
-                {CULVERT_STEPS.map((c) => {
-                  const active = Math.abs(culvertAlpha - c.alpha) < 0.005 && !retrofitDesignId;
-                  return (
+            {/* Always visible: 3 Core Hydrology Sliders */}
+            <div className="hydro-fields">
+              <SliderField
+                label={t.qLabel}
+                description={uiLang === "vi" ? "Ba Hạ + Sông Hinh" : "Ba Ha + Song Hinh"}
+                valueText={`${dischargeRate.toLocaleString(locale)} m³/s`}
+                min={0}
+                max={20000}
+                step={100}
+                value={dischargeRate}
+                accent="accent-sky-600 dark:accent-sky-400"
+                minHint="0 m³/s"
+                maxHint={t.qMaxHint}
+                onChange={(v) => onChangeParams({ dischargeRate: v })}
+              />
+              <SliderField
+                label={t.rLabel}
+                description={uiLang === "vi" ? "Mốc lũ 2021 · 320 mm" : "2021 flood · 320 mm"}
+                valueText={`${rainfall24h.toFixed(0)} mm`}
+                min={0}
+                max={500}
+                step={10}
+                value={rainfall24h}
+                accent="accent-sky-600 dark:accent-sky-400"
+                minHint="0 mm"
+                maxHint={t.rMaxHint}
+                onChange={(v) => onChangeParams({ rainfall24h: v })}
+              />
+              <p className="mt-1 text-xs text-[var(--muted)]">
+                {t.rainSource} {rainfallReferenceName}
+              </p>
+              <SliderField
+                label={t.tideLabel}
+                valueText={`+${tideLevel.toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} m`}
+                min={0.5}
+                max={2.5}
+                step={0.1}
+                value={tideLevel}
+                accent="accent-sky-600 dark:accent-sky-400"
+                minHint={t.tideMinHint}
+                maxHint={t.tideMaxHint}
+                onChange={(v) => onChangeParams({ tideLevel: v })}
+              />
+            </div>
+
+            {/* Accordion 1: Live Hydro-Meteo Forecast */}
+            {liveConditions && (
+              <AccordionSection
+                title={t.liveTitle}
+                badge={
+                  liveConditions.source_mode === "live_open_meteo"
+                    ? `${liveConditions.glofas_cung_son_m3s.toFixed(0)} m³/s`
+                    : UI_TEXT[uiLang].header.fallback
+                }
+              >
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="flex items-center gap-1.5 font-medium text-zinc-800 dark:text-[#ededef]">
+                    <Radio className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                    {liveConditions.source_mode === "live_open_meteo" ? t.liveModel : t.liveHistorical}
+                  </span>
+                  {onRefreshLive && (
                     <button
-                      key={c.alpha}
                       type="button"
-                      onClick={() =>
-                        onChangeParams({
-                          engineMode: c.alpha === 0.06 ? engineMode : "lsg_hybrid",
-                          culvertAlpha: c.alpha,
-                          retrofitDesignId: null,
-                        })
-                      }
-                      className={`rounded border px-1.5 py-1 text-[10px] font-medium transition ${
-                        active
-                          ? "border-amber-400 bg-amber-500/20 text-amber-200"
-                          : "border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200"
-                      }`}
+                      onClick={onRefreshLive}
+                      title={t.refresh}
+                      className="inline-flex items-center gap-1 rounded border border-zinc-200 bg-white px-2 py-0.5 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:border-white/[0.08] dark:bg-[#14161a] dark:text-[#a1a5b0] dark:hover:bg-[#232730]"
                     >
-                      {c.label}
+                      <RefreshCw className="h-3 w-3" />
+                      {t.refresh}
                     </button>
-                  );
-                })}
-              </div>
+                  )}
+                </div>
 
-              <div className="mt-2 text-[10px] text-slate-400">Phương án Mở rộng Pareto CT.01:</div>
-              <div className="mt-1 flex flex-wrap gap-1">
-                {PARETO_QUICK.map((p) => {
-                  const active = retrofitDesignId === p.id;
+                <div className="mt-2 space-y-1 text-xs text-zinc-700 dark:text-[#a1a5b0]">
+                  {liveConditions.stations.map((station) => (
+                    <div
+                      key={station.id}
+                      className="flex items-center justify-between gap-2 rounded bg-white/80 px-2 py-1 dark:bg-[#14161a]/80"
+                    >
+                      <span>{station.name}</span>
+                      <span className="shrink-0 text-right font-mono tabular-nums">
+                        {t.rainPastNext(station.rain_last_24h_mm, station.rain_next_24h_mm)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="mt-2 text-xs text-zinc-700 dark:text-[#a1a5b0]">
+                  {t.suggestedQ}{" "}
+                  <span className="font-mono font-medium text-zinc-900 dark:text-[#ededef]">
+                    {liveConditions.suggested_inputs?.discharge_rate.toLocaleString(locale) ?? "—"} m³/s
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-zinc-500 dark:text-[#a5afbc]">{liveConditions.source_note}</p>
+                {liveConditions.valid_at && (
+                  <p className="text-xs text-zinc-500 dark:text-[#a5afbc]">
+                    {t.validAt} {new Date(liveConditions.valid_at).toLocaleString(locale)}
+                  </p>
+                )}
+
+                <label className="mt-2 block text-xs font-medium text-zinc-700 dark:text-[#a1a5b0]">
+                  {t.weatherStationLabel}
+                  <select
+                    aria-label={t.weatherStationAria}
+                    value={selectedWeatherStationId}
+                    onChange={(event) => setSelectedWeatherStationId(event.target.value)}
+                    className="mt-1 w-full rounded-md border border-zinc-300 bg-white px-2 py-1 text-xs dark:border-white/[0.08] dark:bg-[#0f1114]"
+                  >
+                    {liveConditions.stations.map((station) => (
+                      <option key={station.id} value={station.id}>
+                        {station.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <button
+                  type="button"
+                  disabled={!liveConditions.suggested_inputs || liveConditions.is_stale || !selectedWeatherStation}
+                  onClick={() => onApplyLiveConditions(selectedWeatherStationId)}
+                  className="mt-2 w-full rounded-md border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-900 transition-colors hover:bg-zinc-100 disabled:opacity-50 dark:border-white/[0.08] dark:bg-[#232730] dark:text-[#ededef] dark:hover:bg-[#2c313c]"
+                >
+                  {t.applyLiveBtn}
+                </button>
+              </AccordionSection>
+            )}
+
+            {/* Accordion 2: 4-Zone IDW Rain */}
+            <AccordionSection title={t.idwTitle} badge={use4ZoneRain ? t.idwActiveBadge : undefined}>
+              <label className="flex cursor-pointer items-center justify-between gap-2 text-xs">
+                <span className="font-medium text-zinc-800 dark:text-[#ededef]">
+                  {t.idwToggle}
+                </span>
+                <input
+                  type="checkbox"
+                  checked={use4ZoneRain}
+                  onChange={onToggle4ZoneRain}
+                  className="h-3.5 w-3.5 rounded accent-sky-600"
+                />
+              </label>
+              <p className="mt-1.5 text-xs leading-snug text-zinc-500 dark:text-[#a1a5b0]">
+                {t.idwDesc}
+              </p>
+              {use4ZoneRain && liveConditions?.downstream_rain_4zones_next24h_mm && (
+                <div className="mt-1.5 font-mono text-xs text-sky-700 dark:text-sky-300">
+                  Open-Meteo 24h: [{liveConditions.downstream_rain_4zones_next24h_mm.map((v) => v.toFixed(1)).join(", ")}] mm
+                </div>
+              )}
+            </AccordionSection>
+
+            {/* Accordion 3: Key Locations & Daily Flood History */}
+            <AccordionSection title={t.locationsHistoryTitle}>
+              {keyLocations.length > 0 && (
+                <div>
+                  <label className="mb-1 flex items-center gap-1.5 text-xs font-medium text-zinc-600 dark:text-[#a1a5b0]">
+                    <Compass className="h-3.5 w-3.5 text-zinc-500 dark:text-[#a5afbc]" />
+                    <span>{t.jumpLocationLabel}</span>
+                  </label>
+                  <select
+                    aria-label={t.jumpLocationLabel}
+                    value=""
+                    onChange={(e) => {
+                      const loc = keyLocations.find((l) => l.id === e.target.value);
+                      if (loc) onJumpLocation(loc);
+                    }}
+                    className="w-full cursor-pointer rounded-md border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-900 focus:border-sky-500 focus:outline-none dark:border-white/[0.08] dark:bg-[#0f1114] dark:text-[#ededef]"
+                  >
+                    <option value="" disabled>
+                      {t.jumpLocationPlaceholder}
+                    </option>
+                    {keyLocations.map((loc) => (
+                      <option key={loc.id} value={loc.id}>
+                        {loc.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={onOpenHistory}
+                className={`${keyLocations.length > 0 ? "mt-2.5 " : ""}flex w-full items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-800 transition-colors hover:bg-zinc-100 dark:border-white/[0.08] dark:bg-[#232730] dark:text-[#ededef] dark:hover:bg-[#2c313c]`}
+              >
+                <Calendar className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                <span>{t.openHistoryBtn}</span>
+              </button>
+            </AccordionSection>
+          </>
+        )}
+
+        {activeGroup === "infra" && (
+          <>
+            {/* Always visible: 3-State Infrastructure Toggle */}
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-[#a1a5b0]">
+                {t.infraTimelineLabel}
+              </label>
+              <div className="grid grid-cols-3 gap-1 rounded-lg border border-zinc-200/90 bg-zinc-100/80 p-0.5 font-mono text-xs dark:border-white/[0.08] dark:bg-[#0f1114]/80">
+                {(
+                  [
+                    { id: "S0", label: "S0 · 1993" },
+                    { id: "S1", label: "S1 · 2021" },
+                    { id: "S2", label: "S2 · 2025" },
+                  ] as const
+                ).map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    aria-pressed={infraState === st.id}
+                    onClick={() => onChangeParams({ infraState: st.id })}
+                    className={`rounded-md py-1.5 text-center font-medium transition-colors ${
+                      infraState === st.id
+                        ? "border border-sky-500/40 bg-sky-50 text-sky-800 dark:border-sky-400/40 dark:bg-sky-500/15 dark:text-sky-200"
+                        : "text-zinc-600 hover:text-zinc-900 dark:text-[#a5afbc] dark:hover:text-[#ededef]"
+                    }`}
+                  >
+                    {st.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Always visible: Pareto CT.01 Quick Pills */}
+            <div>
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-xs font-medium text-zinc-800 dark:text-[#ededef]">
+                  {t.paretoTitle}
+                </span>
+                <span className="font-mono text-xs text-zinc-500 dark:text-[#a5afbc]">Pareto 150 m</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {paretoQuick.map((p) => {
+                  const active =
+                    p.id === null
+                      ? retrofitDesignId === null && infraState === "S2"
+                      : retrofitDesignId === p.id && infraState === "S2";
                   return (
                     <button
                       key={p.label}
                       type="button"
+                      disabled={!lsgAvailable && p.id !== null}
                       onClick={() =>
                         onChangeParams({
+                          infraState: "S2",
                           engineMode: p.id ? "lsg_hybrid" : engineMode,
                           culvertAlpha: 0.06,
                           retrofitDesignId: p.id,
                         })
                       }
-                      className={`rounded border px-2 py-0.5 text-[10px] font-semibold transition ${
+                      className={`rounded-md border px-2 py-1 text-xs font-medium transition-colors disabled:opacity-40 ${
                         active
-                          ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
-                          : "border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200"
+                          ? "border-sky-500/60 bg-sky-50 text-sky-800 dark:border-sky-400/50 dark:bg-sky-500/15 dark:text-sky-200"
+                          : "border-zinc-200 bg-white text-zinc-600 hover:text-zinc-900 dark:border-white/[0.08] dark:bg-[#14161a] dark:text-[#a1a5b0] dark:hover:text-[#ededef]"
                       }`}
                     >
                       {p.label}
@@ -416,181 +473,548 @@ export function ScenarioControlPanel({
                 })}
               </div>
             </div>
-          )}
-        </div>
 
-        {/* Section 4: Raster Overlay & Satellite SAR Switcher */}
-        <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3">
-          <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-emerald-300">
-            <Layers className="h-3.5 w-3.5" />
-            <span>Lớp bản đồ Phân tích &amp; Vệ tinh SAR</span>
-          </div>
-          <div className="grid gap-1">
-            {[
-              { id: "depth" as const, label: "AI: Độ sâu ngập h(x,y) [m]" },
-              { id: "delta_h" as const, label: "AI: Độ dềnh nước ΔH(x,y) [m]" },
-              { id: "duration" as const, label: "AI: Thời gian ngâm lũ ≥0,3m [giờ]" },
-            ].map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => onChangeOverlay(item.id)}
-                className={`rounded-md border px-2.5 py-1.5 text-left text-[11px] font-medium transition ${
-                  overlayMode === item.id
-                    ? "border-emerald-400/70 bg-emerald-500/15 text-emerald-200"
-                    : "border-slate-800 bg-slate-900/70 text-slate-300 hover:bg-slate-800"
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
+            {/* Accordion 1: AI Engine & Baseline ΔH */}
+            <AccordionSection
+              title={t.engineBaselineTitle}
+              badge={engineMode === "lsg_hybrid" ? "LSG" : "LightGBM"}
+            >
+              <div>
+                <span className="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-[#a1a5b0]">
+                  {t.engineLabel}
+                </span>
+                <div className="grid grid-cols-2 gap-1 rounded-md border border-zinc-200 bg-white p-0.5 text-xs dark:border-white/[0.08] dark:bg-[#0f1114]">
+                  <button
+                    type="button"
+                    onClick={() => onChangeParams({ engineMode: "fast_lgbm", culvertAlpha: 0.06, retrofitDesignId: null })}
+                    className={`rounded px-2 py-1 text-center font-medium transition-colors ${
+                      engineMode === "fast_lgbm"
+                        ? "bg-zinc-900 text-white dark:bg-[#232730] dark:text-[#ededef]"
+                        : "text-zinc-600 hover:text-zinc-900 dark:text-[#a5afbc] dark:hover:text-[#ededef]"
+                    }`}
+                  >
+                    {t.engineFast}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!lsgAvailable}
+                    onClick={() => onChangeParams({ engineMode: "lsg_hybrid" })}
+                    className={`rounded px-2 py-1 text-center font-medium transition-colors disabled:opacity-40 ${
+                      engineMode === "lsg_hybrid"
+                        ? "bg-zinc-900 text-white dark:bg-[#232730] dark:text-[#ededef]"
+                        : "text-zinc-600 hover:text-zinc-900 dark:text-[#a5afbc] dark:hover:text-[#ededef]"
+                    }`}
+                  >
+                    {t.engineLsg}
+                  </button>
+                </div>
+              </div>
 
-            {hotspot30mMeta && (
-              <button
-                type="button"
-                onClick={() => onChangeOverlay("nested_30m_hotspot")}
-                className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-left text-[11px] font-medium transition ${
-                  overlayMode === "nested_30m_hotspot"
-                    ? "border-orange-400/70 bg-orange-500/15 text-orange-200"
-                    : "border-slate-800 bg-slate-900/70 text-orange-300/90 hover:bg-slate-800"
-                }`}
-              >
-                <Flame className="h-3.5 w-3.5 shrink-0" />
-                <span>{hotspot30mMeta.label}</span>
-              </button>
-            )}
+              <div className="mt-2.5">
+                <span className="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-[#a1a5b0]">
+                  {t.baselineLabel}
+                </span>
+                <div className="grid grid-cols-3 gap-0.5 rounded-md border border-zinc-200 bg-white p-0.5 dark:border-white/[0.08] dark:bg-[#0f1114]">
+                  <button
+                    type="button"
+                    onClick={() => onChangeParams({ compareBaseline: "S1" })}
+                    className={`rounded px-1.5 py-1 text-xs font-medium transition-colors ${
+                      compareBaseline === "S1"
+                        ? "bg-zinc-900 text-white dark:bg-[#232730] dark:text-[#ededef]"
+                        : "text-zinc-500 dark:text-[#a5afbc]"
+                    }`}
+                  >
+                    {t.baseS1}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeParams({ compareBaseline: "S0" })}
+                    className={`rounded px-1.5 py-1 text-xs font-medium transition-colors ${
+                      compareBaseline === "S0"
+                        ? "bg-zinc-900 text-white dark:bg-[#232730] dark:text-[#ededef]"
+                        : "text-zinc-500 dark:text-[#a5afbc]"
+                    }`}
+                  >
+                    {t.baseS0}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeParams({ compareBaseline: "S2" })}
+                    title={t.baseS2Title}
+                    className={`rounded px-1.5 py-1 text-xs font-medium transition-colors ${
+                      compareBaseline === "S2"
+                        ? "bg-fuchsia-700 text-white dark:bg-fuchsia-600 dark:text-white"
+                        : "text-zinc-500 dark:text-[#a5afbc]"
+                    }`}
+                  >
+                    {t.baseS2}
+                  </button>
+                </div>
+              </div>
+            </AccordionSection>
 
-            <div className="my-1 border-t border-slate-800" />
-            {sarOverlays.map((sar) => (
-              <button
-                key={sar.id}
-                type="button"
-                onClick={() => onChangeOverlay(sar.id)}
-                className={`rounded-md border px-2.5 py-1.5 text-left text-[11px] font-medium transition ${
-                  overlayMode === sar.id
-                    ? "border-cyan-400/70 bg-cyan-500/15 text-cyan-200"
-                    : "border-slate-800 bg-slate-900/70 text-slate-300 hover:bg-slate-800"
-                }`}
-              >
-                {sar.label}
-              </button>
-            ))}
-          </div>
+            {/* Accordion 2: Culvert Aperture & Field Calibration */}
+            <AccordionSection
+              title={t.culvertTitle}
+              badge={retrofitDesignId === "FIELD_VERIFIED" ? t.culvertFieldBadge : `α=${Math.round(culvertAlpha * 100)}%`}
+            >
+              {infraState === "S2" && lsgAvailable ? (
+                <>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {t.culvertSteps.map((c) => {
+                      const active = Math.abs(culvertAlpha - c.alpha) < 0.005 && !retrofitDesignId;
+                      return (
+                        <button
+                          key={c.alpha}
+                          type="button"
+                          onClick={() =>
+                            onChangeParams({
+                              engineMode: c.alpha === 0.06 ? engineMode : "lsg_hybrid",
+                              culvertAlpha: c.alpha,
+                              retrofitDesignId: null,
+                            })
+                          }
+                          className={`rounded-md border px-1.5 py-1.5 text-xs font-medium transition-colors ${
+                            active
+                              ? "border-sky-500/60 bg-sky-50 text-sky-800 dark:border-sky-400/50 dark:bg-sky-500/15 dark:text-sky-200"
+                              : "border-zinc-200 bg-white text-zinc-600 hover:text-zinc-900 dark:border-white/[0.08] dark:bg-[#0f1114] dark:text-[#a1a5b0] dark:hover:text-[#ededef]"
+                          }`}
+                        >
+                          {c.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!fieldCalibration || fieldCalibration.n_verified_surveys === 0}
+                    onClick={() =>
+                      onChangeParams({
+                        engineMode: "lsg_hybrid",
+                        retrofitDesignId: "FIELD_VERIFIED",
+                      })
+                    }
+                    className={`mt-2 w-full rounded-md border px-2.5 py-1.5 text-left text-xs font-medium transition-colors disabled:opacity-50 ${
+                      retrofitDesignId === "FIELD_VERIFIED"
+                        ? "border-sky-500/60 bg-sky-50 text-sky-900 dark:border-sky-400/50 dark:bg-sky-500/15 dark:text-sky-200"
+                        : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100 dark:border-white/[0.08] dark:bg-[#0f1114] dark:text-[#a1a5b0]"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span>{t.fieldVerified}</span>
+                      <span className="font-mono text-xs">
+                        {fieldCalibration && fieldCalibration.n_verified_surveys > 0
+                          ? `${t.fieldPoints(fieldCalibration.n_verified_surveys)}${
+                              fieldCalibration.mae_m !== null ? ` · MAE ${fieldCalibration.mae_m.toFixed(2)} m` : ""
+                            }`
+                          : t.fieldPending}
+                      </span>
+                    </div>
+                    {fieldCalibration && fieldCalibration.n_verified_surveys > 0 && (
+                      <div className="mt-0.5 font-mono text-xs opacity-80">
+                        {t.fieldSegAlphas} [{fieldCalibration.seg_alphas.map((v) => `${(v * 100).toFixed(1)}%`).join(", ")}]
+                      </div>
+                    )}
+                  </button>
+                </>
+              ) : (
+                <div className="flex items-start gap-2 text-xs text-zinc-700 dark:text-[#a1a5b0]">
+                  <Info className="mt-0.5 h-4 w-4 shrink-0 text-zinc-500 dark:text-[#a5afbc]" />
+                  <div>
+                    <p className="leading-relaxed">
+                      {!lsgAvailable ? t.lsgUnavailable : t.switchS2Hint}
+                    </p>
+                    {lsgAvailable && infraState !== "S2" && (
+                      <button
+                        type="button"
+                        onClick={() => onChangeParams({ infraState: "S2", engineMode: "lsg_hybrid" })}
+                        className="mt-2 rounded-md bg-sky-600 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-sky-500 dark:bg-sky-500 dark:text-zinc-950"
+                      >
+                        {t.switchS2Btn}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </AccordionSection>
 
-          <div className="mt-3">
-            <div className="mb-1 flex justify-between text-[10px] text-slate-400">
-              <span>Độ mờ lớp ngập</span>
-              <span className="tabular-nums">{Math.round(overlayOpacity * 100)}%</span>
-            </div>
-            <input
-              type="range"
-              min={0.2}
-              max={1.0}
-              step={0.05}
-              value={overlayOpacity}
-              onChange={(e) => onChangeOpacity(Number(e.target.value))}
-              className="w-full accent-emerald-400"
-            />
-          </div>
+            {/* Accordion 3: Custom New Construction Sandbox */}
+            <AccordionSection
+              title={t.sandboxTitle}
+              badge={customBarriers.length > 0 ? t.sandboxRoutes(customBarriers.length) : undefined}
+            >
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="flex items-center gap-1.5 text-xs font-medium text-zinc-800 dark:text-[#ededef]">
+                  <MapPin className="h-3.5 w-3.5 text-fuchsia-600 dark:text-fuchsia-400" />
+                  {t.sandboxSub}
+                </span>
+                {customBarriers.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={onClearBarriers}
+                    className="inline-flex items-center gap-1 rounded border border-rose-300 bg-white px-1.5 py-0.5 text-xs font-medium text-rose-700 hover:bg-rose-50 dark:border-rose-500/35 dark:bg-[#14161a] dark:text-rose-300"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    {t.clearAll(customBarriers.length)}
+                  </button>
+                )}
+              </div>
+              <p className="mt-1 text-xs leading-snug text-zinc-600 dark:text-[#a1a5b0]">
+                {t.sandboxDesc}
+              </p>
 
-          <div className="mt-2.5 flex items-center justify-between gap-2 text-[10px]">
-            <span className="flex items-center gap-1 text-slate-400">
-              <Eye className="h-3 w-3" /> Bản đồ nền:
-            </span>
-            <div className="flex gap-1">
-              {(
-                [
-                  { id: "dark", label: "Tối" },
-                  { id: "satellite", label: "Vệ tinh" },
-                  { id: "topo", label: "Địa hình" },
-                ] as const
-              ).map((bm) => (
+              <div className="mt-2 space-y-2">
+                <div>
+                  <div className="flex justify-between text-xs text-zinc-700 dark:text-zinc-300">
+                    <span>{t.crestRise}</span>
+                    <span className="font-mono font-semibold">+{draftCrestRiseM.toFixed(1)} m</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.5}
+                    max={6.0}
+                    step={0.5}
+                    aria-label={t.crestRise}
+                    value={draftCrestRiseM}
+                    onChange={(e) => setDraftCrestRiseM(Number(e.target.value))}
+                    className="mt-1 h-1.5 w-full cursor-pointer accent-fuchsia-600 dark:accent-fuchsia-400"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between text-xs text-zinc-700 dark:text-zinc-300">
+                    <span>{t.barrierAlpha}</span>
+                    <span className="font-mono font-semibold">{Math.round(draftCulvertAlpha * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.01}
+                    max={0.4}
+                    step={0.01}
+                    aria-label={t.barrierAlpha}
+                    value={draftCulvertAlpha}
+                    onChange={(e) => setDraftCulvertAlpha(Number(e.target.value))}
+                    className="mt-1 h-1.5 w-full cursor-pointer accent-fuchsia-600 dark:accent-fuchsia-400"
+                  />
+                </div>
+              </div>
+
+              <div className="mt-2.5 grid grid-cols-1 gap-1.5">
                 <button
-                  key={bm.id}
                   type="button"
-                  onClick={() => onChangeBasemap(bm.id)}
-                  className={`rounded px-2 py-0.5 font-medium ${
-                    basemapMode === bm.id ? "bg-sky-500 text-slate-950" : "bg-slate-800 text-slate-300"
+                  onClick={() => onToggleDrawBarrier(draftCrestRiseM, draftCulvertAlpha)}
+                  className={`flex items-center justify-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                    drawingBarrierMode
+                      ? "border-fuchsia-500 bg-fuchsia-600 text-white hover:bg-fuchsia-500"
+                      : "border-fuchsia-300 bg-white text-fuchsia-800 hover:bg-fuchsia-50 dark:border-fuchsia-500/40 dark:bg-[#14161a] dark:text-fuchsia-200 dark:hover:bg-fuchsia-950/40"
                   }`}
                 >
-                  {bm.label}
+                  <Plus className="h-3.5 w-3.5" />
+                  {drawingBarrierMode
+                    ? barrierDraftStart
+                      ? t.drawWaitEnd
+                      : t.drawWaitStart
+                    : t.drawStart}
                 </button>
-              ))}
-            </div>
-          </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onAddTemplateBarrier({
+                      name: t.templateBarrierName,
+                      lat_start: 12.982,
+                      lon_start: 109.185,
+                      lat_end: 12.995,
+                      lon_end: 109.255,
+                      crest_rise_m: draftCrestRiseM,
+                      culvert_alpha: draftCulvertAlpha,
+                    })
+                  }
+                  className="rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-100 dark:border-white/[0.08] dark:bg-[#14161a] dark:text-zinc-200 dark:hover:bg-[#232730]"
+                >
+                  {t.templateBarrierBtn}
+                </button>
+              </div>
 
-          <div className="mt-2.5 grid grid-cols-2 gap-1.5 pt-1 text-[10px]">
-            <label className="flex cursor-pointer items-center gap-1.5 text-slate-300">
-              <input
-                type="checkbox"
-                checked={showCheckpoints}
-                onChange={onToggleCheckpoints}
-                className="accent-amber-400"
-              />
-              <MapPin className="h-3 w-3 text-amber-400" />
-              12 Điểm GPS HWM
-            </label>
-            <label className="flex cursor-pointer items-center gap-1.5 text-slate-300">
-              <input
-                type="checkbox"
-                checked={showRoadStatus}
-                onChange={onToggleRoadStatus}
-                className="accent-rose-400"
-              />
-              Cảnh báo Cắt đường
-            </label>
-            <label className="flex cursor-pointer items-center gap-1.5 text-slate-300">
-              <input
-                type="checkbox"
-                checked={showCulverts}
-                onChange={onToggleCulverts}
-                className="accent-cyan-400"
-              />
-              561 Cầu &amp; Cống OSM
-            </label>
-            <label className="flex cursor-pointer items-center gap-1.5 text-slate-300">
-              <input
-                type="checkbox"
-                checked={showIncidents}
-                onChange={onToggleIncidents}
-                className="accent-fuchsia-400"
-              />
-              Sự cố Hiện trường
-            </label>
-          </div>
-        </div>
+              {customBarriers.length > 0 && (
+                <div className="mt-2 space-y-1">
+                  {customBarriers.map((b, idx) => (
+                    <div
+                      key={`${b.name}-${idx}`}
+                      className="flex items-center justify-between gap-2 rounded border border-fuchsia-200/80 bg-white px-2 py-1 text-xs dark:border-fuchsia-500/25 dark:bg-[#14161a]"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate font-medium text-zinc-900 dark:text-[#ededef]">{b.name}</div>
+                        <div className="font-mono text-xs text-zinc-500 dark:text-[#a1a5b0]">
+                          +{b.crest_rise_m.toFixed(1)}m · α={Math.round(b.culvert_alpha * 100)}%
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onRemoveBarrier(idx)}
+                        title={t.removeBarrierTitle}
+                        className="shrink-0 rounded p-1 text-zinc-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/30 dark:hover:text-rose-300"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {customBarrierSummary && (
+                <div className="mt-2 rounded-md border border-fuchsia-300/80 bg-white p-2 text-xs dark:border-fuchsia-500/35 dark:bg-[#14161a]">
+                  <div className="font-semibold text-fuchsia-800 dark:text-fuchsia-300">
+                    {t.barrierImpactTitle(customBarrierSummary.barrier_count, customBarrierSummary.total_length_km.toFixed(2))}
+                  </div>
+                  <div className="mt-1 grid grid-cols-2 gap-1 font-mono text-xs text-zinc-700 dark:text-zinc-300">
+                    <span>{t.barrierCells} {customBarrierSummary.rasterized_600m_cells}</span>
+                    <span>{t.barrierArea} {customBarrierSummary.affected_area_km2.toFixed(2)} km²</span>
+                    <span>P95 ΔH: +{customBarrierSummary.p95_delta_h_m.toFixed(2)} m</span>
+                    <span className="font-semibold text-rose-700 dark:text-rose-300">
+                      Max ΔH: +{customBarrierSummary.max_delta_h_m.toFixed(2)} m
+                    </span>
+                  </div>
+                </div>
+              )}
+            </AccordionSection>
+          </>
+        )}
+
+        {activeGroup === "layers" && (
+          <>
+            {/* Always visible: AI Flood Overlays + 30m Hotspot */}
+            <div>
+              <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-zinc-800 dark:text-[#ededef]">
+                <Layers className="h-3.5 w-3.5 text-zinc-500 dark:text-[#a5afbc]" />
+                <span>{t.aiOverlaysTitle}</span>
+              </div>
+              <div className="grid gap-1">
+                {[
+                  { id: "depth" as const, label: t.overlayDepth },
+                  { id: "delta_h" as const, label: t.overlayDeltaH },
+                  { id: "duration" as const, label: t.overlayDuration },
+                ].map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-pressed={overlayMode === item.id}
+                    onClick={() => onChangeOverlay(item.id)}
+                    className={`rounded-md border px-2.5 py-1.5 text-left text-xs font-medium transition-colors ${
+                      overlayMode === item.id
+                        ? "border-sky-500/60 bg-sky-50 text-sky-900 dark:border-sky-400/50 dark:bg-sky-500/15 dark:text-sky-200"
+                        : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100 dark:border-white/[0.08] dark:bg-[#0f1114] dark:text-[#a1a5b0] dark:hover:bg-[#232730]"
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+
+                {hotspot30mMeta && (
+                  <button
+                    type="button"
+                    aria-pressed={overlayMode === "nested_30m_hotspot"}
+                    onClick={() => onChangeOverlay("nested_30m_hotspot")}
+                    className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-left text-xs font-medium transition-colors ${
+                      overlayMode === "nested_30m_hotspot"
+                        ? "border-sky-500/60 bg-sky-50 text-sky-900 dark:border-sky-400/50 dark:bg-sky-500/15 dark:text-sky-200"
+                        : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100 dark:border-white/[0.08] dark:bg-[#0f1114] dark:text-[#a1a5b0] dark:hover:bg-[#232730]"
+                    }`}
+                  >
+                    <Flame className="h-3.5 w-3.5 shrink-0 text-zinc-500 dark:text-[#a5afbc]" />
+                    <span>{hotspot30mMeta.label}</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Opacity */}
+              <div className="mt-3">
+                <div className="mb-1 flex justify-between text-xs text-zinc-600 dark:text-[#a1a5b0]">
+                  <span>{t.opacityLabel}</span>
+                  <span className="font-mono font-medium tabular-nums">{Math.round(overlayOpacity * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0.2}
+                  max={1.0}
+                  step={0.05}
+                  aria-label={t.opacityLabel}
+                  aria-valuetext={`${Math.round(overlayOpacity * 100)}%`}
+                  style={{ "--fill": `${((overlayOpacity - 0.2) / 0.8) * 100}%` } as React.CSSProperties}
+                  value={overlayOpacity}
+                  onChange={(e) => onChangeOpacity(Number(e.target.value))}
+                  className="baha-range w-full"
+                />
+              </div>
+
+              {/* 4 Vector Overlays */}
+              <div className="mt-3 grid grid-cols-2 gap-2 border-t border-zinc-200 pt-3 text-xs dark:border-white/[0.08]">
+                <label className="flex cursor-pointer items-center gap-1.5 text-zinc-700 dark:text-[#a1a5b0]">
+                  <input
+                    type="checkbox"
+                    checked={showCheckpoints}
+                    onChange={onToggleCheckpoints}
+                    className="accent-sky-600 dark:accent-sky-400"
+                  />
+                  <MapPin className="h-3.5 w-3.5 text-zinc-500 dark:text-[#a5afbc]" />
+                  {t.layerCheckpoints}
+                </label>
+                <label className="flex cursor-pointer items-center gap-1.5 text-zinc-700 dark:text-[#a1a5b0]">
+                  <input
+                    type="checkbox"
+                    checked={showRoadStatus}
+                    onChange={onToggleRoadStatus}
+                    className="accent-sky-600 dark:accent-sky-400"
+                  />
+                  {t.layerRoads}
+                </label>
+                <label className="flex cursor-pointer items-center gap-1.5 text-zinc-700 dark:text-[#a1a5b0]">
+                  <input
+                    type="checkbox"
+                    checked={showCulverts}
+                    onChange={onToggleCulverts}
+                    className="accent-sky-600 dark:accent-sky-400"
+                  />
+                  {t.layerCulverts}
+                </label>
+                <label className="flex cursor-pointer items-center gap-1.5 text-zinc-700 dark:text-[#a1a5b0]">
+                  <input
+                    type="checkbox"
+                    checked={showIncidents}
+                    onChange={onToggleIncidents}
+                    className="accent-sky-600 dark:accent-sky-400"
+                  />
+                  {t.layerIncidents}
+                </label>
+              </div>
+            </div>
+
+            {/* Accordion: Sentinel-1 SAR Overlays */}
+            <AccordionSection
+              title={t.sarTitle}
+              badge={overlayMode.startsWith("sar_") ? t.sarActive : t.sarCount(sarOverlays.length)}
+            >
+              <div className="grid gap-1">
+                {sarOverlays.map((sar) => (
+                  <button
+                    key={sar.id}
+                    type="button"
+                    aria-pressed={overlayMode === sar.id}
+                    onClick={() => onChangeOverlay(sar.id)}
+                    className={`rounded-md border px-2.5 py-1.5 text-left text-xs font-medium transition-colors ${
+                      overlayMode === sar.id
+                        ? "border-sky-500/60 bg-sky-50 text-sky-900 dark:border-sky-400/50 dark:bg-sky-500/15 dark:text-sky-200"
+                        : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100 dark:border-white/[0.08] dark:bg-[#0f1114] dark:text-[#a1a5b0] dark:hover:bg-[#232730]"
+                    }`}
+                  >
+                    {sar.label}
+                  </button>
+                ))}
+              </div>
+            </AccordionSection>
+          </>
+        )}
+      </div>
+
+      <div className="panel-status">
+        <span>EPSG:32649</span>
+        <span>
+          {inferenceTimeMs != null ? `${inferenceTimeMs.toFixed(0)} ms · ` : ""}
+          {t.latLabel} {crossSectionLat.toFixed(4)}°N
+        </span>
       </div>
     </aside>
   );
 }
 
+function AccordionSection({
+  title,
+  badge,
+  children,
+}: {
+  title: string;
+  badge?: string;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <div className="disclosure">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="disclosure-title"
+      >
+        <span>{title}</span>
+        <span className="flex shrink-0 items-center gap-1.5">
+          {badge && (
+            <span className="text-xs tabular-nums text-[var(--muted)]">
+              {badge}
+            </span>
+          )}
+          <ChevronDown className={`h-3.5 w-3.5 text-zinc-500 transition-transform ${open ? "rotate-180" : ""}`} />
+        </span>
+      </button>
+      {open && (
+        <div className="pb-4">
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface SliderProps {
   label: string;
+  description?: string;
   valueText: string;
   min: number;
   max: number;
   step: number;
   value: number;
   accent: string;
+  minHint?: string;
+  maxHint?: string;
   onChange: (v: number) => void;
 }
 
-function SliderField({ label, valueText, min, max, step, value, accent, onChange }: SliderProps) {
+function SliderField({
+  label,
+  description,
+  valueText,
+  min,
+  max,
+  step,
+  value,
+  accent,
+  minHint,
+  maxHint,
+  onChange,
+}: SliderProps) {
   return (
-    <div className="mb-2.5 last:mb-0">
-      <div className="mb-1 flex items-center justify-between text-[11px]">
-        <span className="text-slate-300">{label}</span>
-        <span className="font-bold text-white tabular-nums">{valueText}</span>
-      </div>
+    <label className="slider-field">
+      <span className="flex items-baseline justify-between gap-2">
+        <span>{label}</span>
+        <span className="slider-value">{valueText}</span>
+      </span>
+      {description && <span className="text-xs text-[var(--muted)]">{description}</span>}
       <input
         type="range"
+        aria-label={label}
+        aria-valuetext={valueText}
+        style={{ "--fill": `${((value - min) / (max - min)) * 100}%` } as React.CSSProperties}
         min={min}
         max={max}
         step={step}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
-        className={`w-full cursor-pointer ${accent}`}
+        className={`baha-range w-full ${accent}`}
       />
-    </div>
+      {(minHint || maxHint) && (
+        <span className="flex justify-between text-xs text-[var(--muted)]">
+          <span>{minHint}</span>
+          <span>{maxHint}</span>
+        </span>
+      )}
+    </label>
   );
 }

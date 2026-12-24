@@ -1,12 +1,21 @@
-"""Production integration & physics verification suite for BaHa-FloodGuard v3.0."""
+"""Production integration & physics verification suite for BaHa-FloodGuard v3.1.0."""
 
+from datetime import datetime, timedelta, timezone
+import gc
 import os
 import sys
 import tempfile
+import secrets
+from unittest.mock import patch
 from pathlib import Path
 
-_TMP_DB = Path(tempfile.gettempdir()) / "baha_floodguard_test_ops.db"
+_TMP_DB = Path(tempfile.gettempdir()) / f"baha_floodguard_test_{secrets.token_hex(8)}.db"
+_TMP_SAR_CAT = Path(tempfile.gettempdir()) / f"baha_sar_catalog_test_{secrets.token_hex(8)}.json"
 os.environ["BAHA_OPS_DB_PATH"] = str(_TMP_DB)
+os.environ["BAHA_OPERATOR_API_KEY"] = secrets.token_urlsafe(32)
+os.environ["BAHA_EXPERT_ACCESS_PASSWORD"] = secrets.token_urlsafe(16)
+os.environ["BAHA_ENABLE_AUTO_SYNC"] = "false"
+os.environ["BAHA_ENV"] = "production"
 
 from fastapi.testclient import TestClient
 
@@ -14,12 +23,18 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app.core.config import FRONTEND_DIST_DIR, OPERATOR_API_KEY
+from app.core.config import EXPERT_ACCESS_PASSWORD, FRONTEND_DIST_DIR, OPERATOR_API_KEY
 from app.main import app
+from app.models.physics_2d import run_2d_inertial_solver
+from app.services import ops_db, sar_stac_ingest
 
 
 def test_production_suite():
-    with TestClient(app) as client:
+    with (
+        patch("app.services.ops_db.OPS_DB_PATH", _TMP_DB),
+        patch("app.services.sar_stac_ingest.SAR_CATALOG_PATH", _TMP_SAR_CAT),
+        TestClient(app) as client,
+    ):
         # 1. Health & Readiness
         r_health = client.get("/api/health")
         assert r_health.status_code == 200
@@ -38,7 +53,7 @@ def test_production_suite():
         r_meta = client.get("/api/metadata")
         assert r_meta.status_code == 200
         meta = r_meta.json()
-        assert len(meta["presets"]) == 4
+        assert len(meta["presets"]) >= 10
         assert len(meta["sar_overlays"]) == 6
         assert len(meta["key_locations"]) >= 8
         assert len(meta["patch30_corners_lonlat"]) == 4
@@ -162,7 +177,7 @@ def test_production_suite():
 
         # 8. Operational SQLite CRUD + API Key Auth
         r_sv = client.get("/api/ops/field-surveys")
-        assert r_sv.status_code == 200 and len(r_sv.json()["items"]) == 12
+        assert r_sv.status_code == 200 and len(r_sv.json()["items"]) == 16
         r_csv = client.get("/api/ops/field-surveys/export.csv")
         assert r_csv.status_code == 200 and "CT01-CP-07" in r_csv.text
 
@@ -193,6 +208,29 @@ def test_production_suite():
         )
         assert r_auth.status_code == 200 and r_auth.json()["status"] == "RESOLVED"
 
+        r_inc_out = client.post(
+            "/api/ops/incidents",
+            json={
+                "location_name": "Da Nang Outside Domain Test",
+                "latitude_deg": 16.0544,
+                "longitude_deg": 108.2022,
+                "category": "FLOOD_DEPTH",
+                "severity": "INFO",
+                "measured_depth_m": 0.25,
+                "reporter_name": "Automated Test",
+                "description": "Coordinate outside Phu Yen domain test",
+            },
+        )
+        assert r_inc_out.status_code == 201
+        assert (
+            client.patch(
+                f"/api/ops/incidents/{r_inc_out.json()['id']}",
+                json={"status": "RESOLVED"},
+                headers={"X-API-Key": OPERATOR_API_KEY},
+            ).status_code
+            == 200
+        )
+
         r_bul_unauth = client.post(
             "/api/ops/bulletins",
             json={
@@ -211,28 +249,435 @@ def test_production_suite():
             },
         )
         assert r_bul_unauth.status_code == 401
+        r_bul_super = client.post(
+            "/api/ops/bulletins",
+            json={
+                "author": "Test",
+                "alert_level": "LEVEL_4_EMERGENCY",
+                "title": "Superflood Q=18,133.43 test",
+                "message": "Verify Q > 18,000 m3/s accepted",
+                "discharge_rate": 18133.43,
+                "rainfall_24h": 260.0,
+                "tide_level": 1.9,
+                "infra_state": "S2",
+                "culvert_alpha": 0.06,
+                "inundated_area_km2": 189.67,
+                "west_p95_delta_h_m": 0.298,
+                "road_impassable_pct": 12.0,
+            },
+            headers={"X-API-Key": OPERATOR_API_KEY},
+        )
+        assert r_bul_super.status_code == 201
         print("11. Ops SQLite CRUD & X-API-Key auth OK")
+
+        # 8b. Tier-2 Dam Telemetry (TTL 6h) & Public Live Status (/api/public/live-status)
+        r_pub_bg = client.get("/api/public/live-status")
+        assert r_pub_bg.status_code == 200
+        pub_bg = r_pub_bg.json()
+        assert pub_bg["mode"] == "BACKGROUND_WATCH"
+        assert pub_bg["baseline_prediction"] is None
+        assert pub_bg["worst_case_prediction"] is None
+
+        tel_payload = {
+            "discharge_rate": 18133.43,
+            "cung_son_level_m": 38.2,
+            "rainfall_24h": 260.0,
+            "tide_level": 1.9,
+            "source_ref": "Cong dien SBH Integration Test",
+            "operator": "Truc ban Test",
+            "ttl_hours": 6.0,
+            "notes": "Mo 12 cua xa",
+        }
+        assert client.post("/api/ops/telemetry", json=tel_payload).status_code == 401
+        r_tel = client.post("/api/ops/telemetry", json=tel_payload, headers={"X-API-Key": OPERATOR_API_KEY})
+        assert r_tel.status_code == 201
+        assert r_tel.json()["is_active"] is True and r_tel.json()["remaining_minutes"] > 300
+
+        r_pub_live = client.get("/api/public/live-status")
+        assert r_pub_live.status_code == 200
+        pub_live = r_pub_live.json()
+        assert pub_live["mode"] == "LIVE_OFFICIAL"
+        assert pub_live["baseline_prediction"] is not None
+        assert pub_live["worst_case_prediction"] is not None
+        assert pub_live["uncertainty_summary"]["nominal_alpha"] == 0.06
+        assert pub_live["uncertainty_summary"]["worst_case_alpha"] == 0.02
+        assert pub_live["uncertainty_summary"]["worst_case_area_km2"] >= 0.0
+
+        # Verify 6-hour TTL expiration guard
+        expired_check = ops_db.get_active_dam_telemetry(now_utc=datetime.now(timezone.utc) + timedelta(hours=7))
+        assert expired_check is None
+
+        assert client.delete("/api/ops/telemetry/active").status_code == 401
+        r_tel_del = client.delete("/api/ops/telemetry/active", headers={"X-API-Key": OPERATOR_API_KEY})
+        assert r_tel_del.status_code == 200 and r_tel_del.json()["cleared"] >= 1
+        assert client.get("/api/public/live-status").json()["mode"] == "BACKGROUND_WATCH"
+
+        # Verify Q=0.0 m3/s is accepted in both predict-flood and Tier-2 telemetry
+        r_q0 = client.post(
+            "/api/predict-flood",
+            json={"discharge_rate": 0.0, "rainfall_24h": 0.0, "tide_level": 1.4, "infra_state": "S2", "compare_baseline": "S1", "engine_mode": "lsg_hybrid"},
+        )
+        assert r_q0.status_code == 200 and r_q0.json()["alert_level"] == "LEVEL_1_NORMAL"
+        r_tel0 = client.post(
+            "/api/ops/telemetry",
+            json={"discharge_rate": 0.0, "source_ref": "Test Q=0", "operator": "Truc ban Test", "ttl_hours": 1.0, "notes": "Khong xa lu"},
+            headers={"X-API-Key": OPERATOR_API_KEY},
+        )
+        assert r_tel0.status_code == 201
+        assert client.delete("/api/ops/telemetry/active", headers={"X-API-Key": OPERATOR_API_KEY}).status_code == 200
+
+        # Verify Daily Flood History API (including 2017 lookup), Expert Auth, NLP Search & Point Weather
+        r_hist = client.get("/api/daily-history?start_date=2025-11-15&end_date=2025-11-22")
+        assert r_hist.status_code == 200
+        hist = r_hist.json()
+        assert len(hist["days"]) == 8
+        day21 = next(d for d in hist["days"] if d["date"] == "2025-11-21")
+        assert day21["sar_overlay_id"] == "sar_20251121" and day21["discharge_rate_m3s"] == 18133.4
+
+        r_routed_pred = client.post(
+            "/api/predict-flood",
+            json={"discharge_rate": 18133.43, "rainfall_24h": 260.0, "tide_level": 1.9, "infra_state": "S2", "compare_baseline": "S1", "engine_mode": "fast_lgbm"},
+        )
+        assert r_routed_pred.status_code == 200 and r_routed_pred.json()["alert_level"] == "LEVEL_4_EMERGENCY"
+        r_routed_pt = client.get("/api/point-inspect?lat=13.0004&lon=109.2938&discharge_rate=18133.43&rainfall_24h=260&tide_level=1.9")
+        assert r_routed_pt.status_code == 200 and r_routed_pt.json()["nested_30m_available"] is True
+
+        r_hist17 = client.get("/api/daily-history?start_date=2017-11-04&end_date=2017-11-04")
+        assert r_hist17.status_code == 200 and len(r_hist17.json()["days"]) == 1
+
+        assert client.post("/api/auth/verify-expert", json={"password": "wrong"}).status_code == 401
+        r_auth_exp = client.post("/api/auth/verify-expert", json={"password": EXPERT_ACCESS_PASSWORD})
+        assert r_auth_exp.status_code == 200 and r_auth_exp.json()["authorized"] is True
+
+        r_nlp = client.get("/api/locations/search?q=ngap+o+hoa+thinh")
+        assert r_nlp.status_code == 200 and len(r_nlp.json()["items"]) >= 1
+        assert r_nlp.json()["items"][0]["in_baha_domain"] is True
+
+        r_pw = client.get("/api/live-weather-at?lat=16.0544&lon=108.2022&name=Da+Nang")
+        assert r_pw.status_code == 200 and r_pw.json()["in_baha_domain"] is False
+        assert r_pw.json()["rain_measured_source"] == "unavailable" and r_pw.json()["rain_measured_24h_mm"] is None
+
+        r_pw_in_empty = client.get("/api/live-weather-at?lat=13.058&lon=109.266&name=Phu+Hoa")
+        assert r_pw_in_empty.status_code == 200 and r_pw_in_empty.json()["in_baha_domain"] is True
+        assert r_pw_in_empty.json()["rain_measured_source"] == "unavailable" and r_pw_in_empty.json()["rain_measured_24h_mm"] is None
+
+        r_tel_rain = client.post(
+            "/api/ops/telemetry",
+            json={
+                "discharge_rate": 1200.0,
+                "rainfall_24h": 42.5,
+                "source_ref": "Test Rain Gauge",
+                "operator": "Truc ban Test",
+                "ttl_hours": 1.0,
+                "notes": "Test measured rain",
+            },
+            headers={"X-API-Key": OPERATOR_API_KEY},
+        )
+        assert r_tel_rain.status_code == 201
+        r_pw_in_op = client.get("/api/live-weather-at?lat=13.058&lon=109.266&name=Phu+Hoa")
+        assert r_pw_in_op.status_code == 200
+        assert r_pw_in_op.json()["rain_measured_source"] == "operator_telemetry"
+        assert r_pw_in_op.json()["rain_measured_24h_mm"] == 42.5
+        assert client.delete("/api/ops/telemetry/active", headers={"X-API-Key": OPERATOR_API_KEY}).status_code == 200
+        print("11b. Tier-2 (Q>=0), Daily History (2017+), Expert Auth, NLP Search & Region Weather OK")
+
+        # 8c. Field-to-Model Calibration (FIELD_VERIFIED) & Dynamic SAR Catalog
+        assert client.put(
+            "/api/ops/field-surveys/CT01-CP-07",
+            json={"west_hwm_m": 6.45, "east_hwm_m": 6.10, "aperture_width_m": 5.0, "barrel_count": 2, "debris_blockage_pct": 20.0, "surveyor_name": "IntTest"},
+            headers={"X-API-Key": OPERATOR_API_KEY},
+        ).status_code == 200
+        assert client.post(
+            "/api/ops/field-surveys/CT01-CP-07/verify",
+            json={"reviewer_name": "Reviewer"},
+            headers={"X-API-Key": OPERATOR_API_KEY},
+        ).status_code == 200
+        cal = client.get("/api/ops/field-calibration").json()
+        assert cal["n_verified_surveys"] >= 1 and cal["mae_m"] is not None
+        r_fv = client.post(
+            "/api/predict-flood",
+            json={
+                "discharge_rate": 16100.0,
+                "rainfall_24h": 260.0,
+                "tide_level": 1.9,
+                "infra_state": "S2",
+                "compare_baseline": "S1",
+                "engine_mode": "lsg_hybrid",
+                "retrofit_design_id": "FIELD_VERIFIED",
+            },
+        )
+        assert r_fv.status_code == 200 and r_fv.json()["active_retrofit_design"] == "FIELD_VERIFIED"
+
+        sar_stac_ingest.register_local_sar_tile({
+            "id": "sar_20261208_test01",
+            "label": "Sentinel-1 Test Dynamic",
+            "url": "/static/tiles/sar_20251121.png",
+            "date_ict": "2026-12-08 18:00 ICT",
+            "area_km2": 12.34,
+        })
+        meta_dyn = client.get("/api/metadata").json()
+        assert len(meta_dyn["sar_overlays"]) == 7
+        print("11c. Field-to-Model Calibration & Dynamic SAR Catalog OK")
 
         # 9. Sync status & reload
         r_sync = client.get("/api/sync-status")
         assert r_sync.status_code == 200
         v0 = r_sync.json()["data_version"]
-        r_reload = client.post("/api/reload-research-data")
+        assert client.post("/api/reload-research-data").status_code == 401
+        # Reload the packaged models only; never rebuild or overwrite research assets in tests.
+        with patch("app.models.auto_sync.bundler.has_external_research_sources", return_value=False):
+            r_reload = client.post("/api/reload-research-data", headers={"X-API-Key": OPERATOR_API_KEY})
         assert r_reload.status_code == 200 and r_reload.json()["data_version"] == v0 + 1
+
+        # 14. Paper 2 Nov 2026 W7 double-pulse preset
+        r_meta_p2 = client.get("/api/metadata")
+        assert r_meta_p2.status_code == 200
+        meta_p2 = r_meta_p2.json()
+        preset_ids_p2 = {p["id"]: p for p in meta_p2["presets"]}
+        assert "nov2026_double_pulse" in preset_ids_p2
+        assert abs(preset_ids_p2["nov2026_double_pulse"]["discharge_rate"] - 2525.6) < 0.2
+        print("14. Paper 2 Nov 2026 W7 Preset OK (2525.6 m3/s)")
+
+        # 15. Paper 2 8-subzone live rainfall & downstream 4-zone vector
+        r_lv_p2 = client.get("/api/live-conditions")
+        assert r_lv_p2.status_code == 200
+        lv_p2 = r_lv_p2.json()
+        assert len(lv_p2.get("subzones_8", [])) == 8
+        assert len(lv_p2.get("downstream_rain_4zones_next24h_mm", [])) == 4
+        print("15. Paper 2 8-Subzone Rain & 4-Zone Vector OK")
+
+        # 16. New Construction Sandbox (custom_barriers + S2 baseline) & 4-zone IDW rain
+        r_bar = client.post(
+            "/api/predict-flood",
+            json={
+                "discharge_rate": 2525.6,
+                "rainfall_24h": 180.0,
+                "tide_level": 1.45,
+                "infra_state": "S2",
+                "compare_baseline": "S2",
+                "cross_section_lat": 12.99,
+                "engine_mode": "lsg_hybrid",
+                "culvert_alpha": 0.06,
+                "downstream_rain_4zones_mm": [110.0, 140.0, 260.0, 130.0],
+                "custom_barriers": [
+                    {
+                        "name": "Test Barrier Tay Hoa",
+                        "lat_start": 12.982,
+                        "lon_start": 109.185,
+                        "lat_end": 12.995,
+                        "lon_end": 109.255,
+                        "crest_rise_m": 3.0,
+                        "culvert_alpha": 0.04,
+                    }
+                ],
+            },
+        )
+        assert r_bar.status_code == 200, r_bar.text
+        bar_res = r_bar.json()
+        assert bar_res.get("downstream_rain_mode") == "idw_4zone"
+        bsum = bar_res.get("custom_barrier_summary")
+        assert bsum is not None and bsum["barrier_count"] == 1
+        assert bsum["rasterized_600m_cells"] > 0
+        assert bsum["max_delta_h_m"] > 0.03
+        print(f"16. Custom Barrier 600m + LSG_raw OK (cells={bsum['rasterized_600m_cells']}, max_dH={bsum['max_delta_h_m']:.3f}m)")
+
+        # 16b. Cross-endpoint parity (point-inspect, cross-section, export GeoJSON) & HTTP 422 validation
+        import json as _json
+        barriers_json = _json.dumps([
+            {
+                "name": "Test Barrier Tay Hoa",
+                "lat_start": 12.982,
+                "lon_start": 109.185,
+                "lat_end": 12.995,
+                "lon_end": 109.255,
+                "crest_rise_m": 3.0,
+                "culvert_alpha": 0.04,
+            }
+        ])
+        rain4_json = _json.dumps([110.0, 140.0, 260.0, 130.0])
+        common_qs = {
+            "discharge_rate": 2525.6,
+            "rainfall_24h": 180.0,
+            "tide_level": 1.45,
+            "infra_state": "S2",
+            "compare_baseline": "S2",
+            "engine_mode": "lsg_hybrid",
+            "culvert_alpha": 0.06,
+            "downstream_rain_4zones_json": rain4_json,
+            "custom_barriers_json": barriers_json,
+        }
+        r_pi_bar = client.get("/api/point-inspect", params={"lat": 12.990, "lon": 109.210, **common_qs})
+        assert r_pi_bar.status_code == 200, r_pi_bar.text
+        pi_bar = r_pi_bar.json()
+        assert pi_bar.get("nested_30m_available") is False
+        r_cs_no_bar = client.get(
+            "/api/cross-section",
+            params={
+                "lat": 12.990,
+                "discharge_rate": 2525.6,
+                "rainfall_24h": 180.0,
+                "tide_level": 1.45,
+                "infra_state": "S2",
+                "compare_baseline": "S2",
+                "engine_mode": "lsg_hybrid",
+                "culvert_alpha": 0.06,
+            },
+        )
+        assert r_cs_no_bar.status_code == 200 and r_cs_no_bar.json()["max_delta_h_m"] == 0.0
+        r_cs_bar = client.get("/api/cross-section", params={"lat": 12.990, **common_qs})
+        assert r_cs_bar.status_code == 200, r_cs_bar.text
+        assert r_cs_bar.json()["max_delta_h_m"] > 0.03
+        # Static 30m patch must stay disabled when 4-zone rain or custom barriers are passed at Q=18133.43
+        r_pi_30m = client.get(
+            "/api/point-inspect",
+            params={
+                "lat": 13.0004,
+                "lon": 109.2938,
+                "discharge_rate": 18133.43,
+                "rainfall_24h": 260.0,
+                "tide_level": 1.9,
+                "infra_state": "S2",
+                "compare_baseline": "S1",
+                "engine_mode": "lsg_hybrid",
+                "culvert_alpha": 0.06,
+                "downstream_rain_4zones_json": _json.dumps([220.0, 250.0, 310.0, 260.0]),
+            },
+        )
+        assert r_pi_30m.status_code == 200 and r_pi_30m.json()["nested_30m_available"] is False
+        r_geo_bar = client.get("/api/export/scenario.geojson", params=common_qs)
+        assert r_geo_bar.status_code == 200 and r_geo_bar.json().get("type") == "FeatureCollection"
+        r_bad_json = client.get(
+            "/api/point-inspect",
+            params={"lat": 12.990, "lon": 109.210, "custom_barriers_json": "{bad"},
+        )
+        assert r_bad_json.status_code == 422, f"Expected 422, got {r_bad_json.status_code}: {r_bad_json.text}"
+        print(f"16b. Cross-Endpoint Parity & HTTP 422 Guard OK (cs_max_dH={r_cs_bar.json()['max_delta_h_m']:.3f}m, pi_dH={pi_bar['delta_h_m']:.3f}m)")
+
+        # 17. GET /api/paper2/predictability
+        r_p2_pred = client.get("/api/paper2/predictability")
+        assert r_p2_pred.status_code == 200, r_p2_pred.text
+        p2_pred = r_p2_pred.json()
+        assert len(p2_pred.get("regimes", [])) == 3
+        assert "s3_nwp_latency" in p2_pred
+        print("17. Paper 2 Predictability Endpoint OK (3 regimes)")
+
+        # 18. POST /api/paper2/forecast-envelope
+        r_env = client.post(
+            "/api/paper2/forecast-envelope",
+            json={
+                "sbh_release_m3s": 1800.0,
+                "sh_release_m3s": 725.6,
+                "sbh_inflow_m3s": 2100.0,
+                "sh_inflow_m3s": 850.0,
+                "inflow_trend_m3s_per_h": 150.0,
+                "rainfall_24h": 160.0,
+                "downstream_rain_4zones_mm": [110.0, 140.0, 220.0, 130.0],
+                "tide_level": 1.45,
+                "infra_state": "S2",
+                "culvert_alpha": 0.06,
+                "scada_lag_h": 0,
+            },
+        )
+        assert r_env.status_code == 200, r_env.text
+        env_res = r_env.json()
+        assert len(env_res.get("horizons", [])) == 5
+        expected_q096 = round(0.96 * (1800.0 + 725.6), 2)
+        assert abs(env_res["short_lead_096_q_m3s"] - expected_q096) < 0.01
+        h0 = env_res["horizons"][0]
+        assert h0["lead_h"] == 1
+        assert h0["hold_q_m3s"] == h0["trend_q_m3s"] == h0["balance_q_m3s"] == env_res["short_lead_096_q_m3s"]
+        assert "Cận trên" not in env_res["methodology_note_vi"]
+        # Verify recession trajectory (inflow < release -> Balance < Hold at +24 h)
+        r_env_rec = client.post(
+            "/api/paper2/forecast-envelope",
+            json={
+                "sbh_release_m3s": 1800.0,
+                "sh_release_m3s": 725.6,
+                "sbh_inflow_m3s": 600.0,
+                "sh_inflow_m3s": 200.0,
+                "inflow_trend_m3s_per_h": -150.0,
+                "rainfall_24h": 100.0,
+                "tide_level": 1.45,
+                "infra_state": "S2",
+                "culvert_alpha": 0.06,
+                "scada_lag_h": 0,
+            },
+        )
+        assert r_env_rec.status_code == 200, r_env_rec.text
+        rec_res = r_env_rec.json()
+        assert rec_res["horizons"][-1]["balance_q_m3s"] < rec_res["horizons"][-1]["hold_q_m3s"]
+        assert "Cận trên" not in rec_res["methodology_note_vi"]
+        print(f"18. Paper 2 Forecast Envelope OK (5 horizons, +1h exact q096={env_res['short_lead_096_q_m3s']}, recession_24h={rec_res['horizons'][-1]['balance_q_m3s']})")
 
         # 10. Unified Production SPA Serving (when dist is built)
         if (FRONTEND_DIST_DIR / "index.html").exists():
             r_spa = client.get("/")
             assert r_spa.status_code == 200 and "BaHa-FloodGuard" in r_spa.text
-            print("12. Unified Production SPA Root (/) OK")
+            r_dss = client.get("/dss")
+            assert r_dss.status_code == 200 and "BaHa-FloodGuard" in r_dss.text
+            print("12. Unified Production SPA Roots (/ & /dss) OK")
+
+
+def test_physics_2d_solver_unit():
+    import numpy as np
+
+    H, W = 12, 16
+    dx = 150.0
+    x_idx = np.arange(W, dtype=np.float32)[None, :]
+    dem = np.broadcast_to(6.0 - 0.35 * x_idx, (H, W)).copy()
+    manning = np.full((H, W), 0.045, dtype=np.float32)
+    inflow = np.zeros((H, W), dtype=bool)
+    inflow[4:8, 0] = True
+    ocean = np.zeros((H, W), dtype=bool)
+    ocean[:, -1] = True
+    bar_x = np.zeros((H, W - 1), dtype=bool)
+    bar_x[:, 8] = True
+    bar_y = np.zeros((H - 1, W), dtype=bool)
+    zc_x = np.maximum(dem[:, :-1], dem[:, 1:]) + np.where(bar_x, 3.5, 0.0)
+    zc_y = np.maximum(dem[:-1, :], dem[1:, :])
+    mesh = {
+        "dx": dx,
+        "dem_S0": dem,
+        "manning": manning,
+        "inflow_mask": inflow,
+        "ocean_mask": ocean,
+        "is_bar_S1_x": np.zeros_like(bar_x),
+        "is_bar_S1_y": bar_y,
+        "zc_S1_x": np.maximum(dem[:, :-1], dem[:, 1:]),
+        "zc_S1_y": zc_y,
+        "is_bar_S2_x": bar_x,
+        "is_bar_S2_y": bar_y,
+        "zc_S2_x": zc_x,
+        "zc_S2_y": zc_y,
+        "is_exp_face_x": bar_x,
+        "is_exp_face_y": bar_y,
+    }
+    h_s0, dur_s0, haz_s0 = run_2d_inertial_solver(mesh, 4000.0, 120.0, 1.0, infra_state="S0", sim_hours=2.0)
+    h_s2_tight, _, _ = run_2d_inertial_solver(mesh, 4000.0, 120.0, 1.0, infra_state="S2", sim_hours=2.0, culvert_alpha=0.04)
+    h_s2_wide, _, _ = run_2d_inertial_solver(mesh, 4000.0, 120.0, 1.0, infra_state="S2", sim_hours=2.0, culvert_alpha=0.25)
+    assert np.isfinite(h_s0).all() and (h_s0 >= 0.0).all()
+    assert np.isfinite(dur_s0).all() and np.isfinite(haz_s0).all()
+    # Tighter barrier aperture must produce higher upstream (west of col 8) water depth than wider aperture and S0
+    assert float(h_s2_tight[:, :8].mean()) > float(h_s2_wide[:, :8].mean()) > float(h_s0[:, :8].mean())
+    print("13. Physics 2D solver direct unit test OK")
 
 
 if __name__ == "__main__":
     try:
         test_production_suite()
+        test_physics_2d_solver_unit()
         print("ALL_PRODUCTION_TESTS_PASSED")
     finally:
+        gc.collect()
         for suf in ("", "-wal", "-shm"):
             p = Path(str(_TMP_DB) + suf)
             if p.exists():
-                p.unlink()
+                try:
+                    p.unlink()
+                except PermissionError:
+                    pass
+        if _TMP_SAR_CAT.exists():
+            try:
+                _TMP_SAR_CAT.unlink()
+            except PermissionError:
+                pass

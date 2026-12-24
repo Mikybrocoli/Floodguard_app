@@ -1,9 +1,11 @@
 """Thread-safe SQLite WAL operational persistence for field surveys, flood incidents, and command bulletins."""
 
 import csv
-from datetime import datetime, timezone
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 import io
 import json
+import math
 import sqlite3
 import threading
 from typing import Any, Dict, List, Optional
@@ -17,13 +19,18 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _get_conn() -> sqlite3.Connection:
+@contextmanager
+def _get_conn():
     OPS_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(OPS_DB_PATH), timeout=10.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL;")
     conn.execute("PRAGMA synchronous=NORMAL;")
-    return conn
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 
 def init_db() -> None:
@@ -67,6 +74,9 @@ def init_db() -> None:
                     measured_depth_m REAL,
                     reporter_name TEXT NOT NULL,
                     description TEXT NOT NULL,
+                    photo_url TEXT DEFAULT '',
+                    ai_triage_status TEXT NOT NULL DEFAULT 'UNCHECKED',
+                    ai_triage_reason TEXT DEFAULT '',
                     status TEXT NOT NULL DEFAULT 'OPEN'
                 );
 
@@ -87,11 +97,97 @@ def init_db() -> None:
                     road_impassable_pct REAL NOT NULL,
                     is_active INTEGER NOT NULL DEFAULT 1
                 );
+
+                CREATE TABLE IF NOT EXISTS field_survey_audit (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    checkpoint_id TEXT NOT NULL,
+                    changed_at TEXT NOT NULL,
+                    actor TEXT NOT NULL,
+                    action TEXT NOT NULL,
+                    reviewer_name TEXT,
+                    before_json TEXT NOT NULL,
+                    after_json TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS dam_telemetry (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    recorded_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    ttl_hours REAL NOT NULL DEFAULT 6.0,
+                    discharge_rate REAL NOT NULL,
+                    cung_son_level_m REAL,
+                    rainfall_24h REAL,
+                    tide_level REAL,
+                    source_ref TEXT NOT NULL,
+                    operator TEXT NOT NULL,
+                    notes TEXT DEFAULT '',
+                    use_field_verified_culverts INTEGER NOT NULL DEFAULT 0,
+                    is_active INTEGER NOT NULL DEFAULT 1
+                );
+
+                CREATE TABLE IF NOT EXISTS telegram_subscriptions (
+                    chat_id INTEGER PRIMARY KEY,
+                    username TEXT DEFAULT '',
+                    display_name TEXT DEFAULT '',
+                    location_name TEXT NOT NULL,
+                    latitude_deg REAL NOT NULL,
+                    longitude_deg REAL NOT NULL,
+                    in_baha_domain INTEGER NOT NULL DEFAULT 1,
+                    is_active INTEGER NOT NULL DEFAULT 1,
+                    last_alert_at TEXT,
+                    last_alert_kind TEXT DEFAULT '',
+                    last_alert_tier TEXT DEFAULT '',
+                    last_alert_ref_id TEXT DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS telegram_alert_log (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    sent_at TEXT NOT NULL,
+                    trigger_type TEXT NOT NULL,
+                    trigger_ref TEXT NOT NULL,
+                    recipient_count INTEGER NOT NULL,
+                    sent_count INTEGER NOT NULL,
+                    failed_count INTEGER NOT NULL,
+                    summary TEXT NOT NULL
+                );
                 """
             )
+            tel_cols = {r["name"] for r in conn.execute("PRAGMA table_info(dam_telemetry)").fetchall()}
+            if "use_field_verified_culverts" not in tel_cols:
+                conn.execute("ALTER TABLE dam_telemetry ADD COLUMN use_field_verified_culverts INTEGER NOT NULL DEFAULT 0")
+            inc_cols = {r["name"] for r in conn.execute("PRAGMA table_info(flood_incidents)").fetchall()}
+            if "photo_url" not in inc_cols:
+                conn.execute("ALTER TABLE flood_incidents ADD COLUMN photo_url TEXT DEFAULT ''")
+            if "ai_triage_status" not in inc_cols:
+                conn.execute("ALTER TABLE flood_incidents ADD COLUMN ai_triage_status TEXT NOT NULL DEFAULT 'UNCHECKED'")
+            if "ai_triage_reason" not in inc_cols:
+                conn.execute("ALTER TABLE flood_incidents ADD COLUMN ai_triage_reason TEXT DEFAULT ''")
             _seed_field_surveys_if_empty(conn)
-            _seed_incidents_if_empty(conn)
-            _seed_bulletins_if_empty(conn)
+            # Earlier releases could auto-verify data. Preserve measurements, but
+            # require review where no explicit verification audit exists.
+            legacy_rows = conn.execute(
+                "SELECT * FROM field_surveys s WHERE survey_status = 'VERIFIED' AND NOT EXISTS "
+                "(SELECT 1 FROM field_survey_audit a WHERE a.checkpoint_id = s.checkpoint_id AND a.action = 'VERIFY')"
+            ).fetchall()
+            for row in legacy_rows:
+                before = dict(row)
+                after = {**before, "survey_status": "PENDING", "updated_at": _utc_now()}
+                conn.execute("UPDATE field_surveys SET survey_status = ?, updated_at = ? WHERE checkpoint_id = ?",
+                             (after["survey_status"], after["updated_at"], row["checkpoint_id"]))
+                _record_survey_audit(conn, row["checkpoint_id"], "system", "REVIEW_REQUIRED", before, after)
+            # Production starts without demonstration incidents or active alerts.
+            # Retire only the exact legacy seeded bulletin; preserve operator bulletins.
+            conn.execute(
+                "UPDATE operational_bulletins SET is_active = 0 WHERE author = ? AND title IN (?, ?) AND message = ?",
+                (
+                    "Trung tâm Điều hành BaHa-FloodGuard",
+                    "Kịch bản Tham chiếu Khẩn cấp: Đại hồng thủy 19/11/2025 (16.100 m³/s + CT.01)",
+                    "Kịch bản Tham chiếu Khẩn cấp: Đại hồng thủy 19/11/2025 (18.133,43 m³/s hợp lưu VPMC + CT.01)",
+                    "Hệ thống sẵn sàng vận hành thực tế: theo dõi 12 điểm cống CT.01, đồng bộ khí tượng Open-Meteo/GloFAS 15 phút và tiếp nhận báo cáo ngập hiện trường.",
+                ),
+            )
             conn.commit()
 
 
@@ -141,7 +237,7 @@ def _seed_field_surveys_if_empty(conn: sqlite3.Connection) -> None:
         obs_dh = _to_float_or_none(rec.get("observed_delta_H_m"))
         w_hwm = _to_float_or_none(rec.get("west_HWM_Nov2025_m_above_ground"))
         e_hwm = _to_float_or_none(rec.get("east_HWM_Nov2025_m_above_ground"))
-        status = "VERIFIED" if (obs_dh is not None or (w_hwm is not None and e_hwm is not None)) else "PENDING"
+        status = "PENDING"  # Imported measurements still require an explicit review.
 
         conn.execute(
             """
@@ -251,9 +347,9 @@ def _seed_bulletins_if_empty(conn: sqlite3.Connection) -> None:
             _utc_now(),
             "Trung tâm Điều hành BaHa-FloodGuard",
             "LEVEL_4_EMERGENCY",
-            "Kịch bản Tham chiếu Khẩn cấp: Đại hồng thủy 19/11/2025 (16.100 m³/s + CT.01)",
+            "Kịch bản Tham chiếu Khẩn cấp: Đại hồng thủy 19/11/2025 (18.133,43 m³/s hợp lưu VPMC + CT.01)",
             "Hệ thống sẵn sàng vận hành thực tế: theo dõi 12 điểm cống CT.01, đồng bộ khí tượng Open-Meteo/GloFAS 15 phút và tiếp nhận báo cáo ngập hiện trường.",
-            16100.0,
+            18133.43,
             260.0,
             1.9,
             "S2",
@@ -271,7 +367,7 @@ def list_field_surveys() -> List[Dict[str, Any]]:
         return [dict(r) for r in rows]
 
 
-def update_field_survey(checkpoint_id: str, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+def update_field_survey(checkpoint_id: str, payload: Dict[str, Any], actor: str = "operator") -> Optional[Dict[str, Any]]:
     with _WRITE_LOCK:
         with _get_conn() as conn:
             cur = conn.execute("SELECT * FROM field_surveys WHERE checkpoint_id = ?", (checkpoint_id,)).fetchone()
@@ -288,9 +384,7 @@ def update_field_survey(checkpoint_id: str, payload: Dict[str, Any]) -> Optional
             if payload.get("observed_delta_h_m") is None and w_hwm is not None and e_hwm is not None:
                 merged["observed_delta_h_m"] = round(float(w_hwm) - float(e_hwm), 3)
 
-            if payload.get("survey_status") is None:
-                if merged.get("observed_delta_h_m") is not None or merged.get("structure_type"):
-                    merged["survey_status"] = "VERIFIED"
+            merged["survey_status"] = "PENDING"
 
             merged["updated_at"] = _utc_now()
             conn.execute(
@@ -332,9 +426,47 @@ def update_field_survey(checkpoint_id: str, payload: Dict[str, Any]) -> Optional
                     checkpoint_id,
                 ),
             )
-            conn.commit()
             updated = conn.execute("SELECT * FROM field_surveys WHERE checkpoint_id = ?", (checkpoint_id,)).fetchone()
+            _record_survey_audit(conn, checkpoint_id, actor, "UPDATE", dict(cur), dict(updated))
+            conn.commit()
             return dict(updated) if updated else None
+
+
+def _record_survey_audit(conn, checkpoint_id, actor, action, before, after, reviewer_name=None):
+    conn.execute(
+        "INSERT INTO field_survey_audit (checkpoint_id, changed_at, actor, action, reviewer_name, before_json, after_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (checkpoint_id, _utc_now(), actor, action, reviewer_name,
+         json.dumps(before, ensure_ascii=False), json.dumps(after, ensure_ascii=False)),
+    )
+
+
+def verify_field_survey(checkpoint_id: str, reviewer_name: str, actor: str) -> Optional[Dict[str, Any]]:
+    with _WRITE_LOCK:
+        with _get_conn() as conn:
+            row = conn.execute("SELECT * FROM field_surveys WHERE checkpoint_id = ?", (checkpoint_id,)).fetchone()
+            if row is None:
+                return None
+            before = dict(row)
+            if not reviewer_name.strip() or not (before.get("surveyor_name") or "").strip() or before.get("observed_delta_h_m") is None:
+                raise ValueError("Verification requires a reviewer, surveyor and observed water-level difference")
+            conn.execute("UPDATE field_surveys SET survey_status = 'VERIFIED', updated_at = ? WHERE checkpoint_id = ?", (_utc_now(), checkpoint_id))
+            after = dict(conn.execute("SELECT * FROM field_surveys WHERE checkpoint_id = ?", (checkpoint_id,)).fetchone())
+            _record_survey_audit(conn, checkpoint_id, actor, "VERIFY", before, after, reviewer_name.strip())
+            conn.commit()
+            return after
+
+
+def list_survey_history(checkpoint_id: str) -> List[Dict[str, Any]]:
+    with _get_conn() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT * FROM field_survey_audit WHERE checkpoint_id = ? ORDER BY id DESC LIMIT 100", (checkpoint_id,)
+        ).fetchall()]
+
+
+def _csv_safe(value: Any) -> Any:
+    if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
+        return "'" + value
+    return value
 
 
 def export_field_surveys_csv() -> str:
@@ -364,7 +496,7 @@ def export_field_surveys_csv() -> str:
     writer = csv.writer(buf)
     writer.writerow(headers)
     for r in rows:
-        writer.writerow([
+        writer.writerow([_csv_safe(value) for value in [
             r["checkpoint_id"],
             r["corridor_zone"],
             r["latitude_deg"],
@@ -384,7 +516,7 @@ def export_field_surveys_csv() -> str:
             "" if r["observed_delta_h_m"] is None else r["observed_delta_h_m"],
             "" if r["resident_duration_h"] is None else r["resident_duration_h"],
             r["notes"] or "",
-        ])
+        ]])
     return buf.getvalue()
 
 
@@ -407,8 +539,8 @@ def create_incident(payload: Dict[str, Any]) -> Dict[str, Any]:
                 """
                 INSERT INTO flood_incidents (
                     created_at, location_name, latitude_deg, longitude_deg, category,
-                    severity, measured_depth_m, reporter_name, description, status
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN')
+                    severity, measured_depth_m, reporter_name, description, photo_url, status
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN')
                 """,
                 (
                     now,
@@ -420,6 +552,7 @@ def create_incident(payload: Dict[str, Any]) -> Dict[str, Any]:
                     payload.get("measured_depth_m"),
                     payload["reporter_name"],
                     payload["description"],
+                    str(payload.get("photo_url") or "").strip()[:300],
                 ),
             )
             conn.commit()
@@ -434,6 +567,36 @@ def update_incident_status(incident_id: int, status: str) -> Optional[Dict[str, 
             if cur is None:
                 return None
             conn.execute("UPDATE flood_incidents SET status = ? WHERE id = ?", (status, incident_id))
+            conn.commit()
+            row = conn.execute("SELECT * FROM flood_incidents WHERE id = ?", (incident_id,)).fetchone()
+            return dict(row) if row else None
+
+
+def update_incident_ai_triage(
+    incident_id: int,
+    ai_triage_status: str,
+    ai_triage_reason: str,
+    auto_resolve: bool = False,
+) -> Optional[Dict[str, Any]]:
+    norm_status = str(ai_triage_status or "").strip().upper()
+    if norm_status not in ("UNCHECKED", "VALID", "SPAM"):
+        raise ValueError(f"Invalid ai_triage_status: {ai_triage_status}")
+    clean_reason = str(ai_triage_reason or "").strip()[:400]
+    with _WRITE_LOCK:
+        with _get_conn() as conn:
+            cur = conn.execute("SELECT id FROM flood_incidents WHERE id = ?", (incident_id,)).fetchone()
+            if cur is None:
+                return None
+            if auto_resolve and norm_status == "SPAM":
+                conn.execute(
+                    "UPDATE flood_incidents SET ai_triage_status = ?, ai_triage_reason = ?, status = 'RESOLVED' WHERE id = ?",
+                    (norm_status, clean_reason, incident_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE flood_incidents SET ai_triage_status = ?, ai_triage_reason = ? WHERE id = ?",
+                    (norm_status, clean_reason, incident_id),
+                )
             conn.commit()
             row = conn.execute("SELECT * FROM flood_incidents WHERE id = ?", (incident_id,)).fetchone()
             return dict(row) if row else None
@@ -489,6 +652,149 @@ def create_bulletin(payload: Dict[str, Any]) -> Dict[str, Any]:
             return d
 
 
+def _format_telemetry_row(row: sqlite3.Row, now_utc: Optional[datetime] = None) -> Dict[str, Any]:
+    now = now_utc or datetime.now(timezone.utc)
+    d = dict(row)
+    expires_dt = datetime.fromisoformat(d["expires_at"])
+    if expires_dt.tzinfo is None:
+        expires_dt = expires_dt.replace(tzinfo=timezone.utc)
+    remaining_s = (expires_dt - now).total_seconds()
+    is_expired = remaining_s <= 0
+    d["is_active"] = bool(d["is_active"]) and not is_expired
+    d["is_expired"] = is_expired
+    d["use_field_verified_culverts"] = bool(d.get("use_field_verified_culverts", 0))
+    d["remaining_minutes"] = max(0, int(remaining_s // 60)) if remaining_s > 0 else 0
+    return d
+
+
+def record_dam_telemetry(payload: Dict[str, Any], actor: str) -> Dict[str, Any]:
+    with _WRITE_LOCK:
+        with _get_conn() as conn:
+            now_dt = datetime.now(timezone.utc)
+            ttl_h = float(payload.get("ttl_hours", 6.0))
+            expires_dt = now_dt + timedelta(hours=ttl_h)
+            conn.execute("UPDATE dam_telemetry SET is_active = 0 WHERE is_active = 1")
+            cur = conn.execute(
+                """
+                INSERT INTO dam_telemetry (
+                    recorded_at, expires_at, ttl_hours, discharge_rate,
+                    cung_son_level_m, rainfall_24h, tide_level,
+                    source_ref, operator, notes, use_field_verified_culverts, is_active
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+                """,
+                (
+                    now_dt.isoformat(),
+                    expires_dt.isoformat(),
+                    ttl_h,
+                    float(payload["discharge_rate"]),
+                    _to_float_or_none(payload.get("cung_son_level_m")),
+                    _to_float_or_none(payload.get("rainfall_24h")),
+                    _to_float_or_none(payload.get("tide_level")),
+                    str(payload["source_ref"]).strip(),
+                    str(payload.get("operator") or actor).strip(),
+                    str(payload.get("notes") or "").strip(),
+                    1 if payload.get("use_field_verified_culverts") else 0,
+                ),
+            )
+            conn.commit()
+            row = conn.execute("SELECT * FROM dam_telemetry WHERE id = ?", (cur.lastrowid,)).fetchone()
+            return _format_telemetry_row(row, now_utc=now_dt)
+
+
+def get_active_dam_telemetry(now_utc: Optional[datetime] = None) -> Optional[Dict[str, Any]]:
+    with _get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM dam_telemetry WHERE is_active = 1 ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        if row is None:
+            return None
+        formatted = _format_telemetry_row(row, now_utc=now_utc)
+        return formatted if formatted["is_active"] else None
+
+
+def list_dam_telemetry(limit: int = 20, now_utc: Optional[datetime] = None) -> List[Dict[str, Any]]:
+    with _get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM dam_telemetry ORDER BY id DESC LIMIT ?", (limit,)
+        ).fetchall()
+        return [_format_telemetry_row(r, now_utc=now_utc) for r in rows]
+
+
+def clear_active_dam_telemetry() -> int:
+    with _WRITE_LOCK:
+        with _get_conn() as conn:
+            cur = conn.execute("UPDATE dam_telemetry SET is_active = 0 WHERE is_active = 1")
+            conn.commit()
+            return int(cur.rowcount or 0)
+
+
+def _segment_index_for_lat(lat_deg: float) -> int:
+    if lat_deg >= 13.075:
+        return 0
+    if lat_deg >= 13.025:
+        return 1
+    if lat_deg >= 12.975:
+        return 2
+    return 3
+
+
+def compute_field_calibration_profile() -> Dict[str, Any]:
+    """Aggregate VERIFIED field surveys into 4-segment CT.01 culvert ratios and HWM validation metrics."""
+    with _get_conn() as conn:
+        rows = [dict(r) for r in conn.execute("SELECT * FROM field_surveys ORDER BY checkpoint_id ASC").fetchall()]
+
+    verified = [r for r in rows if r.get("survey_status") == "VERIFIED"]
+    seg_buckets: List[List[float]] = [[], [], [], []]
+    hwm_errors: List[float] = []
+    comparisons: List[Dict[str, Any]] = []
+    n_verified_culverts = 0
+
+    for r in verified:
+        seg_idx = _segment_index_for_lat(float(r["latitude_deg"]))
+        w_m = _to_float_or_none(r.get("aperture_width_m"))
+        block_pct = _to_float_or_none(r.get("debris_blockage_pct"))
+        if (w_m is not None and w_m > 0) or block_pct is not None:
+            barrels = max(1, int(r.get("barrel_count") or 1))
+            base_ratio = min(0.35, max(0.015, (w_m * barrels) / 150.0)) if (w_m is not None and w_m > 0) else 0.06
+            block = min(95.0, max(0.0, block_pct or 0.0)) / 100.0
+            eff_a = round(min(0.40, max(0.01, base_ratio * (1.0 - block))), 4)
+            seg_buckets[seg_idx].append(eff_a)
+            n_verified_culverts += 1
+
+        obs_dh = _to_float_or_none(r.get("observed_delta_h_m"))
+        if obs_dh is not None:
+            mod_dh = float(r["modeled_delta_h_m"])
+            err = round(mod_dh - obs_dh, 4)
+            hwm_errors.append(err)
+            comparisons.append({
+                "checkpoint_id": r["checkpoint_id"],
+                "segment_index": seg_idx,
+                "modeled_delta_h_m": round(mod_dh, 3),
+                "observed_delta_h_m": round(obs_dh, 3),
+                "error_m": round(err, 3),
+            })
+
+    seg_alphas = [round(sum(b) / len(b), 4) if b else 0.06 for b in seg_buckets]
+    mae_m = round(sum(abs(e) for e in hwm_errors) / len(hwm_errors), 4) if hwm_errors else None
+    rmse_m = round(math.sqrt(sum(e * e for e in hwm_errors) / len(hwm_errors)), 4) if hwm_errors else None
+    mean_bias_m = round(sum(hwm_errors) / len(hwm_errors), 4) if hwm_errors else None
+
+    return {
+        "design_id": "FIELD_VERIFIED",
+        "total_checkpoints": len(rows),
+        "n_verified_surveys": len(verified),
+        "n_verified_culverts": n_verified_culverts,
+        "n_verified_hwm": len(hwm_errors),
+        "ready_for_simulation": len(verified) > 0 and n_verified_culverts > 0,
+        "seg_alphas": seg_alphas,
+        "segment_sample_counts": [len(b) for b in seg_buckets],
+        "mae_m": mae_m,
+        "rmse_m": rmse_m,
+        "mean_bias_m": mean_bias_m,
+        "comparisons": comparisons,
+    }
+
+
 def get_ops_summary() -> Dict[str, Any]:
     with _get_conn() as conn:
         total_surveys = conn.execute("SELECT COUNT(*) FROM field_surveys").fetchone()[0]
@@ -511,4 +817,185 @@ def get_ops_summary() -> Dict[str, Any]:
             "open_incidents_count": open_incidents,
             "total_incidents_count": total_incidents,
             "active_bulletin": active_dict,
+            "active_telemetry": get_active_dam_telemetry(),
+            "field_calibration": compute_field_calibration_profile(),
+        }
+
+
+# --- Telegram Bot Subscriptions & Alert Log ---
+
+
+def _format_tg_sub_row(row: sqlite3.Row) -> Dict[str, Any]:
+    d = dict(row)
+    d["in_baha_domain"] = bool(d.get("in_baha_domain", 0))
+    d["is_active"] = bool(d.get("is_active", 0))
+    return d
+
+
+def upsert_telegram_subscription(
+    chat_id: int,
+    location_name: str,
+    latitude_deg: float,
+    longitude_deg: float,
+    in_baha_domain: bool,
+    username: str = "",
+    display_name: str = "",
+) -> Dict[str, Any]:
+    with _WRITE_LOCK:
+        with _get_conn() as conn:
+            now = _utc_now()
+            conn.execute(
+                """
+                INSERT INTO telegram_subscriptions (
+                    chat_id, username, display_name, location_name,
+                    latitude_deg, longitude_deg, in_baha_domain, is_active,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+                ON CONFLICT(chat_id) DO UPDATE SET
+                    username = excluded.username,
+                    display_name = excluded.display_name,
+                    location_name = excluded.location_name,
+                    latitude_deg = excluded.latitude_deg,
+                    longitude_deg = excluded.longitude_deg,
+                    in_baha_domain = excluded.in_baha_domain,
+                    is_active = 1,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    int(chat_id),
+                    str(username or "").strip()[:80],
+                    str(display_name or "").strip()[:120],
+                    str(location_name or "Vị trí đã lưu").strip()[:160],
+                    round(float(latitude_deg), 5),
+                    round(float(longitude_deg), 5),
+                    1 if in_baha_domain else 0,
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM telegram_subscriptions WHERE chat_id = ?", (int(chat_id),)
+            ).fetchone()
+            return _format_tg_sub_row(row)
+
+
+def get_telegram_subscription(chat_id: int) -> Optional[Dict[str, Any]]:
+    with _get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM telegram_subscriptions WHERE chat_id = ?", (int(chat_id),)
+        ).fetchone()
+        return _format_tg_sub_row(row) if row is not None else None
+
+
+def deactivate_telegram_subscription(chat_id: int) -> bool:
+    with _WRITE_LOCK:
+        with _get_conn() as conn:
+            cur = conn.execute(
+                "UPDATE telegram_subscriptions SET is_active = 0, updated_at = ? WHERE chat_id = ? AND is_active = 1",
+                (_utc_now(), int(chat_id)),
+            )
+            conn.commit()
+            return int(cur.rowcount or 0) > 0
+
+
+def list_active_telegram_subscriptions() -> List[Dict[str, Any]]:
+    with _get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM telegram_subscriptions WHERE is_active = 1 ORDER BY updated_at DESC"
+        ).fetchall()
+        return [_format_tg_sub_row(r) for r in rows]
+
+
+def mark_telegram_alert_sent(
+    chat_id: int,
+    kind: str,
+    tier: str,
+    ref_id: str,
+    sent_at: Optional[str] = None,
+) -> None:
+    ts = sent_at or _utc_now()
+    with _WRITE_LOCK:
+        with _get_conn() as conn:
+            conn.execute(
+                """
+                UPDATE telegram_subscriptions
+                SET last_alert_at = ?, last_alert_kind = ?, last_alert_tier = ?,
+                    last_alert_ref_id = ?, updated_at = ?
+                WHERE chat_id = ?
+                """,
+                (ts, str(kind), str(tier), str(ref_id), ts, int(chat_id)),
+            )
+            conn.commit()
+
+
+def log_telegram_broadcast(
+    trigger_type: str,
+    trigger_ref: str,
+    recipient_count: int,
+    sent_count: int,
+    failed_count: int,
+    summary: str,
+) -> Dict[str, Any]:
+    with _WRITE_LOCK:
+        with _get_conn() as conn:
+            now = _utc_now()
+            cur = conn.execute(
+                """
+                INSERT INTO telegram_alert_log (
+                    sent_at, trigger_type, trigger_ref, recipient_count,
+                    sent_count, failed_count, summary
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    now,
+                    str(trigger_type)[:64],
+                    str(trigger_ref)[:120],
+                    int(recipient_count),
+                    int(sent_count),
+                    int(failed_count),
+                    str(summary)[:500],
+                ),
+            )
+            conn.commit()
+            row = conn.execute("SELECT * FROM telegram_alert_log WHERE id = ?", (cur.lastrowid,)).fetchone()
+            return dict(row)
+
+
+def get_telegram_ops_stats() -> Dict[str, Any]:
+    """Return aggregate non-PII Telegram subscription and alert statistics."""
+    with _get_conn() as conn:
+        active_subs = conn.execute(
+            "SELECT COUNT(*) FROM telegram_subscriptions WHERE is_active = 1"
+        ).fetchone()[0]
+        in_domain_subs = conn.execute(
+            "SELECT COUNT(*) FROM telegram_subscriptions WHERE is_active = 1 AND in_baha_domain = 1"
+        ).fetchone()[0]
+        area_rows = conn.execute(
+            """
+            SELECT location_name, COUNT(*) AS cnt
+            FROM telegram_subscriptions
+            WHERE is_active = 1
+            GROUP BY location_name
+            ORDER BY cnt DESC, location_name ASC
+            LIMIT 5
+            """
+        ).fetchall()
+        total_alerts_sent = conn.execute(
+            "SELECT COALESCE(SUM(sent_count), 0) FROM telegram_alert_log"
+        ).fetchone()[0]
+        total_broadcasts = conn.execute(
+            "SELECT COUNT(*) FROM telegram_alert_log"
+        ).fetchone()[0]
+        last_row = conn.execute(
+            "SELECT id, sent_at, trigger_type, trigger_ref, recipient_count, sent_count, failed_count, summary "
+            "FROM telegram_alert_log ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        return {
+            "active_subscribers": int(active_subs),
+            "in_domain_subscribers": int(in_domain_subs),
+            "top_areas": [{"location_name": str(r["location_name"]), "count": int(r["cnt"])} for r in area_rows],
+            "total_alerts_sent": int(total_alerts_sent),
+            "total_broadcasts": int(total_broadcasts),
+            "last_broadcast": dict(last_row) if last_row else None,
         }

@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
-import { AlertCircle, Crosshair, RotateCcw, Ruler, X } from "lucide-react";
+import { popupContent } from "./popupContent";
+import { AlertCircle, ChevronDown, ChevronUp, Crosshair, LocateFixed, Minus, Plus, RotateCcw, Ruler, X } from "lucide-react";
+import { UI_TEXT, type UiLang } from "../i18n";
 import type {
   BasemapMode,
+  CustomBarrierSpec,
   FieldSurveyRecord,
   FloodIncident,
   MetadataResponse,
@@ -12,6 +15,7 @@ import type {
 } from "../types/flood";
 
 interface Props {
+  uiLang: UiLang;
   metadata: MetadataResponse | null;
   prediction: PredictFloodResponse | null;
   corridors: GeoJSON.FeatureCollection | null;
@@ -27,22 +31,57 @@ interface Props {
   showCulverts: boolean;
   showRoadStatus: boolean;
   showIncidents: boolean;
+  userLocation?: { lat: number; lon: number; accuracy?: number } | null;
+  locatingUser?: boolean;
   flyToTarget: { lat: number; lon: number; zoom: number; seq: number } | null;
   inspectedPoint: PointInspectResponse | null;
   inspectLoading: boolean;
+  pickingLocationMode?: boolean;
+  pickedLocation?: { lat: number; lon: number } | null;
+  customBarriers?: CustomBarrierSpec[];
+  drawingBarrierMode?: boolean;
+  barrierDraftStart?: { lat: number; lon: number } | null;
+  onChangeBasemap: (mode: BasemapMode) => void;
   onSelectCrossSectionLat: (lat: number) => void;
   onInspectPoint: (lat: number, lon: number) => void;
   onClearInspectedPoint: () => void;
   onReportIncidentAtPoint: (lat: number, lon: number) => void;
+  onPickLocation?: (lat: number, lon: number) => void;
+  onBarrierMapClick?: (lat: number, lon: number) => void;
+  onLocateUser?: () => void;
 }
+
+const TRANSECT_ENDS = [109.02, 109.4] as const;
 
 const BASEMAP_URLS: Record<BasemapMode, string[]> = {
   dark: ["https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}"],
   satellite: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
-  topo: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+  topo: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}"],
 };
 
+// Native Esri tile availability in rural Phu Yen; capping source maxzoom lets MapLibre overzoom cleanly instead of showing gray unavailable tiles.
+const BASEMAP_MAXZOOM: Record<BasemapMode, number> = {
+  dark: 16,
+  satellite: 17,
+  topo: 17,
+};
+
+const RISK_TIER_BADGE: Record<PointInspectResponse["risk_tier"], string> = {
+  NO_DATA: "bg-slate-100 text-slate-700 border-slate-300",
+  OUT_OF_DOMAIN: "bg-slate-100 text-slate-700 border-slate-300",
+  EXTREME: "bg-rose-100 text-rose-800 border-rose-300 dark:bg-rose-500/20 dark:text-rose-200 dark:border-rose-500/40",
+  HIGH: "bg-orange-100 text-orange-800 border-orange-300 dark:bg-orange-500/20 dark:text-orange-200 dark:border-orange-500/40",
+  CAUTION: "bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-500/20 dark:text-amber-200 dark:border-amber-500/40",
+  SAFE: "bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-500/20 dark:text-emerald-200 dark:border-emerald-500/40",
+};
+
+// Fit the floodplain on first load and reset without overriding pans on resize.
+function overviewZoom(container: HTMLElement) {
+  return Math.min(10.6, 10.6 + Math.log2(Math.min(container.clientWidth / 840, container.clientHeight / 720) || 1));
+}
+
 export function MapView({
+  uiLang,
   metadata,
   prediction,
   corridors,
@@ -58,20 +97,49 @@ export function MapView({
   showCulverts,
   showRoadStatus,
   showIncidents,
+  userLocation = null,
+  locatingUser = false,
   flyToTarget,
   inspectedPoint,
   inspectLoading,
+  pickingLocationMode = false,
+  pickedLocation = null,
+  customBarriers = [],
+  drawingBarrierMode = false,
+  barrierDraftStart = null,
+  onChangeBasemap,
   onSelectCrossSectionLat,
   onInspectPoint,
   onClearInspectedPoint,
   onReportIncidentAtPoint,
+  onPickLocation,
+  onBarrierMapClick,
+  onLocateUser,
 }: Props) {
+  const t = UI_TEXT[uiLang].map;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
-  const loadedRef = useRef(false);
+  const [mapLoaded, setMapLoaded] = useState(false);
   const [clickMode, setClickMode] = useState<"inspect" | "transect">("inspect");
+  const [legendOpen, setLegendOpen] = useState(() =>
+    window.matchMedia("(min-width: 1140px) and (min-height: 700px)").matches
+  );
+  const isHotspot = overlayMode === "nested_30m_hotspot";
+  const decimal = (value: number) => value.toLocaleString(uiLang === "vi" ? "vi-VN" : "en-US");
+  const legendName = overlayMode === "depth" ? t.legendDepth
+    : overlayMode === "duration" ? t.legendDuration
+    : overlayMode === "delta_h" ? t.legendDeltaH
+    : isHotspot ? t.legendHotspot30m : t.legendSar;
   const clickModeRef = useRef(clickMode);
   clickModeRef.current = clickMode;
+  const pickingModeRef = useRef(pickingLocationMode);
+  pickingModeRef.current = pickingLocationMode;
+  const onPickLocationRef = useRef(onPickLocation);
+  onPickLocationRef.current = onPickLocation;
+  const drawingBarrierRef = useRef(drawingBarrierMode);
+  drawingBarrierRef.current = drawingBarrierMode;
+  const onBarrierMapClickRef = useRef(onBarrierMapClick);
+  onBarrierMapClickRef.current = onBarrierMapClick;
 
   const onSelectLatRef = useRef(onSelectCrossSectionLat);
   onSelectLatRef.current = onSelectCrossSectionLat;
@@ -79,10 +147,13 @@ export function MapView({
   onInspectRef.current = onInspectPoint;
   const surveysRef = useRef(fieldSurveys);
   surveysRef.current = fieldSurveys;
+  const appliedBasemapRef = useRef<BasemapMode>(basemapMode);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
+    const initialBasemap = basemapMode;
+    appliedBasemapRef.current = initialBasemap;
     const map = new maplibregl.Map({
       container: containerRef.current,
       style: {
@@ -90,8 +161,10 @@ export function MapView({
         sources: {
           basemap: {
             type: "raster",
-            tiles: BASEMAP_URLS[basemapMode],
+            attribution: "Esri",
+            tiles: BASEMAP_URLS[initialBasemap],
             tileSize: 256,
+            maxzoom: BASEMAP_MAXZOOM[initialBasemap],
           },
         },
         layers: [
@@ -103,16 +176,14 @@ export function MapView({
         ],
       },
       center: [109.23, 13.025],
-      zoom: 10.6,
-      minZoom: 9,
-      maxZoom: 16,
+      zoom: overviewZoom(containerRef.current),
+      minZoom: 0,
+      maxZoom: 20,
     });
 
-    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
     map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
 
     map.on("load", () => {
-      loadedRef.current = true;
       map.addSource("flood-raster", {
         type: "image",
         url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=",
@@ -178,7 +249,7 @@ export function MapView({
         type: "circle",
         source: "flooded-roads",
         paint: {
-          "circle-radius": ["match", ["get", "severity"], "IMPASSABLE", 4.2, 3.0],
+          "circle-radius": ["interpolate", ["linear"], ["zoom"], 9, 1.4, 11, 2.8, 14, 5],
           "circle-color": ["match", ["get", "severity"], "IMPASSABLE", "#dc2626", "#facc15"],
           "circle-stroke-color": "#020617",
           "circle-stroke-width": 0.8,
@@ -191,7 +262,7 @@ export function MapView({
         id: "transect-line-layer",
         type: "line",
         source: "transect-line",
-        paint: { "line-color": "#22d3ee", "line-width": 2.0, "line-dasharray": [4, 3] },
+        paint: { "line-color": "#22d3ee", "line-width": 1.5, "line-dasharray": [5, 4] },
       });
 
       map.addSource("checkpoints", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
@@ -200,10 +271,10 @@ export function MapView({
         type: "circle",
         source: "checkpoints",
         paint: {
-          "circle-radius": 6.5,
+          "circle-radius": ["interpolate", ["linear"], ["zoom"], 9, 3, 11, 5, 14, 7],
           "circle-color": "#fbbf24",
           "circle-stroke-color": "#0f172a",
-          "circle-stroke-width": 1.8,
+          "circle-stroke-width": 1.2,
         },
       });
 
@@ -233,6 +304,95 @@ export function MapView({
         },
       });
 
+      map.addSource("user-location", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+      map.addLayer({
+        id: "user-location-halo",
+        type: "circle",
+        source: "user-location",
+        paint: {
+          "circle-radius": 16,
+          "circle-color": "#38bdf8",
+          "circle-opacity": 0.25,
+        },
+      });
+      map.addLayer({
+        id: "user-location-dot",
+        type: "circle",
+        source: "user-location",
+        paint: {
+          "circle-radius": 7,
+          "circle-color": "#0284c7",
+          "circle-stroke-color": "#ffffff",
+          "circle-stroke-width": 2.5,
+        },
+      });
+
+      map.addSource("picked-location", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+      map.addLayer({
+        id: "picked-location-halo",
+        type: "circle",
+        source: "picked-location",
+        paint: {
+          "circle-radius": 15,
+          "circle-color": "#f59e0b",
+          "circle-opacity": 0.25,
+        },
+      });
+      map.addLayer({
+        id: "picked-location-dot",
+        type: "circle",
+        source: "picked-location",
+        paint: {
+          "circle-radius": 7,
+          "circle-color": "#f59e0b",
+          "circle-stroke-color": "#ffffff",
+          "circle-stroke-width": 2.5,
+        },
+      });
+
+      map.addSource("custom-barriers", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+      map.addLayer({
+        id: "custom-barriers-line",
+        type: "line",
+        source: "custom-barriers",
+        filter: ["==", ["geometry-type"], "LineString"],
+        layout: {
+          "line-cap": "round",
+          "line-join": "round",
+        },
+        paint: {
+          "line-color": "#d946ef",
+          "line-width": 4.2,
+          "line-dasharray": [2, 1.5],
+          "line-opacity": 0.95,
+        },
+      });
+      map.addLayer({
+        id: "custom-barriers-pts",
+        type: "circle",
+        source: "custom-barriers",
+        filter: ["==", ["geometry-type"], "Point"],
+        paint: {
+          "circle-radius": 5.5,
+          "circle-color": "#f59e0b",
+          "circle-stroke-color": "#ffffff",
+          "circle-stroke-width": 1.8,
+        },
+      });
+
+      map.addSource("custom-barrier-draft", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+      map.addLayer({
+        id: "custom-barrier-draft-pt",
+        type: "circle",
+        source: "custom-barrier-draft",
+        paint: {
+          "circle-radius": 7,
+          "circle-color": "#d946ef",
+          "circle-stroke-color": "#ffffff",
+          "circle-stroke-width": 2.2,
+        },
+      });
+
       map.on("click", "checkpoints-layer", (e) => {
         const feat = e.features?.[0];
         if (!feat || feat.geometry.type !== "Point") return;
@@ -240,23 +400,21 @@ export function MapView({
         const props = feat.properties || {};
         const cid = String(props.checkpoint_id ?? "");
         const sv = surveysRef.current.find((s) => s.checkpoint_id === cid);
-        const hwmHtml =
+        const hwmText =
           sv && sv.observed_delta_h_m !== null
-            ? `<div class="mt-1 rounded bg-emerald-950/70 px-1.5 py-1 text-emerald-300">Thực đo HWM: <b>${sv.observed_delta_h_m >= 0 ? "+" : ""}${sv.observed_delta_h_m} m</b> (${sv.structure_type || "Đã khảo sát"})</div>`
-            : `<div class="mt-1 text-slate-400">Chưa nhập số đo thực địa HWM (Mở Trung tâm Hiện trường để cập nhật)</div>`;
+            ? `HWM đã nhập (${sv.survey_status}): ${sv.observed_delta_h_m} m (${sv.structure_type || "Đã khảo sát"})`
+            : "Chưa nhập số đo thực địa HWM (Mở Trung tâm Hiện trường để cập nhật)";
 
         new maplibregl.Popup({ closeButton: true, maxWidth: "295px" })
           .setLngLat(coords)
-          .setHTML(
-            `<div class="text-xs">
-              <div class="font-bold text-amber-300">${cid} (${props.corridor_zone ?? ""})</div>
-              <div class="mt-1 text-slate-300">Tọa độ: ${coords[1].toFixed(5)}°N, ${coords[0].toFixed(5)}°E</div>
-              <div class="text-slate-300">Cao độ nền: <b>${props.dem_elev_m ?? ""} m MSL</b></div>
-              <div class="text-rose-300">Dềnh mô phỏng (16.100 m³/s): <b>+${props.modeled_ct01_backwater_Q16100_m ?? ""} m</b></div>
-              <div class="text-orange-300">Kéo dài ngâm: <b>+${props.modeled_extra_stagnation_h ?? ""} giờ</b></div>
-              ${hwmHtml}
-            </div>`
-          )
+          .setDOMContent(popupContent([
+            { text: `${cid} (${props.corridor_zone ?? ""})`, className: "baha-popup-title-amber" },
+            { text: `Tọa độ: ${coords[1].toFixed(5)}°N, ${coords[0].toFixed(5)}°E` },
+            { text: `Cao độ nền: ${props.dem_elev_m ?? ""} m MSL` },
+            { text: `Dềnh mô phỏng (18.133 m³/s hợp lưu): +${props.modeled_ct01_backwater_Q16100_m ?? ""} m` },
+            { text: `Kéo dài ngâm: +${props.modeled_extra_stagnation_h ?? ""} giờ` },
+            { text: hwmText },
+          ]))
           .addTo(map);
       });
 
@@ -267,14 +425,12 @@ export function MapView({
         const p = feat.properties || {};
         new maplibregl.Popup({ closeButton: true, maxWidth: "295px" })
           .setLngLat(coords)
-          .setHTML(
-            `<div class="text-xs">
-              <div class="font-bold text-rose-300">${p.location_name ?? ""}</div>
-              <div class="mt-0.5 text-[10px] text-slate-400">${p.category ?? ""} • ${p.severity ?? ""} • Trạng thái: ${p.status ?? ""}</div>
-              <p class="mt-1 text-slate-200">${p.description ?? ""}</p>
-              <div class="mt-1 text-[10px] text-slate-400">Nguồn: ${p.reporter_name ?? ""}</div>
-            </div>`
-          )
+          .setDOMContent(popupContent([
+            { text: String(p.location_name ?? ""), className: "baha-popup-title-rose" },
+            { text: `${p.category ?? ""} • ${p.severity ?? ""} • Trạng thái: ${p.status ?? ""}` },
+            { text: String(p.description ?? "") },
+            { text: `Nguồn: ${p.reporter_name ?? ""}` },
+          ]))
           .addTo(map);
       });
 
@@ -288,10 +444,18 @@ export function MapView({
       }
 
       map.on("click", (e) => {
+        const lat = Number(e.lngLat.lat.toFixed(5));
+        const lon = Number(e.lngLat.lng.toFixed(5));
+        if (drawingBarrierRef.current && onBarrierMapClickRef.current) {
+          onBarrierMapClickRef.current(lat, lon);
+          return;
+        }
+        if (pickingModeRef.current && onPickLocationRef.current) {
+          onPickLocationRef.current(lat, lon);
+          return;
+        }
         const hits = map.queryRenderedFeatures(e.point, { layers: ["checkpoints-layer", "incidents-layer"] });
         if (hits.length > 0) return;
-        const lat = Number(Math.min(13.28, Math.max(12.82, e.lngLat.lat)).toFixed(5));
-        const lon = Number(Math.min(109.48, Math.max(108.90, e.lngLat.lng)).toFixed(5));
         if (clickModeRef.current === "transect") {
           const clampedLat = Math.min(13.165, Math.max(12.895, lat));
           onSelectLatRef.current(Number(clampedLat.toFixed(4)));
@@ -299,11 +463,21 @@ export function MapView({
           onInspectRef.current(lat, lon);
         }
       });
+
+      // Trigger reactive state updates so all layers paint even if API data arrived before map load
+      setMapLoaded(true);
     });
 
     mapRef.current = map;
+
+    const ro = new ResizeObserver(() => {
+      map.resize();
+    });
+    ro.observe(containerRef.current);
+
     return () => {
-      loadedRef.current = false;
+      ro.disconnect();
+      setMapLoaded(false);
       map.remove();
       mapRef.current = null;
     };
@@ -311,20 +485,37 @@ export function MapView({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !loadedRef.current || !flyToTarget) return;
+    if (!map || !mapLoaded || !flyToTarget) return;
     map.flyTo({ center: [flyToTarget.lon, flyToTarget.lat], zoom: flyToTarget.zoom, duration: 900 });
-  }, [flyToTarget]);
+  }, [flyToTarget, mapLoaded]);
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !loadedRef.current) return;
-    const src = map.getSource("basemap") as maplibregl.RasterTileSource | undefined;
-    if (src) src.setTiles(BASEMAP_URLS[basemapMode]);
-  }, [basemapMode]);
+    if (!map || !mapLoaded || appliedBasemapRef.current === basemapMode) return;
+    appliedBasemapRef.current = basemapMode;
+    const beforeId = map.getLayer("flood-raster-layer") ? "flood-raster-layer" : undefined;
+    if (map.getLayer("basemap-layer")) map.removeLayer("basemap-layer");
+    if (map.getSource("basemap")) map.removeSource("basemap");
+    map.addSource("basemap", {
+      type: "raster",
+      attribution: "Esri",
+      tiles: BASEMAP_URLS[basemapMode],
+      tileSize: 256,
+      maxzoom: BASEMAP_MAXZOOM[basemapMode],
+    });
+    map.addLayer(
+      {
+        id: "basemap-layer",
+        type: "raster",
+        source: "basemap",
+      },
+      beforeId
+    );
+  }, [basemapMode, mapLoaded]);
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !loadedRef.current) return;
+    if (!map || !mapLoaded) return;
     const imgSrc = map.getSource("flood-raster") as maplibregl.ImageSource | undefined;
     if (!imgSrc) return;
 
@@ -335,10 +526,11 @@ export function MapView({
       });
     } else if (overlayMode.startsWith("sar_") && metadata) {
       const sarItem = metadata.sar_overlays.find((s) => s.id === overlayMode);
-      if (sarItem && metadata.sar_corners_lonlat.length === 4) {
+      const corners = sarItem?.corners_lonlat?.length === 4 ? sarItem.corners_lonlat : metadata.sar_corners_lonlat;
+      if (sarItem && corners.length === 4) {
         imgSrc.updateImage({
           url: sarItem.url,
-          coordinates: metadata.sar_corners_lonlat as [[number, number], [number, number], [number, number], [number, number]],
+          coordinates: corners as [[number, number], [number, number], [number, number], [number, number]],
         });
       }
     } else if (prediction && prediction.mesh_corners_lonlat.length === 4) {
@@ -353,35 +545,36 @@ export function MapView({
         coordinates: prediction.mesh_corners_lonlat as [[number, number], [number, number], [number, number], [number, number]],
       });
     }
-    map.setPaintProperty("flood-raster-layer", "raster-opacity", overlayOpacity);
-  }, [overlayMode, overlayOpacity, prediction, metadata]);
+    const referenceLayer = overlayMode.startsWith("sar_") || overlayMode === "nested_30m_hotspot";
+    map.setPaintProperty("flood-raster-layer", "raster-opacity", referenceLayer || prediction ? overlayOpacity : 0);
+  }, [overlayMode, overlayOpacity, prediction, metadata, mapLoaded]);
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !loadedRef.current || !corridors) return;
+    if (!map || !mapLoaded || !corridors) return;
     const src = map.getSource("corridors") as maplibregl.GeoJSONSource | undefined;
     if (src) src.setData(corridors);
-  }, [corridors]);
+  }, [corridors, mapLoaded]);
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !loadedRef.current || !bridgesCulverts) return;
+    if (!map || !mapLoaded || !bridgesCulverts) return;
     const src = map.getSource("bridges-culverts") as maplibregl.GeoJSONSource | undefined;
     if (src) src.setData(bridgesCulverts);
     map.setLayoutProperty("bridges-culverts-layer", "visibility", showCulverts ? "visible" : "none");
-  }, [bridgesCulverts, showCulverts]);
+  }, [bridgesCulverts, showCulverts, mapLoaded]);
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !loadedRef.current || !checkpoints) return;
+    if (!map || !mapLoaded || !checkpoints) return;
     const src = map.getSource("checkpoints") as maplibregl.GeoJSONSource | undefined;
     if (src) src.setData(checkpoints);
     map.setLayoutProperty("checkpoints-layer", "visibility", showCheckpoints ? "visible" : "none");
-  }, [checkpoints, showCheckpoints]);
+  }, [checkpoints, showCheckpoints, mapLoaded]);
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !loadedRef.current) return;
+    if (!map || !mapLoaded) return;
     const src = map.getSource("incidents") as maplibregl.GeoJSONSource | undefined;
     if (src) {
       src.setData({
@@ -394,20 +587,21 @@ export function MapView({
       });
     }
     map.setLayoutProperty("incidents-layer", "visibility", showIncidents ? "visible" : "none");
-  }, [incidents, showIncidents]);
+  }, [incidents, showIncidents, mapLoaded]);
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !loadedRef.current || !prediction) return;
+    if (!map || !mapLoaded) return;
     const src = map.getSource("flooded-roads") as maplibregl.GeoJSONSource | undefined;
-    if (src) src.setData(prediction.flooded_road_geojson);
-    map.setLayoutProperty("flooded-roads-layer", "visibility", showRoadStatus ? "visible" : "none");
-  }, [prediction, showRoadStatus]);
+    if (src) src.setData(prediction?.flooded_road_geojson ?? { type: "FeatureCollection", features: [] });
+    map.setLayoutProperty("flooded-roads-layer", "visibility", showRoadStatus && prediction ? "visible" : "none");
+  }, [prediction, showRoadStatus, mapLoaded]);
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !loadedRef.current) return;
+    if (!map || !mapLoaded) return;
     const src = map.getSource("transect-line") as maplibregl.GeoJSONSource | undefined;
+    map.setLayoutProperty("transect-line-layer", "visibility", "visible");
     if (src) {
       src.setData({
         type: "FeatureCollection",
@@ -416,21 +610,28 @@ export function MapView({
             type: "Feature",
             geometry: {
               type: "LineString",
-              coordinates: [
-                [109.02, crossSectionLat],
-                [109.40, crossSectionLat],
-              ],
+              coordinates: TRANSECT_ENDS.map((lon) => [lon, crossSectionLat]),
             },
             properties: {},
           },
         ],
       });
     }
-  }, [crossSectionLat]);
+    const labels = TRANSECT_ENDS.map((lon, index) => {
+      const element = document.createElement("span");
+      element.className = "section-end";
+      element.textContent = index === 0 ? "A" : "A′";
+      element.setAttribute("aria-hidden", "true");
+      return new maplibregl.Marker({ element, anchor: index === 0 ? "left" : "right" })
+        .setLngLat([lon, crossSectionLat])
+        .addTo(map);
+    });
+    return () => labels.forEach((marker) => marker.remove());
+  }, [crossSectionLat, mapLoaded]);
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !loadedRef.current) return;
+    if (!map || !mapLoaded) return;
     const src = map.getSource("inspect-marker") as maplibregl.GeoJSONSource | undefined;
     if (src) {
       src.setData({
@@ -446,111 +647,328 @@ export function MapView({
           : [],
       });
     }
-  }, [inspectedPoint]);
+  }, [inspectedPoint, mapLoaded]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoaded) return;
+    const src = map.getSource("user-location") as maplibregl.GeoJSONSource | undefined;
+    if (src) {
+      src.setData({
+        type: "FeatureCollection",
+        features: userLocation
+          ? [
+              {
+                type: "Feature",
+                geometry: { type: "Point", coordinates: [userLocation.lon, userLocation.lat] },
+                properties: {},
+              },
+            ]
+          : [],
+      });
+    }
+  }, [userLocation, mapLoaded]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoaded) return;
+    const src = map.getSource("picked-location") as maplibregl.GeoJSONSource | undefined;
+    if (src) {
+      src.setData({
+        type: "FeatureCollection",
+        features: pickedLocation
+          ? [
+              {
+                type: "Feature",
+                geometry: { type: "Point", coordinates: [pickedLocation.lon, pickedLocation.lat] },
+                properties: {},
+              },
+            ]
+          : [],
+      });
+    }
+  }, [pickedLocation, mapLoaded]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoaded) return;
+    const src = map.getSource("custom-barriers") as maplibregl.GeoJSONSource | undefined;
+    if (src) {
+      const features: GeoJSON.Feature[] = [];
+      customBarriers.forEach((b, idx) => {
+        features.push({
+          type: "Feature",
+          geometry: {
+            type: "LineString",
+            coordinates: [
+              [b.lon_start, b.lat_start],
+              [b.lon_end, b.lat_end],
+            ],
+          },
+          properties: { idx, name: b.name, crest_rise_m: b.crest_rise_m, culvert_alpha: b.culvert_alpha },
+        });
+        features.push(
+          {
+            type: "Feature",
+            geometry: { type: "Point", coordinates: [b.lon_start, b.lat_start] },
+            properties: { idx, kind: "start" },
+          },
+          {
+            type: "Feature",
+            geometry: { type: "Point", coordinates: [b.lon_end, b.lat_end] },
+            properties: { idx, kind: "end" },
+          }
+        );
+      });
+      src.setData({ type: "FeatureCollection", features });
+    }
+    const draftSrc = map.getSource("custom-barrier-draft") as maplibregl.GeoJSONSource | undefined;
+    if (draftSrc) {
+      draftSrc.setData({
+        type: "FeatureCollection",
+        features: barrierDraftStart
+          ? [
+              {
+                type: "Feature",
+                geometry: { type: "Point", coordinates: [barrierDraftStart.lon, barrierDraftStart.lat] },
+                properties: {},
+              },
+            ]
+          : [],
+      });
+    }
+  }, [customBarriers, barrierDraftStart, mapLoaded]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoaded) return;
+    map.getCanvas().style.cursor = pickingLocationMode || drawingBarrierMode ? "crosshair" : "";
+  }, [pickingLocationMode, drawingBarrierMode, mapLoaded]);
 
   return (
     <div className="relative h-full w-full overflow-hidden">
       <div ref={containerRef} className="h-full w-full" />
 
-      {/* Top-left Map Interaction Toolbar */}
-      <div className="no-print pointer-events-auto absolute left-3 top-3 z-10 flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-950/90 p-1.5 text-[11px] shadow-xl backdrop-blur">
-        <button
-          type="button"
-          onClick={() => setClickMode("inspect")}
-          className={`flex items-center gap-1 rounded px-2 py-1 font-semibold transition ${
-            clickMode === "inspect" ? "bg-cyan-500 text-slate-950" : "text-slate-300 hover:bg-slate-800"
-          }`}
-        >
-          <Crosshair className="h-3.5 w-3.5" />
-          Tra cứu Điểm ngập
-        </button>
-        <button
-          type="button"
-          onClick={() => setClickMode("transect")}
-          className={`flex items-center gap-1 rounded px-2 py-1 font-semibold transition ${
-            clickMode === "transect" ? "bg-sky-500 text-slate-950" : "text-slate-300 hover:bg-slate-800"
-          }`}
-        >
-          <Ruler className="h-3.5 w-3.5" />
-          Dời Mặt cắt ({crossSectionLat.toFixed(3)}°N)
-        </button>
-        <button
-          type="button"
-          onClick={() => mapRef.current?.flyTo({ center: [109.23, 13.025], zoom: 10.6, duration: 700 })}
-          title="Thu phóng về toàn lưu vực"
-          className="rounded border border-slate-700 bg-slate-900 p-1 text-slate-300 hover:bg-slate-800"
-        >
-          <RotateCcw className="h-3.5 w-3.5" />
-        </button>
+      {drawingBarrierMode && (
+        <div className="map-surface map-hint">
+          {barrierDraftStart
+            ? t.drawingEnd(barrierDraftStart.lat.toFixed(4), barrierDraftStart.lon.toFixed(4))
+            : t.drawingStart}
+        </div>
+      )}
+
+      {pickingLocationMode && (
+        <div className="map-surface map-hint">
+          {t.pickingLocation}
+        </div>
+      )}
+
+      {!drawingBarrierMode && !pickingLocationMode && clickMode === "transect" && (
+        <div className="map-surface map-hint">
+          <span className="h-1.5 w-1.5 rounded-full bg-sky-500" />
+          <span className="tabular-nums">
+            {t.transectHint(crossSectionLat.toFixed(4))}
+          </span>
+        </div>
+      )}
+
+      <div className="map-tools">
+        <div className="map-surface">
+          <button
+            type="button"
+            title={t.zoomIn}
+            aria-label={t.zoomIn}
+            onClick={() => mapRef.current?.zoomIn({ duration: 250 })}
+            className="border-b border-zinc-200/80 p-1.5 text-zinc-700 transition-colors hover:bg-zinc-100 hover:text-zinc-950 dark:border-white/[0.08] dark:text-[#a1a5b0] dark:hover:bg-[#232730] dark:hover:text-[#ededef]"
+          >
+            <Plus className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            title={t.zoomOut}
+            aria-label={t.zoomOut}
+            onClick={() => mapRef.current?.zoomOut({ duration: 250 })}
+            className="p-1.5 text-zinc-700 transition-colors hover:bg-zinc-100 hover:text-zinc-950 dark:text-[#a1a5b0] dark:hover:bg-[#232730] dark:hover:text-[#ededef]"
+          >
+            <Minus className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Inspect / Transect / Reset */}
+        <div className="map-surface">
+          <button
+            type="button"
+            aria-pressed={clickMode === "inspect"}
+            onClick={() => setClickMode("inspect")}
+            title={t.inspectMode}
+            aria-label={t.inspectMode}
+            className={`rounded-lg p-1.5 transition-colors ${
+              clickMode === "inspect"
+                ? "bg-sky-50 text-sky-700 ring-1 ring-sky-500/40 dark:bg-sky-500/15 dark:text-sky-300"
+                : "text-zinc-600 hover:bg-zinc-100 dark:text-[#a1a5b0] dark:hover:bg-[#232730]"
+            }`}
+          >
+            <Crosshair className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            aria-pressed={clickMode === "transect"}
+            onClick={() => setClickMode("transect")}
+            title={t.transectMode(crossSectionLat.toFixed(4))}
+            aria-label={t.transectMode(crossSectionLat.toFixed(4))}
+            className={`rounded-lg p-1.5 transition-colors ${
+              clickMode === "transect"
+                ? "bg-sky-50 text-sky-700 ring-1 ring-sky-500/40 dark:bg-sky-500/15 dark:text-sky-300"
+                : "text-zinc-600 hover:bg-zinc-100 dark:text-[#a1a5b0] dark:hover:bg-[#232730]"
+            }`}
+          >
+            <Ruler className="h-4 w-4" />
+          </button>
+          {onLocateUser && (
+            <button
+              type="button"
+              onClick={onLocateUser}
+              disabled={locatingUser}
+              title={t.locateUser}
+              aria-label={t.locateUser}
+              className={`rounded-lg p-1.5 transition-colors disabled:opacity-60 ${
+                userLocation
+                  ? "bg-sky-50 text-sky-700 ring-1 ring-sky-500/40 dark:bg-sky-500/15 dark:text-sky-300"
+                  : "text-zinc-600 hover:bg-zinc-100 dark:text-[#a1a5b0] dark:hover:bg-[#232730]"
+              }`}
+            >
+              <LocateFixed className="h-4 w-4" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              const map = mapRef.current;
+              if (map) map.flyTo({ center: [109.23, 13.025], zoom: overviewZoom(map.getContainer()), duration: 700 });
+            }}
+            title={t.resetView}
+            aria-label={t.resetView}
+            className="rounded-lg p-1.5 text-zinc-600 transition-colors hover:bg-zinc-100 dark:text-[#a1a5b0] dark:hover:bg-[#232730]"
+          >
+            <RotateCcw className="h-4 w-4" />
+          </button>
+        </div>
       </div>
+
+      {!drawingBarrierMode && !pickingLocationMode && clickMode !== "transect" && (
+        <div className="map-surface basemaps" role="group" aria-label={uiLang === "vi" ? "Bản đồ nền" : "Basemap"}>
+          {(["dark", "satellite", "topo"] as const).map((bmId) => (
+            <button
+              key={bmId}
+              type="button"
+              aria-pressed={basemapMode === bmId}
+              onClick={() => onChangeBasemap(bmId)}
+            >
+              {t.basemap[bmId]}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Point Flood Inspector Card */}
       {(inspectedPoint || inspectLoading) && (
-        <div className="no-print pointer-events-auto absolute left-3 top-14 z-10 w-80 rounded-lg border border-cyan-500/50 bg-slate-950/95 p-3 text-xs shadow-2xl backdrop-blur">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-bold text-cyan-300">
-              {inspectLoading ? "Đang trích xuất tọa độ..." : `Tra cứu Tọa độ (${inspectedPoint?.latitude_deg.toFixed(4)}°N, ${inspectedPoint?.longitude_deg.toFixed(4)}°E)`}
-            </span>
-            <button
-              type="button"
-              onClick={onClearInspectedPoint}
-              className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-white"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
+        <div className="map-surface point-info">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 pb-2 dark:border-white/[0.08]">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="h-2 w-2 shrink-0 rounded-full bg-sky-500 dark:bg-sky-400" />
+              <span className="truncate font-mono text-xs font-semibold tabular-nums text-slate-900 dark:text-white">
+                {inspectLoading
+                  ? t.loadingCoords
+                  : `${inspectedPoint?.latitude_deg.toFixed(4)}°N, ${inspectedPoint?.longitude_deg.toFixed(4)}°E`}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {inspectedPoint && (
+                <span className={`rounded border px-1.5 py-0.5 font-mono text-xs font-semibold ${RISK_TIER_BADGE[inspectedPoint.risk_tier]}`}>
+                  {inspectedPoint.risk_tier}
+                </span>
+              )}
+              <button
+                type="button"
+                title={t.closeTitle}
+                aria-label={t.closeTitle}
+                onClick={onClearInspectedPoint}
+                className="rounded p-0.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
 
           {inspectedPoint && (
-            <div className="mt-2 space-y-1.5 text-[11px]">
-              <div className="grid grid-cols-2 gap-1.5 rounded border border-slate-800 bg-slate-900/80 p-2">
-                <div>
-                  <div className="text-[10px] text-slate-400">Độ sâu ngập h</div>
-                  <div className="text-sm font-bold text-sky-300 tabular-nums">{inspectedPoint.flood_depth_m.toFixed(2)} m</div>
+            <div className="mt-2 space-y-2 text-xs">
+              {/* 3-Column Stitch V3 Metric Tiles */}
+              {inspectedPoint.in_active_floodplain && <div className="grid grid-cols-3 gap-1.5 text-center">
+                <div className="rounded border border-slate-200 bg-slate-50 p-1.5 dark:border-[#1E293B] dark:bg-[#070D19]/70">
+                  <div className="text-xs text-slate-500 dark:text-slate-400">{t.depthLabel}</div>
+                  <div className="font-mono text-[13px] font-semibold tabular-nums text-sky-700 dark:text-sky-300">
+                    {inspectedPoint.flood_depth_m.toFixed(2)} m
+                  </div>
                 </div>
-                <div>
-                  <div className="text-[10px] text-slate-400">Độ dềnh ΔH</div>
-                  <div className="text-sm font-bold text-rose-300 tabular-nums">
+                <div className="rounded border border-slate-200 bg-slate-50 p-1.5 dark:border-[#1E293B] dark:bg-[#070D19]/70">
+                  <div className="text-xs text-slate-500 dark:text-slate-400">{t.deltaHLabel}</div>
+                  <div className="font-mono text-[13px] font-semibold tabular-nums text-rose-700 dark:text-rose-400">
                     {inspectedPoint.delta_h_m >= 0 ? "+" : ""}
                     {inspectedPoint.delta_h_m.toFixed(3)} m
                   </div>
                 </div>
-                <div>
-                  <div className="text-[10px] text-slate-400">Mặt nước / Nền</div>
-                  <div className="font-semibold text-slate-200 tabular-nums">
-                    {inspectedPoint.water_surface_elev_m.toFixed(2)}m / {inspectedPoint.ground_elev_m.toFixed(2)}m
+                <div className="rounded border border-slate-200 bg-slate-50 p-1.5 dark:border-[#1E293B] dark:bg-[#070D19]/70">
+                  <div className="text-xs text-slate-500 dark:text-slate-400">{t.durationLabel}</div>
+                  <div className="font-mono text-[13px] font-semibold leading-tight tabular-nums text-amber-700 dark:text-amber-300">
+                    {inspectedPoint.duration_hours.toFixed(1)}h
+                  </div>
+                  <div className="font-mono text-xs tabular-nums text-amber-600 dark:text-amber-300/80">
+                    (+{Math.max(0, inspectedPoint.extra_duration_hours).toFixed(1)}h)
                   </div>
                 </div>
-                <div>
-                  <div className="text-[10px] text-slate-400">Ngâm ≥0,3m</div>
-                  <div className="font-semibold text-amber-300 tabular-nums">
-                    {inspectedPoint.duration_hours.toFixed(1)}h (+{Math.max(0, inspectedPoint.extra_duration_hours).toFixed(1)}h)
-                  </div>
-                </div>
-              </div>
+              </div>}
+
+              {inspectedPoint.in_active_floodplain && <div className="flex items-center justify-between border-t border-slate-200 pt-1.5 text-xs dark:border-slate-800/80">
+                <span className="text-slate-500 dark:text-slate-400">{t.waterGroundLabel}</span>
+                <span className="font-mono font-semibold tabular-nums text-slate-800 dark:text-slate-200">
+                  {inspectedPoint.water_surface_elev_m.toFixed(2)}m / {inspectedPoint.ground_elev_m.toFixed(2)}m
+                </span>
+              </div>}
 
               {inspectedPoint.nested_30m_available && inspectedPoint.nested_30m_delta_h_m != null && (
-                <div className="rounded border border-orange-500/40 bg-orange-500/10 px-2 py-1 text-[10.5px] text-orange-200">
-                  Lưới lồng 30m Hòa Thịnh: ΔH = <b>{inspectedPoint.nested_30m_delta_h_m >= 0 ? "+" : ""}{inspectedPoint.nested_30m_delta_h_m.toFixed(3)} m</b> (DEM 30m: {inspectedPoint.nested_30m_dem_m?.toFixed(2)} m)
+                <div className="rounded border border-orange-300 bg-orange-50 px-2 py-1 text-xs text-orange-900 dark:border-orange-500/40 dark:bg-orange-500/10 dark:text-orange-200">
+                  {t.ref30mPrefix}{" "}
+                  <b className="font-mono">
+                    {inspectedPoint.nested_30m_delta_h_m >= 0 ? "+" : ""}
+                    {inspectedPoint.nested_30m_delta_h_m.toFixed(3)} m
+                  </b>{" "}
+                  (DEM 30m: {inspectedPoint.nested_30m_dem_m?.toFixed(2)} m)
                 </div>
               )}
 
-              <div className="text-[10.5px] leading-snug text-slate-300">{inspectedPoint.advisory_vi}</div>
+              <div className="text-xs leading-snug text-slate-700 dark:text-slate-300">
+                {inspectedPoint.advisory_vi}
+              </div>
 
-              <div className="flex gap-1.5 pt-1">
+              <div className="flex gap-1.5 pt-0.5">
                 <button
                   type="button"
-                  onClick={() => onSelectCrossSectionLat(Math.min(13.165, Math.max(12.895, Number(inspectedPoint.latitude_deg.toFixed(4)))))}
-                  className="flex-1 rounded bg-sky-500/20 px-2 py-1 text-[10.5px] font-semibold text-sky-200 ring-1 ring-sky-500/40 hover:bg-sky-500/30"
+                  onClick={() =>
+                    onSelectCrossSectionLat(
+                      Math.min(13.165, Math.max(12.895, Number(inspectedPoint.latitude_deg.toFixed(4))))
+                    )
+                  }
+                  className="flex-1 rounded bg-sky-600/15 px-2 py-1 text-xs font-semibold text-sky-800 ring-1 ring-sky-500/40 hover:bg-sky-600/25 dark:bg-sky-500/20 dark:text-sky-200 dark:hover:bg-sky-500/30"
                 >
-                  Đặt mặt cắt ngang
+                  {t.setTransectBtn}
                 </button>
                 <button
                   type="button"
                   onClick={() => onReportIncidentAtPoint(inspectedPoint.latitude_deg, inspectedPoint.longitude_deg)}
-                  className="flex items-center gap-1 rounded bg-rose-500/20 px-2 py-1 text-[10.5px] font-semibold text-rose-200 ring-1 ring-rose-500/40 hover:bg-rose-500/30"
+                  className="flex items-center gap-1 rounded bg-rose-600/15 px-2 py-1 text-xs font-semibold text-rose-800 ring-1 ring-rose-500/40 hover:bg-rose-600/25 dark:bg-rose-500/20 dark:text-rose-200 dark:hover:bg-rose-500/30"
                 >
                   <AlertCircle className="h-3 w-3" />
-                  Báo sự cố
+                  {t.reportIncidentBtn}
                 </button>
               </div>
             </div>
@@ -558,86 +976,92 @@ export function MapView({
         </div>
       )}
 
-      {/* Dynamic Floating Legend */}
-      <div className="no-print pointer-events-auto absolute bottom-3 right-3 z-10 w-64 rounded-lg border border-slate-700/80 bg-slate-950/90 p-2.5 text-[11px] shadow-xl backdrop-blur">
-        <div className="mb-1.5 font-semibold text-slate-200">
-          {overlayMode === "depth" && "Độ sâu ngập mô phỏng h(x,y)"}
-          {overlayMode === "delta_h" && "Độ dềnh nước ΔH (Active − Baseline)"}
-          {overlayMode === "duration" && "Thời gian ngâm ngập h ≥ 0,30 m"}
-          {overlayMode === "nested_30m_hotspot" && "Lưới lồng 30m Hòa Thịnh (ΔH CT.01)"}
-          {overlayMode.startsWith("sar_") && "Vệ tinh Sentinel-1 SAR (VV/VH Otsu)"}
-        </div>
+      <div className="map-surface map-legend" data-expanded={legendOpen}>
+        <button
+          className="legend-toggle"
+          type="button"
+          onClick={() => setLegendOpen((v) => !v)}
+          aria-expanded={legendOpen}
+          aria-label={legendOpen ? t.closeLegendTitle : t.openLegendTitle}
+        >
+          <span>{legendOpen ? legendName : t.legendBtn}</span>
+          {legendOpen ? <ChevronDown /> : <ChevronUp />}
+        </button>
 
+        {legendOpen && <>
+        {/* Match the continuous ramps used by the raster encoders. */}
         {overlayMode === "depth" && (
-          <div>
-            <div className="h-2.5 w-full rounded bg-gradient-to-r from-[#38bdf8] via-[#0284c7] to-[#7c3aed]" />
-            <div className="mt-1 flex justify-between text-[10px] text-slate-400">
-              <span>0,12 m</span>
-              <span>1,8 m</span>
-              <span>≥ 3,6 m</span>
-            </div>
+          <div className="legend-scale depth">
+            <span>{decimal(0.12)}</span>
+            <span>{decimal(1.87)}</span>
+            <span>≥ {decimal(3.62)}</span>
           </div>
         )}
-        {(overlayMode === "delta_h" || overlayMode === "nested_30m_hotspot") && (
-          <div>
-            <div className="h-2.5 w-full rounded bg-gradient-to-r from-[#38bdf8] via-slate-700 to-[#dc2626]" />
-            <div className="mt-1 flex justify-between text-[10px] text-slate-400">
-              <span>−0,35 m (Rút)</span>
-              <span>0 m</span>
-              <span>{overlayMode === "nested_30m_hotspot" ? "+0,87 m (30m)" : "+0,45 m (Dềnh)"}</span>
-            </div>
+        {(overlayMode === "delta_h" || isHotspot) && (
+          <div className={`legend-scale difference ${isHotspot ? "hotspot" : ""}`}>
+            <span>≤ −{decimal(0.38)} m</span>
+            <span>0</span>
+            <span>≥ +{decimal(isHotspot ? 0.68 : 0.45)} m</span>
           </div>
+        )}
+        {isHotspot && metadata?.hotspot_30m_meta && (
+          <p className="mt-1 text-[var(--muted)]">
+            {uiLang === "vi" ? "ΔH cực đại" : "Peak ΔH"} · {decimal(metadata.hotspot_30m_meta.max_delta_h_m)} m
+          </p>
         )}
         {overlayMode === "duration" && (
-          <div>
-            <div className="h-2.5 w-full rounded bg-gradient-to-r from-[#facc15] via-[#ea580c] to-[#991b1b]" />
-            <div className="mt-1 flex justify-between text-[10px] text-slate-400">
-              <span>0,25 h</span>
-              <span>4,0 h</span>
-              <span>≥ 7,8 h</span>
-            </div>
+          <div className="legend-scale duration">
+            <span>{t.durMin}</span>
+            <span>{t.durMid}</span>
+            <span>{t.durMax}</span>
           </div>
         )}
         {overlayMode === "sar_20251121" && (
-          <div className="flex flex-col gap-1 text-[10px] text-slate-300">
+          <div className="flex flex-col gap-1 text-xs text-zinc-700 dark:text-[#a1a5b0]">
             <div className="flex items-center gap-2">
-              <span className="inline-block h-2.5 w-2.5 rounded-sm bg-[#0284c7]" /> Ngập lặp lại (2021 &amp; 2025)
+              <span className="inline-block h-2.5 w-2.5 rounded-sm bg-[#0284c7]" /> {t.sar21Repeat}
             </div>
             <div className="flex items-center gap-2">
-              <span className="inline-block h-2.5 w-2.5 rounded-sm bg-[#00f5d4]" /> Mở rộng mới 21/11/2025
+              <span className="inline-block h-2.5 w-2.5 rounded-sm bg-[#00f5d4]" /> {t.sar21New}
             </div>
           </div>
         )}
         {overlayMode === "sar_20251128" && (
-          <div className="flex flex-col gap-1 text-[10px] text-slate-300">
+          <div className="flex flex-col gap-1 text-xs text-zinc-700 dark:text-[#a1a5b0]">
             <div className="flex items-center gap-2">
-              <span className="inline-block h-2.5 w-2.5 rounded-sm bg-[#2563eb]" /> Ngâm 9 ngày (21 &amp; 28/11)
+              <span className="inline-block h-2.5 w-2.5 rounded-sm bg-[#2563eb]" /> {t.sar28Persist}
             </div>
             <div className="flex items-center gap-2">
-              <span className="inline-block h-2.5 w-2.5 rounded-sm bg-[#f59e0b]" /> Tồn dư 28/11/2025
+              <span className="inline-block h-2.5 w-2.5 rounded-sm bg-[#f59e0b]" /> {t.sar28Resid}
             </div>
           </div>
         )}
-        {(overlayMode === "sar_20251115" || overlayMode === "sar_20251116" || overlayMode === "sar_20211130" || overlayMode === "sar_20201111") && (
-          <div className="flex items-center gap-2 text-[10px] text-slate-300">
-            <span className="inline-block h-2.5 w-2.5 rounded-sm bg-[#0ea5e9]" /> Diện ngập thực đo Sentinel-1
+        {(overlayMode === "sar_20251115" ||
+          overlayMode === "sar_20251116" ||
+          overlayMode === "sar_20211130" ||
+          overlayMode === "sar_20201111") && (
+          <div className="flex items-center gap-2 text-xs text-zinc-700 dark:text-[#a1a5b0]">
+            <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{
+              background: overlayMode === "sar_20211130" ? "#0ea5e9" : overlayMode === "sar_20251116" ? "#22d3ee" : "#38bdf8",
+            }} /> {t.sarObserved}
           </div>
         )}
 
-        <div className="mt-2 grid grid-cols-2 gap-x-2 gap-y-1 border-t border-slate-800 pt-1.5 text-[10px] text-slate-300">
-          <div className="flex items-center gap-1.5">
-            <span className="inline-block h-0.5 w-3.5 bg-red-500" /> Cao tốc CT.01
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="inline-block h-0.5 w-3.5 bg-amber-500" /> Quốc lộ 1A
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="inline-block h-2 w-2 rounded-full bg-amber-400" /> 12 Điểm HWM
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="inline-block h-2 w-2 rounded-full bg-rose-500 ring-1 ring-white" /> Sự cố Hiện trường
-          </div>
+        <div className="legend-symbols">
+          <span><i className="rounded-sm bg-[#ef4444]" />{t.vecCt01}</span>
+          <span><i className="bg-[#f59e0b]" />{t.vecQl1a}</span>
+          {showCheckpoints && <span><i className="dot bg-[#fbbf24]" />{t.vecHwm(checkpoints?.features.length ?? 0)}</span>}
+          {showIncidents && <span><i className="dot bg-[#e11d48] ring-1 ring-zinc-800 dark:ring-white" />{t.vecIncidents}</span>}
+          {showRoadStatus && <>
+            <span><i className="dot bg-[#dc2626]" />{uiLang === "vi" ? "Đường bị chia cắt" : "Impassable road"}</span>
+            <span><i className="dot bg-[#facc15]" />{uiLang === "vi" ? "Đường cảnh báo" : "Road caution"}</span>
+          </>}
+          {showCulverts && <>
+            <span><i className="dot bg-[#22d3ee]" />{uiLang === "vi" ? "Cống" : "Culvert"}</span>
+            <span><i className="dot bg-[#94a3b8]" />{uiLang === "vi" ? "Cầu" : "Bridge"}</span>
+          </>}
         </div>
+        </>}
       </div>
     </div>
   );
