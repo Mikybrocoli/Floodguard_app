@@ -2,15 +2,15 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://YOUR-BACKEND-URL.onrender.com/api/:path*"
+      "destination": "https://miky-floodguard-app-bxya.onrender.com/api/:path*"
     },
     {
       "source": "/static/:path*",
-      "destination": "https://YOUR-BACKEND-URL.onrender.com/static/:path*"
+      "destination": "https://miky-floodguard-app-bxya.onrender.com/static/:path*"
     },
     {
       "source": "/tg-map",
-      "destination": "https://YOUR-BACKEND-URL.onrender.com/tg-map"
+      "destination": "https://miky-floodguard-app-bxya.onrender.com/tg-map"
     },
     {
       "source": "/(.*)",
