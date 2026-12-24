@@ -42,6 +42,7 @@ jobs:
         env:
           BAHA_ENV: production
           BAHA_ENABLE_AUTO_SYNC: "false"
+          BAHA_EXPERT_ACCESS_PASSWORD: "ci-test-expert-password"
         run: |
           python backend/tests/test_security_regressions.py
           python backend/tests/test_api.py
