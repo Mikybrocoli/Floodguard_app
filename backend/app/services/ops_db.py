@@ -6,21 +6,310 @@ from datetime import datetime, timedelta, timezone
 import io
 import json
 import math
+import re
 import sqlite3
 import threading
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlparse
 
-from app.core.config import OPS_DB_PATH, SPATIAL_DIR
+from app.core.config import DATABASE_URL, OPS_DB_PATH, SPATIAL_DIR
 
 _WRITE_LOCK = threading.Lock()
+_PG_RETURNING_ID_TABLES = (
+    "flood_incidents",
+    "operational_bulletins",
+    "dam_telemetry",
+    "telegram_alert_log",
+)
+_INSERT_TABLE_RE = re.compile(r"^\s*INSERT\s+INTO\s+([a-zA-Z_][a-zA-Z0-9_]*)\b", re.IGNORECASE)
+_RETURNING_OR_CONFLICT_RE = re.compile(r"\b(RETURNING|ON\s+CONFLICT)\b", re.IGNORECASE)
+
+_PG_SCHEMA_STATEMENTS: List[str] = [
+    """
+    CREATE TABLE IF NOT EXISTS field_surveys (
+        checkpoint_id TEXT PRIMARY KEY,
+        corridor_zone TEXT NOT NULL,
+        latitude_deg DOUBLE PRECISION NOT NULL,
+        longitude_deg DOUBLE PRECISION NOT NULL,
+        dem_elev_m DOUBLE PRECISION NOT NULL,
+        modeled_delta_h_m DOUBLE PRECISION NOT NULL,
+        modeled_extra_duration_h DOUBLE PRECISION NOT NULL,
+        observed_chainage_km TEXT DEFAULT '',
+        structure_type TEXT DEFAULT '',
+        aperture_width_m DOUBLE PRECISION,
+        aperture_height_m DOUBLE PRECISION,
+        barrel_count INTEGER,
+        invert_elev_m DOUBLE PRECISION,
+        debris_blockage_pct DOUBLE PRECISION,
+        west_hwm_m DOUBLE PRECISION,
+        east_hwm_m DOUBLE PRECISION,
+        observed_delta_h_m DOUBLE PRECISION,
+        resident_duration_h DOUBLE PRECISION,
+        surveyor_name TEXT DEFAULT '',
+        notes TEXT DEFAULT '',
+        survey_status TEXT DEFAULT 'PENDING',
+        updated_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS flood_incidents (
+        id BIGSERIAL PRIMARY KEY,
+        created_at TEXT NOT NULL,
+        location_name TEXT NOT NULL,
+        latitude_deg DOUBLE PRECISION NOT NULL,
+        longitude_deg DOUBLE PRECISION NOT NULL,
+        category TEXT NOT NULL,
+        severity TEXT NOT NULL,
+        measured_depth_m DOUBLE PRECISION,
+        reporter_name TEXT NOT NULL,
+        description TEXT NOT NULL,
+        photo_url TEXT DEFAULT '',
+        ai_triage_status TEXT NOT NULL DEFAULT 'UNCHECKED',
+        ai_triage_reason TEXT DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'OPEN'
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS operational_bulletins (
+        id BIGSERIAL PRIMARY KEY,
+        created_at TEXT NOT NULL,
+        author TEXT NOT NULL,
+        alert_level TEXT NOT NULL,
+        title TEXT NOT NULL,
+        message TEXT NOT NULL,
+        discharge_rate DOUBLE PRECISION NOT NULL,
+        rainfall_24h DOUBLE PRECISION NOT NULL,
+        tide_level DOUBLE PRECISION NOT NULL,
+        infra_state TEXT NOT NULL,
+        culvert_alpha DOUBLE PRECISION NOT NULL,
+        inundated_area_km2 DOUBLE PRECISION NOT NULL,
+        west_p95_delta_h_m DOUBLE PRECISION NOT NULL,
+        road_impassable_pct DOUBLE PRECISION NOT NULL,
+        is_active INTEGER NOT NULL DEFAULT 1
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS field_survey_audit (
+        id BIGSERIAL PRIMARY KEY,
+        checkpoint_id TEXT NOT NULL,
+        changed_at TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        action TEXT NOT NULL,
+        reviewer_name TEXT,
+        before_json TEXT NOT NULL,
+        after_json TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS dam_telemetry (
+        id BIGSERIAL PRIMARY KEY,
+        recorded_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        ttl_hours DOUBLE PRECISION NOT NULL DEFAULT 6.0,
+        discharge_rate DOUBLE PRECISION NOT NULL,
+        cung_son_level_m DOUBLE PRECISION,
+        rainfall_24h DOUBLE PRECISION,
+        tide_level DOUBLE PRECISION,
+        source_ref TEXT NOT NULL,
+        operator TEXT NOT NULL,
+        notes TEXT DEFAULT '',
+        use_field_verified_culverts INTEGER NOT NULL DEFAULT 0,
+        is_active INTEGER NOT NULL DEFAULT 1
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS telegram_subscriptions (
+        chat_id BIGINT PRIMARY KEY,
+        username TEXT DEFAULT '',
+        display_name TEXT DEFAULT '',
+        location_name TEXT NOT NULL,
+        latitude_deg DOUBLE PRECISION NOT NULL,
+        longitude_deg DOUBLE PRECISION NOT NULL,
+        in_baha_domain INTEGER NOT NULL DEFAULT 1,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        last_alert_at TEXT,
+        last_alert_kind TEXT DEFAULT '',
+        last_alert_tier TEXT DEFAULT '',
+        last_alert_ref_id TEXT DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS telegram_alert_log (
+        id BIGSERIAL PRIMARY KEY,
+        sent_at TEXT NOT NULL,
+        trigger_type TEXT NOT NULL,
+        trigger_ref TEXT NOT NULL,
+        recipient_count INTEGER NOT NULL,
+        sent_count INTEGER NOT NULL,
+        failed_count INTEGER NOT NULL,
+        summary TEXT NOT NULL
+    )
+    """,
+    "ALTER TABLE dam_telemetry ADD COLUMN IF NOT EXISTS use_field_verified_culverts INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE flood_incidents ADD COLUMN IF NOT EXISTS photo_url TEXT DEFAULT ''",
+    "ALTER TABLE flood_incidents ADD COLUMN IF NOT EXISTS ai_triage_status TEXT NOT NULL DEFAULT 'UNCHECKED'",
+    "ALTER TABLE flood_incidents ADD COLUMN IF NOT EXISTS ai_triage_reason TEXT DEFAULT ''",
+]
 
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _is_postgres() -> bool:
+    return bool(DATABASE_URL and DATABASE_URL.lower().startswith(("postgres://", "postgresql://")))
+
+
+class _PgRow(dict):
+    """Dict-like row compatible with both string keys and sqlite3-style integer indexing."""
+
+    def __getitem__(self, key: Any) -> Any:
+        if isinstance(key, int):
+            return list(self.values())[key]
+        return super().__getitem__(key)
+
+
+def _pg_row_factory(cursor: Any):
+    desc = getattr(cursor, "description", None)
+    if desc is None:
+        return lambda _values: _PgRow()
+    cols = [col.name if hasattr(col, "name") else col[0] for col in desc]
+
+    def make_row(values: Any) -> _PgRow:
+        return _PgRow(zip(cols, values))
+
+    return make_row
+
+
+def _translate_qmarks(sql: str) -> str:
+    out: List[str] = []
+    in_single = False
+    i = 0
+    n = len(sql)
+    while i < n:
+        ch = sql[i]
+        if ch == "'":
+            out.append(ch)
+            if in_single and i + 1 < n and sql[i + 1] == "'":
+                out.append("'")
+                i += 2
+                continue
+            in_single = not in_single
+        elif ch == "?" and not in_single:
+            out.append("%s")
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _maybe_add_returning_id(sql: str) -> Tuple[str, bool]:
+    match = _INSERT_TABLE_RE.match(sql)
+    if not match:
+        return sql, False
+    table = match.group(1).lower()
+    if table not in _PG_RETURNING_ID_TABLES or _RETURNING_OR_CONFLICT_RE.search(sql):
+        return sql, False
+    return f"{sql.rstrip().rstrip(';')} RETURNING id", True
+
+
+class _PgCursor:
+    def __init__(self, cursor: Any, returning_id: bool = False) -> None:
+        self._cursor = cursor
+        self.rowcount = getattr(cursor, "rowcount", -1)
+        self.lastrowid: Optional[int] = None
+        if returning_id:
+            row = cursor.fetchone()
+            if row is not None:
+                self.lastrowid = row[0]
+
+    def fetchone(self) -> Any:
+        return self._cursor.fetchone()
+
+    def fetchall(self) -> List[Any]:
+        return self._cursor.fetchall()
+
+
+class _PgConn:
+    def __init__(self, conn: Any) -> None:
+        self._conn = conn
+
+    def execute(self, sql: str, params: Any = None) -> _PgCursor:
+        pg_sql = _translate_qmarks(sql)
+        pg_sql, returning_id = _maybe_add_returning_id(pg_sql)
+        cur = self._conn.cursor()
+        if params is None:
+            cur.execute(pg_sql)
+        else:
+            cur.execute(pg_sql, params)
+        return _PgCursor(cur, returning_id=returning_id)
+
+    def executemany(self, sql: str, seq_of_params: Any) -> _PgCursor:
+        pg_sql = _translate_qmarks(sql)
+        cur = self._conn.cursor()
+        cur.executemany(pg_sql, seq_of_params)
+        return _PgCursor(cur)
+
+    def commit(self) -> None:
+        self._conn.commit()
+
+    def rollback(self) -> None:
+        self._conn.rollback()
+
+    def close(self) -> None:
+        self._conn.close()
+
+    def __enter__(self) -> "_PgConn":
+        return self
+
+    def __exit__(self, exc_type: Any, _exc_val: Any, _exc_tb: Any) -> None:
+        if exc_type is not None:
+            self.rollback()
+        else:
+            self.commit()
+
+
+def _connect_postgres() -> _PgConn:
+    try:
+        import psycopg
+    except ImportError as exc:
+        raise RuntimeError(
+            "PostgreSQL DATABASE_URL is configured but psycopg is not installed. "
+            "Install psycopg[binary]>=3.2.0 from backend/requirements.txt."
+        ) from exc
+
+    dsn = DATABASE_URL
+    if dsn.lower().startswith("postgres://"):
+        dsn = "postgresql://" + dsn[len("postgres://"):]
+
+    host = (urlparse(dsn).hostname or "").lower()
+    extra_kwargs: Dict[str, Any] = {}
+    if "sslmode=" not in dsn.lower() and host not in ("localhost", "127.0.0.1", "::1"):
+        extra_kwargs["sslmode"] = "require"
+
+    raw_conn = psycopg.connect(
+        dsn,
+        connect_timeout=10,
+        row_factory=_pg_row_factory,
+        prepare_threshold=None,
+        **extra_kwargs,
+    )
+    return _PgConn(raw_conn)
+
+
 @contextmanager
 def _get_conn():
+    if _is_postgres():
+        conn = _connect_postgres()
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
+        return
+
     OPS_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(OPS_DB_PATH), timeout=10.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
@@ -36,134 +325,138 @@ def _get_conn():
 def init_db() -> None:
     with _WRITE_LOCK:
         with _get_conn() as conn:
-            conn.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS field_surveys (
-                    checkpoint_id TEXT PRIMARY KEY,
-                    corridor_zone TEXT NOT NULL,
-                    latitude_deg REAL NOT NULL,
-                    longitude_deg REAL NOT NULL,
-                    dem_elev_m REAL NOT NULL,
-                    modeled_delta_h_m REAL NOT NULL,
-                    modeled_extra_duration_h REAL NOT NULL,
-                    observed_chainage_km TEXT DEFAULT '',
-                    structure_type TEXT DEFAULT '',
-                    aperture_width_m REAL,
-                    aperture_height_m REAL,
-                    barrel_count INTEGER,
-                    invert_elev_m REAL,
-                    debris_blockage_pct REAL,
-                    west_hwm_m REAL,
-                    east_hwm_m REAL,
-                    observed_delta_h_m REAL,
-                    resident_duration_h REAL,
-                    surveyor_name TEXT DEFAULT '',
-                    notes TEXT DEFAULT '',
-                    survey_status TEXT DEFAULT 'PENDING',
-                    updated_at TEXT NOT NULL
-                );
+            if _is_postgres():
+                for stmt in _PG_SCHEMA_STATEMENTS:
+                    conn.execute(stmt)
+            else:
+                conn.executescript(
+                    """
+                    CREATE TABLE IF NOT EXISTS field_surveys (
+                        checkpoint_id TEXT PRIMARY KEY,
+                        corridor_zone TEXT NOT NULL,
+                        latitude_deg REAL NOT NULL,
+                        longitude_deg REAL NOT NULL,
+                        dem_elev_m REAL NOT NULL,
+                        modeled_delta_h_m REAL NOT NULL,
+                        modeled_extra_duration_h REAL NOT NULL,
+                        observed_chainage_km TEXT DEFAULT '',
+                        structure_type TEXT DEFAULT '',
+                        aperture_width_m REAL,
+                        aperture_height_m REAL,
+                        barrel_count INTEGER,
+                        invert_elev_m REAL,
+                        debris_blockage_pct REAL,
+                        west_hwm_m REAL,
+                        east_hwm_m REAL,
+                        observed_delta_h_m REAL,
+                        resident_duration_h REAL,
+                        surveyor_name TEXT DEFAULT '',
+                        notes TEXT DEFAULT '',
+                        survey_status TEXT DEFAULT 'PENDING',
+                        updated_at TEXT NOT NULL
+                    );
 
-                CREATE TABLE IF NOT EXISTS flood_incidents (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    created_at TEXT NOT NULL,
-                    location_name TEXT NOT NULL,
-                    latitude_deg REAL NOT NULL,
-                    longitude_deg REAL NOT NULL,
-                    category TEXT NOT NULL,
-                    severity TEXT NOT NULL,
-                    measured_depth_m REAL,
-                    reporter_name TEXT NOT NULL,
-                    description TEXT NOT NULL,
-                    photo_url TEXT DEFAULT '',
-                    ai_triage_status TEXT NOT NULL DEFAULT 'UNCHECKED',
-                    ai_triage_reason TEXT DEFAULT '',
-                    status TEXT NOT NULL DEFAULT 'OPEN'
-                );
+                    CREATE TABLE IF NOT EXISTS flood_incidents (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        created_at TEXT NOT NULL,
+                        location_name TEXT NOT NULL,
+                        latitude_deg REAL NOT NULL,
+                        longitude_deg REAL NOT NULL,
+                        category TEXT NOT NULL,
+                        severity TEXT NOT NULL,
+                        measured_depth_m REAL,
+                        reporter_name TEXT NOT NULL,
+                        description TEXT NOT NULL,
+                        photo_url TEXT DEFAULT '',
+                        ai_triage_status TEXT NOT NULL DEFAULT 'UNCHECKED',
+                        ai_triage_reason TEXT DEFAULT '',
+                        status TEXT NOT NULL DEFAULT 'OPEN'
+                    );
 
-                CREATE TABLE IF NOT EXISTS operational_bulletins (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    created_at TEXT NOT NULL,
-                    author TEXT NOT NULL,
-                    alert_level TEXT NOT NULL,
-                    title TEXT NOT NULL,
-                    message TEXT NOT NULL,
-                    discharge_rate REAL NOT NULL,
-                    rainfall_24h REAL NOT NULL,
-                    tide_level REAL NOT NULL,
-                    infra_state TEXT NOT NULL,
-                    culvert_alpha REAL NOT NULL,
-                    inundated_area_km2 REAL NOT NULL,
-                    west_p95_delta_h_m REAL NOT NULL,
-                    road_impassable_pct REAL NOT NULL,
-                    is_active INTEGER NOT NULL DEFAULT 1
-                );
+                    CREATE TABLE IF NOT EXISTS operational_bulletins (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        created_at TEXT NOT NULL,
+                        author TEXT NOT NULL,
+                        alert_level TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        message TEXT NOT NULL,
+                        discharge_rate REAL NOT NULL,
+                        rainfall_24h REAL NOT NULL,
+                        tide_level REAL NOT NULL,
+                        infra_state TEXT NOT NULL,
+                        culvert_alpha REAL NOT NULL,
+                        inundated_area_km2 REAL NOT NULL,
+                        west_p95_delta_h_m REAL NOT NULL,
+                        road_impassable_pct REAL NOT NULL,
+                        is_active INTEGER NOT NULL DEFAULT 1
+                    );
 
-                CREATE TABLE IF NOT EXISTS field_survey_audit (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    checkpoint_id TEXT NOT NULL,
-                    changed_at TEXT NOT NULL,
-                    actor TEXT NOT NULL,
-                    action TEXT NOT NULL,
-                    reviewer_name TEXT,
-                    before_json TEXT NOT NULL,
-                    after_json TEXT NOT NULL
-                );
+                    CREATE TABLE IF NOT EXISTS field_survey_audit (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        checkpoint_id TEXT NOT NULL,
+                        changed_at TEXT NOT NULL,
+                        actor TEXT NOT NULL,
+                        action TEXT NOT NULL,
+                        reviewer_name TEXT,
+                        before_json TEXT NOT NULL,
+                        after_json TEXT NOT NULL
+                    );
 
-                CREATE TABLE IF NOT EXISTS dam_telemetry (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    recorded_at TEXT NOT NULL,
-                    expires_at TEXT NOT NULL,
-                    ttl_hours REAL NOT NULL DEFAULT 6.0,
-                    discharge_rate REAL NOT NULL,
-                    cung_son_level_m REAL,
-                    rainfall_24h REAL,
-                    tide_level REAL,
-                    source_ref TEXT NOT NULL,
-                    operator TEXT NOT NULL,
-                    notes TEXT DEFAULT '',
-                    use_field_verified_culverts INTEGER NOT NULL DEFAULT 0,
-                    is_active INTEGER NOT NULL DEFAULT 1
-                );
+                    CREATE TABLE IF NOT EXISTS dam_telemetry (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        recorded_at TEXT NOT NULL,
+                        expires_at TEXT NOT NULL,
+                        ttl_hours REAL NOT NULL DEFAULT 6.0,
+                        discharge_rate REAL NOT NULL,
+                        cung_son_level_m REAL,
+                        rainfall_24h REAL,
+                        tide_level REAL,
+                        source_ref TEXT NOT NULL,
+                        operator TEXT NOT NULL,
+                        notes TEXT DEFAULT '',
+                        use_field_verified_culverts INTEGER NOT NULL DEFAULT 0,
+                        is_active INTEGER NOT NULL DEFAULT 1
+                    );
 
-                CREATE TABLE IF NOT EXISTS telegram_subscriptions (
-                    chat_id INTEGER PRIMARY KEY,
-                    username TEXT DEFAULT '',
-                    display_name TEXT DEFAULT '',
-                    location_name TEXT NOT NULL,
-                    latitude_deg REAL NOT NULL,
-                    longitude_deg REAL NOT NULL,
-                    in_baha_domain INTEGER NOT NULL DEFAULT 1,
-                    is_active INTEGER NOT NULL DEFAULT 1,
-                    last_alert_at TEXT,
-                    last_alert_kind TEXT DEFAULT '',
-                    last_alert_tier TEXT DEFAULT '',
-                    last_alert_ref_id TEXT DEFAULT '',
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
-                );
+                    CREATE TABLE IF NOT EXISTS telegram_subscriptions (
+                        chat_id INTEGER PRIMARY KEY,
+                        username TEXT DEFAULT '',
+                        display_name TEXT DEFAULT '',
+                        location_name TEXT NOT NULL,
+                        latitude_deg REAL NOT NULL,
+                        longitude_deg REAL NOT NULL,
+                        in_baha_domain INTEGER NOT NULL DEFAULT 1,
+                        is_active INTEGER NOT NULL DEFAULT 1,
+                        last_alert_at TEXT,
+                        last_alert_kind TEXT DEFAULT '',
+                        last_alert_tier TEXT DEFAULT '',
+                        last_alert_ref_id TEXT DEFAULT '',
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    );
 
-                CREATE TABLE IF NOT EXISTS telegram_alert_log (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    sent_at TEXT NOT NULL,
-                    trigger_type TEXT NOT NULL,
-                    trigger_ref TEXT NOT NULL,
-                    recipient_count INTEGER NOT NULL,
-                    sent_count INTEGER NOT NULL,
-                    failed_count INTEGER NOT NULL,
-                    summary TEXT NOT NULL
-                );
-                """
-            )
-            tel_cols = {r["name"] for r in conn.execute("PRAGMA table_info(dam_telemetry)").fetchall()}
-            if "use_field_verified_culverts" not in tel_cols:
-                conn.execute("ALTER TABLE dam_telemetry ADD COLUMN use_field_verified_culverts INTEGER NOT NULL DEFAULT 0")
-            inc_cols = {r["name"] for r in conn.execute("PRAGMA table_info(flood_incidents)").fetchall()}
-            if "photo_url" not in inc_cols:
-                conn.execute("ALTER TABLE flood_incidents ADD COLUMN photo_url TEXT DEFAULT ''")
-            if "ai_triage_status" not in inc_cols:
-                conn.execute("ALTER TABLE flood_incidents ADD COLUMN ai_triage_status TEXT NOT NULL DEFAULT 'UNCHECKED'")
-            if "ai_triage_reason" not in inc_cols:
-                conn.execute("ALTER TABLE flood_incidents ADD COLUMN ai_triage_reason TEXT DEFAULT ''")
+                    CREATE TABLE IF NOT EXISTS telegram_alert_log (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        sent_at TEXT NOT NULL,
+                        trigger_type TEXT NOT NULL,
+                        trigger_ref TEXT NOT NULL,
+                        recipient_count INTEGER NOT NULL,
+                        sent_count INTEGER NOT NULL,
+                        failed_count INTEGER NOT NULL,
+                        summary TEXT NOT NULL
+                    );
+                    """
+                )
+                tel_cols = {r["name"] for r in conn.execute("PRAGMA table_info(dam_telemetry)").fetchall()}
+                if "use_field_verified_culverts" not in tel_cols:
+                    conn.execute("ALTER TABLE dam_telemetry ADD COLUMN use_field_verified_culverts INTEGER NOT NULL DEFAULT 0")
+                inc_cols = {r["name"] for r in conn.execute("PRAGMA table_info(flood_incidents)").fetchall()}
+                if "photo_url" not in inc_cols:
+                    conn.execute("ALTER TABLE flood_incidents ADD COLUMN photo_url TEXT DEFAULT ''")
+                if "ai_triage_status" not in inc_cols:
+                    conn.execute("ALTER TABLE flood_incidents ADD COLUMN ai_triage_status TEXT NOT NULL DEFAULT 'UNCHECKED'")
+                if "ai_triage_reason" not in inc_cols:
+                    conn.execute("ALTER TABLE flood_incidents ADD COLUMN ai_triage_reason TEXT DEFAULT ''")
             _seed_field_surveys_if_empty(conn)
             # Earlier releases could auto-verify data. Preserve measurements, but
             # require review where no explicit verification audit exists.
@@ -209,7 +502,7 @@ def _to_int_or_none(v: Any) -> Optional[int]:
         return None
 
 
-def _seed_field_surveys_if_empty(conn: sqlite3.Connection) -> None:
+def _seed_field_surveys_if_empty(conn: Any) -> None:
     count = conn.execute("SELECT COUNT(*) FROM field_surveys").fetchone()[0]
     if count > 0:
         return
@@ -277,7 +570,7 @@ def _seed_field_surveys_if_empty(conn: sqlite3.Connection) -> None:
         )
 
 
-def _seed_incidents_if_empty(conn: sqlite3.Connection) -> None:
+def _seed_incidents_if_empty(conn: Any) -> None:
     count = conn.execute("SELECT COUNT(*) FROM flood_incidents").fetchone()[0]
     if count > 0:
         return
@@ -330,7 +623,7 @@ def _seed_incidents_if_empty(conn: sqlite3.Connection) -> None:
     )
 
 
-def _seed_bulletins_if_empty(conn: sqlite3.Connection) -> None:
+def _seed_bulletins_if_empty(conn: Any) -> None:
     count = conn.execute("SELECT COUNT(*) FROM operational_bulletins").fetchone()[0]
     if count > 0:
         return
@@ -652,7 +945,7 @@ def create_bulletin(payload: Dict[str, Any]) -> Dict[str, Any]:
             return d
 
 
-def _format_telemetry_row(row: sqlite3.Row, now_utc: Optional[datetime] = None) -> Dict[str, Any]:
+def _format_telemetry_row(row: Any, now_utc: Optional[datetime] = None) -> Dict[str, Any]:
     now = now_utc or datetime.now(timezone.utc)
     d = dict(row)
     expires_dt = datetime.fromisoformat(d["expires_at"])
@@ -825,7 +1118,7 @@ def get_ops_summary() -> Dict[str, Any]:
 # --- Telegram Bot Subscriptions & Alert Log ---
 
 
-def _format_tg_sub_row(row: sqlite3.Row) -> Dict[str, Any]:
+def _format_tg_sub_row(row: Any) -> Dict[str, Any]:
     d = dict(row)
     d["in_baha_domain"] = bool(d.get("in_baha_domain", 0))
     d["is_active"] = bool(d.get("is_active", 0))

@@ -1,0 +1,20 @@
+{
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://YOUR-BACKEND-URL.onrender.com/api/:path*"
+    },
+    {
+      "source": "/static/:path*",
+      "destination": "https://YOUR-BACKEND-URL.onrender.com/static/:path*"
+    },
+    {
+      "source": "/tg-map",
+      "destination": "https://YOUR-BACKEND-URL.onrender.com/tg-map"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
+  ]
+}

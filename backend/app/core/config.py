@@ -35,6 +35,7 @@ OPS_DIR.mkdir(parents=True, exist_ok=True)
 INCIDENT_PHOTOS_DIR = OPS_DIR / "incident_photos"
 INCIDENT_PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
 OPS_DB_PATH = Path(os.getenv("BAHA_OPS_DB_PATH", str(OPS_DIR / "floodguard_ops.db")))
+DATABASE_URL = os.getenv("BAHA_DATABASE_URL", os.getenv("DATABASE_URL", "")).strip()
 FRONTEND_DIST_DIR = Path(os.getenv("BAHA_FRONTEND_DIST", str(APP_ROOT_DIR / "frontend" / "dist")))
 
 APP_TITLE = "BaHa-FloodGuard Production WebGIS & DSS"
