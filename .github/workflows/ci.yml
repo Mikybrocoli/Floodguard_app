@@ -11,10 +11,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -27,7 +27,7 @@ jobs:
           npm run build
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -35,11 +35,14 @@ jobs:
 
       - name: Install system & Python dependencies
         run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends libgomp1
-          pip install --no-cache-dir -r backend/requirements.txt
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libgomp1 libexpat1
+          pip install -r backend/requirements.txt
 
-      - name: Run Production API, Physics & SPA Integration Suite
+      - name: Run Production API, Security, Telegram & Physics Suites
         env:
           BAHA_ENV: production
           BAHA_ENABLE_AUTO_SYNC: "false"
-        run: python backend/tests/test_api.py
+        run: |
+          python backend/tests/test_security_regressions.py
+          python backend/tests/test_api.py
+          python backend/tests/test_telegram_bot.py
