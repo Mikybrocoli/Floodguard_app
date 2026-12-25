@@ -683,6 +683,23 @@ async def zalo_webhook(
     return {"ok": True}
 
 
+_ZALO_MAP_TOKEN_RE = re.compile(r"^[a-f0-9]{16,32}$")
+
+
+@router.get("/bot/zalo/map-image/{token}.png", include_in_schema=False)
+def get_zalo_map_image(token: str):
+    if not _ZALO_MAP_TOKEN_RE.fullmatch(token):
+        raise HTTPException(status_code=404, detail="Map image not found")
+    png = zalo_bot.get_ephemeral_map_png(token)
+    if png is None:
+        raise HTTPException(status_code=404, detail="Map image expired or not found")
+    return Response(
+        content=png,
+        media_type="image/png",
+        headers={"Cache-Control": "public, max-age=600"},
+    )
+
+
 @router.get("/bot/current-map", dependencies=[Depends(_prediction_slot)])
 async def get_bot_current_map(
     lat: float = Query(..., ge=-90.0, le=90.0),

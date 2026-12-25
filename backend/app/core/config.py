@@ -67,7 +67,10 @@ ZALO_ALERT_COOLDOWN_H = float(os.getenv("BAHA_ZALO_ALERT_COOLDOWN_HOURS", str(TE
 ZALO_RAIN_WATCH_INTERVAL_S = int(os.getenv("BAHA_ZALO_RAIN_WATCH_INTERVAL_SECONDS", str(TELEGRAM_RAIN_WATCH_INTERVAL_S)))
 GEMINI_API_KEY = os.getenv("BAHA_GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = os.getenv("BAHA_GEMINI_MODEL", "").strip() or "gemini-2.5-flash"
-PUBLIC_BASE_URL = os.getenv("BAHA_PUBLIC_BASE_URL", "").strip().rstrip("/")
+PUBLIC_BASE_URL = (
+    os.getenv("BAHA_PUBLIC_BASE_URL", "").strip()
+    or os.getenv("RENDER_EXTERNAL_URL", "").strip()
+).rstrip("/")
 
 
 def validate_operator_config() -> None:

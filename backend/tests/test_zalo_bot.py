@@ -1,4 +1,4 @@
-"""Offline unit & integration test suite for the BaHa-FloodGuard Zalo Bot."""
+"""Offline unit & integration test suite for the BaHa-FloodGuard Zalo Bot (full Telegram parity)."""
 
 import asyncio
 from datetime import datetime, timezone
@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
 
 _TMP_DB = Path(tempfile.gettempdir()) / f"baha_zalo_test_{secrets.token_hex(8)}.db"
+_TMP_PHOTOS = Path(tempfile.gettempdir()) / f"baha_zalo_photos_{secrets.token_hex(6)}"
 os.environ["BAHA_OPS_DB_PATH"] = str(_TMP_DB)
 os.environ["BAHA_OPERATOR_API_KEY"] = secrets.token_urlsafe(32)
 os.environ["BAHA_EXPERT_ACCESS_PASSWORD"] = secrets.token_urlsafe(16)
@@ -87,7 +88,22 @@ def _zalo_msg_update(chat_id: str, text: str, display_name: str = "Nguyen Van A"
     }
 
 
-def _make_recorded_bot():
+def _zalo_photo_update(chat_id: str, photo_url: str, caption: str = "", display_name: str = "Tran Thi B"):
+    return {
+        "event_name": "message.image.received",
+        "message": {
+            "message_id": f"img_{secrets.token_hex(6)}",
+            "date": int(datetime.now(timezone.utc).timestamp() * 1000),
+            "message_type": "CHAT_PHOTO",
+            "photo_url": photo_url,
+            "caption": caption,
+        },
+        "chat": {"id": chat_id},
+        "sender": {"id": chat_id, "display_name": display_name},
+    }
+
+
+def _make_recorded_bot(file_downloader=None):
     calls = []
     photos = []
 
@@ -101,7 +117,7 @@ def _make_recorded_bot():
         photos.append((chat_id, len(png_bytes), filename, caption))
         return {"ok": True}
 
-    bot = ZaloBotService(api_caller=api_caller, photo_caller=photo_caller)
+    bot = ZaloBotService(api_caller=api_caller, photo_caller=photo_caller, file_downloader=file_downloader)
     return bot, calls, photos
 
 
@@ -114,20 +130,28 @@ def test_html_to_plain_and_split_chunks():
     assert all(len(c) <= 1900 for c in chunks)
 
 
-def test_zalo_welcome_and_help():
+def test_zalo_welcome_numbered_choice_and_contextual_shortcuts():
     ops_db.init_db()
-    bot, calls, _ = _make_recorded_bot()
+    bot, calls, photos = _make_recorded_bot()
 
     async def _run():
-        await bot.handle_update(_zalo_msg_update("zalo_u1.abc", "/start"))
-        await bot.handle_update(_zalo_msg_update("zalo_u1.abc", "/trogiup"))
+        with (
+            patch("app.bot.flood_formatter.live_weather.get_live_conditions", AsyncMock(return_value=_mock_live_conditions())),
+            patch("app.bot.flood_formatter.live_weather.get_live_weather_at", AsyncMock(side_effect=lambda lat, lon, name="": _mock_point_weather(lat, lon, name))),
+        ):
+            await bot.handle_update(_zalo_msg_update("zalo_u1.abc", "/start"))
+            await bot.handle_update(_zalo_msg_update("zalo_u1.abc", "1"))
+            await bot.handle_update(_zalo_msg_update("zalo_u1.abc", "bando"))
+            await bot.handle_update(_zalo_msg_update("zalo_u1.abc", "dangky"))
 
     asyncio.run(_run())
     msgs = [p for m, p in calls if m == "sendMessage"]
-    assert len(msgs) == 2
-    assert "/ngap" in msgs[0]["text"]
-    assert "/dangky" in msgs[0]["text"]
-    assert msgs[0]["chat_id"] == "zalo_u1.abc"
+    assert any("1. " in m["text"] and "Hòa Thịnh" in m["text"] for m in msgs)
+    assert any("Hòa Thịnh" in m["text"] and "bando" in m["text"] for m in msgs)
+    assert len(photos) == 1
+    assert photos[0][0] == "zalo_u1.abc"
+    sub = ops_db.get_zalo_subscription("zalo_u1.abc")
+    assert sub is not None and sub["is_active"] is True
 
 
 def test_zalo_dedup_message_id():
@@ -141,7 +165,7 @@ def test_zalo_dedup_message_id():
 
     asyncio.run(_run())
     msgs = [p for m, p in calls if m == "sendMessage"]
-    assert len(msgs) == 1
+    assert len(msgs) == 2  # 1 welcome + 1 quick places list (not 4)
 
 
 def test_zalo_overview_and_place_query_with_photo():
@@ -158,10 +182,10 @@ def test_zalo_overview_and_place_query_with_photo():
 
     asyncio.run(_run())
     msgs = [p for m, p in calls if m == "sendMessage"]
-    assert len(msgs) >= 2
+    assert len(msgs) >= 3
     assert all("<b>" not in m["text"] and "<i>" not in m["text"] and len(m["text"]) <= 2000 for m in msgs)
     assert "TỔNG QUAN" in msgs[0]["text"]
-    assert "Hòa Thịnh" in msgs[1]["text"]
+    assert any("Hòa Thịnh" in m["text"] for m in msgs)
     assert len(photos) == 1
     assert photos[0][0] == "zalo_u2"
     assert photos[0][1] > 100
@@ -190,25 +214,107 @@ def test_zalo_subscribe_home_and_unsubscribe_persistence():
 
     asyncio.run(_run())
     texts = [p["text"] for m, p in calls if m == "sendMessage"]
-    assert any("Đã lưu vị trí" in t for t in texts)
+    assert any("Đã đăng ký" in t for t in texts)
     assert any("Đã hủy đăng ký" in t for t in texts)
 
 
-def test_zalo_report_logs_incident_to_ops_db():
+def test_zalo_natural_report_draft_add_text_and_confirm():
     ops_db.init_db()
     bot, calls, _ = _make_recorded_bot()
 
     async def _run():
-        await bot.handle_update(_zalo_msg_update("zalo_rep_1", "/baocao Hòa Thịnh ngập 50cm tắc cống", display_name="Tran Thi B"))
+        await bot.handle_update(_zalo_msg_update("zalo_nat_1", "Hòa Thịnh đang ngập ngang đầu gối", display_name="Le Van C"))
+        # Must NOT save before confirmation!
+        assert not any("Le Van C (Zalo)" == i.get("reporter_name") for i in ops_db.list_incidents(status="OPEN"))
+
+        await bot.handle_update(_zalo_msg_update("zalo_nat_1", "them mo ta"))
+        await bot.handle_update(_zalo_msg_update("zalo_nat_1", "tắc cống gần trường học", display_name="Le Van C"))
+        await bot.handle_update(_zalo_msg_update("zalo_nat_1", "duyet", display_name="Le Van C"))
 
     asyncio.run(_run())
-    incidents = ops_db.list_incidents(status="OPEN")
-    zalo_incs = [i for i in incidents if "Zalo" in str(i.get("reporter_name", ""))]
-    assert len(zalo_incs) >= 1
+    zalo_incs = [i for i in ops_db.list_incidents(status="OPEN") if i.get("reporter_name") == "Le Van C (Zalo)"]
+    assert len(zalo_incs) == 1
     assert zalo_incs[0]["category"] == "CULVERT_CLOGGING"
     assert zalo_incs[0]["measured_depth_m"] == 0.5
     msgs = [p["text"] for m, p in calls if m == "sendMessage"]
+    assert any("XEM TRƯỚC BÁO CÁO" in t for t in msgs)
     assert any("ĐÃ GỬI BÁO CÁO" in t for t in msgs)
+
+
+def test_zalo_missing_location_then_google_maps_and_cancel():
+    ops_db.init_db()
+    bot, calls, _ = _make_recorded_bot()
+
+    async def _run():
+        await bot.handle_update(_zalo_msg_update("zalo_miss_1", "Đang ngập nửa bánh xe", display_name="Pham D"))
+        await bot.handle_update(
+            _zalo_msg_update("zalo_miss_1", "https://www.google.com/maps?q=13.085,109.305", display_name="Pham D")
+        )
+        await bot.handle_update(_zalo_msg_update("zalo_miss_1", "duyet", display_name="Pham D"))
+
+        # Cancel flow must not create an incident
+        await bot.handle_update(_zalo_msg_update("zalo_cancel_1", "/baocao Hòa Thịnh ngập 30cm", display_name="Cancel User"))
+        await bot.handle_update(_zalo_msg_update("zalo_cancel_1", "huy", display_name="Cancel User"))
+
+    asyncio.run(_run())
+    incs = ops_db.list_incidents(status="OPEN")
+    matched = [i for i in incs if i.get("reporter_name") == "Pham D (Zalo)"]
+    assert len(matched) == 1
+    assert abs(float(matched[0]["latitude_deg"]) - 13.085) < 0.001
+    assert abs(float(matched[0]["longitude_deg"]) - 109.305) < 0.001
+    assert not any(i.get("reporter_name") == "Cancel User (Zalo)" for i in incs)
+    msgs = [p["text"] for m, p in calls if m == "sendMessage"]
+    assert any("chưa rõ vị trí" in t for t in msgs)
+    assert any("Đã hủy bản nháp" in t for t in msgs)
+
+
+def test_zalo_photo_report_saves_image_file():
+    ops_db.init_db()
+    fake_jpg = b"\xff\xd8\xff\xe0" + b"0" * 128
+
+    async def fake_downloader(_url):
+        return fake_jpg
+
+    bot, calls, _ = _make_recorded_bot(file_downloader=fake_downloader)
+
+    async def _run():
+        with patch.object(config, "INCIDENT_PHOTOS_DIR", _TMP_PHOTOS):
+            await bot.handle_update(
+                _zalo_photo_update(
+                    "zalo_img_1",
+                    "https://cdn.example.com/flood.jpg",
+                    caption="Hòa Thịnh ngập 70cm",
+                    display_name="Photo Citizen",
+                )
+            )
+            await bot.handle_update(_zalo_msg_update("zalo_img_1", "duyet", display_name="Photo Citizen"))
+
+    asyncio.run(_run())
+    matched = [i for i in ops_db.list_incidents(status="OPEN") if i.get("reporter_name") == "Photo Citizen (Zalo)"]
+    assert len(matched) == 1
+    assert str(matched[0].get("photo_url", "")).startswith("/api/ops/incidents/photos/")
+    assert matched[0]["measured_depth_m"] == 0.7
+    fname = matched[0]["photo_url"].split("/")[-1]
+    assert (_TMP_PHOTOS / fname).is_file()
+    msgs = [p["text"] for m, p in calls if m == "sendMessage"]
+    assert any("Đã đính kèm 1 ảnh" in t for t in msgs)
+
+
+def test_zalo_why_question_routes_to_gemini():
+    ops_db.init_db()
+    bot, calls, _ = _make_recorded_bot()
+
+    async def _run():
+        with (
+            patch("app.bot.zalo_service.live_weather.get_live_conditions", AsyncMock(return_value=_mock_live_conditions())),
+            patch("app.bot.zalo_service.ask_gemini_fallback", AsyncMock(return_value="Địa hình vùng trũng phía Tây thoát nước chậm.")) as mock_gem,
+        ):
+            await bot.handle_update(_zalo_msg_update("zalo_gem_1", "Vì sao Hòa Thịnh hay ngập?"))
+            mock_gem.assert_awaited_once()
+
+    asyncio.run(_run())
+    msgs = [p["text"] for m, p in calls if m == "sendMessage"]
+    assert any(t.startswith("🤖 ") for t in msgs)
 
 
 def test_zalo_broadcast_telemetry_and_bulletin_and_log():
@@ -271,7 +377,7 @@ def test_zalo_poll_408_is_ignored_without_error():
     assert bot.last_error is None
 
 
-def test_zalo_api_routes_and_webhook_secret():
+def test_zalo_api_routes_webhook_secret_and_map_image():
     ops_db.init_db()
     with TestClient(app) as client:
         health = client.get("/api/health")
@@ -282,6 +388,19 @@ def test_zalo_api_routes_and_webhook_secret():
         assert status.status_code == 200
         data = status.json()
         assert "running" in data and "active_subscribers" in data
+
+        # Ephemeral map image endpoint
+        fake_png = b"\x89PNG\r\n\x1a\n" + b"1" * 32
+        tok = zalo_bot.store_ephemeral_map_png(fake_png)
+        r_img = client.get(f"/api/bot/zalo/map-image/{tok}.png")
+        assert r_img.status_code == 200
+        assert r_img.headers["content-type"] == "image/png"
+        assert r_img.content == fake_png
+
+        r_bad = client.get("/api/bot/zalo/map-image/invalid!.png")
+        assert r_bad.status_code == 404
+        r_miss = client.get("/api/bot/zalo/map-image/0000000000000000.png")
+        assert r_miss.status_code == 404
 
         with (
             patch.object(config, "ZALO_WEBHOOK_SECRET", "super-secret-zalo-token"),
