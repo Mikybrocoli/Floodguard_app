@@ -970,9 +970,20 @@ class SurrogateEngine:
         dur_extra = dur - float(d_base[row, col])
         sd_km = float(self.signed_exp[row, col]) / 1000.0
         side = "CORRIDOR" if abs(sd_km) < 0.12 else ("WEST_UPSTREAM" if sd_km > 0 else "EAST_DOWNSTREAM")
-        surface_type = SURFACE_CLASS_MAP.get(int(self.surface_class[row, col]), "LAND_FLOODPLAIN")
-        perm_water_pct = round(float(min(1.0, self.wc80_frac[row, col] + self.osm_river_frac[row, col]) * 100.0), 1)
-        sandbar_pct = round(float(min(1.0, self.sandbar_frac[row, col] + self.wetland_frac[row, col]) * 100.0), 1)
+        sc_arr = getattr(self, "surface_class", None)
+        surface_type = SURFACE_CLASS_MAP.get(int(sc_arr[row, col]), "LAND_FLOODPLAIN") if sc_arr is not None else "LAND_FLOODPLAIN"
+        wc_arr = getattr(self, "wc80_frac", None)
+        osm_arr = getattr(self, "osm_river_frac", None)
+        perm_water_pct = round(
+            float(min(1.0, (wc_arr[row, col] if wc_arr is not None else 0.0) + (osm_arr[row, col] if osm_arr is not None else 0.0)) * 100.0),
+            1,
+        )
+        sb_arr = getattr(self, "sandbar_frac", None)
+        wl_arr = getattr(self, "wetland_frac", None)
+        sandbar_pct = round(
+            float(min(1.0, (sb_arr[row, col] if sb_arr is not None else 0.0) + (wl_arr[row, col] if wl_arr is not None else 0.0)) * 100.0),
+            1,
+        )
 
         if not in_fp:
             if surface_type == "PERMANENT_WATER":

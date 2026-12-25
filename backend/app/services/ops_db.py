@@ -376,6 +376,7 @@ def init_db() -> None:
     with _WRITE_LOCK:
         with _get_conn() as conn:
             if _is_postgres():
+                conn.execute("SELECT pg_advisory_xact_lock(71558001)")
                 for stmt in _PG_SCHEMA_STATEMENTS:
                     conn.execute(stmt)
             else:
