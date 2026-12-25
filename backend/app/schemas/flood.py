@@ -21,6 +21,7 @@ class CustomBarrierImpactSummary(BaseModel):
     barrier_count: int
     total_length_km: float
     rasterized_600m_cells: int
+    coarse_grid_m: float = 600.0
     affected_area_km2: float
     p95_delta_h_m: float
     max_delta_h_m: float
@@ -117,10 +118,23 @@ class PredictFloodResponse(BaseModel):
     max_flood_depth_m: float
     inundated_area_km2: float
     baseline_inundated_area_km2: float
+    gross_active_floodplain_wet_km2: float = 0.0
+    permanent_water_inland_km2: float = 26.82
+    permanent_water_wc80_inland_km2: float = 21.29
+    permanent_water_osm_river_km2: float = 5.53
+    permanent_water_upland_km2: float = 2.94
+    ocean_area_km2: float = 109.60
+    riverbed_sandbar_wet_km2: float = 0.0
+    mixed_bank_excluded_land_km2: float = 25.76
+    area_accounting_note_vi: str = ""
     backwater_delta_H_mean_m: float
     backwater_delta_H_p95_m: float
     backwater_delta_H_max_m: float
     hoa_thinh_p95_delta_H_m: float
+    southern_west_strip_p95_delta_H_m: float = 0.0
+    d8_connected_p95_delta_H_m: float = 0.0
+    hoa_thinh_commune_p95_delta_H_m: float = 0.0
+    lsg_version: str = "lsg_v1_600m_8h"
     stagnation_p95_hours: float
     extra_stagnation_p95_hours: float
     lateral_thrust_p95_kn_m: float
@@ -156,7 +170,18 @@ class PointInspectResponse(BaseModel):
     extra_duration_hours: float
     signed_dist_ct01_km: float
     side_of_ct01: Literal["WEST_UPSTREAM", "EAST_DOWNSTREAM", "CORRIDOR"]
-    risk_tier: Literal["SAFE", "CAUTION", "HIGH", "EXTREME", "NO_DATA", "OUT_OF_DOMAIN"]
+    risk_tier: Literal["SAFE", "CAUTION", "HIGH", "EXTREME", "PERMANENT_WATER", "NO_DATA", "OUT_OF_DOMAIN"]
+    surface_type: Literal[
+        "LAND_FLOODPLAIN",
+        "PERMANENT_WATER",
+        "MIXED_WATER_BANK",
+        "RIVERBED_SANDBAR",
+        "OCEAN_ESTUARY",
+        "UPLAND_HIGH",
+        "OUT_OF_DOMAIN",
+    ] = "LAND_FLOODPLAIN"
+    permanent_water_pct: float = 0.0
+    riverbed_sandbar_pct: float = 0.0
     advisory_vi: str
     nested_30m_available: bool = False
     nested_30m_delta_h_m: Optional[float] = None

@@ -9,9 +9,11 @@ import type {
   FieldSurveyRecord,
   FloodIncident,
   MetadataResponse,
+  MonitoringStationsResponse,
   OverlayMode,
   PointInspectResponse,
   PredictFloodResponse,
+  SelectedMonitoringStation,
 } from "../types/flood";
 
 interface Props {
@@ -19,8 +21,10 @@ interface Props {
   metadata: MetadataResponse | null;
   prediction: PredictFloodResponse | null;
   corridors: GeoJSON.FeatureCollection | null;
+  adminBoundaries?: GeoJSON.FeatureCollection | null;
   bridgesCulverts: GeoJSON.FeatureCollection | null;
   checkpoints: GeoJSON.FeatureCollection | null;
+  monitoringStations?: MonitoringStationsResponse | null;
   fieldSurveys: FieldSurveyRecord[];
   incidents: FloodIncident[];
   overlayMode: OverlayMode;
@@ -31,6 +35,10 @@ interface Props {
   showCulverts: boolean;
   showRoadStatus: boolean;
   showIncidents: boolean;
+  showAdminBoundary?: boolean;
+  showStations?: boolean;
+  showPermanentWater?: boolean;
+  permanentWaterFallbackCorners?: number[][];
   userLocation?: { lat: number; lon: number; accuracy?: number } | null;
   locatingUser?: boolean;
   flyToTarget: { lat: number; lon: number; zoom: number; seq: number } | null;
@@ -46,6 +54,7 @@ interface Props {
   onInspectPoint: (lat: number, lon: number) => void;
   onClearInspectedPoint: () => void;
   onReportIncidentAtPoint: (lat: number, lon: number) => void;
+  onSelectStation?: (station: SelectedMonitoringStation) => void;
   onPickLocation?: (lat: number, lon: number) => void;
   onBarrierMapClick?: (lat: number, lon: number) => void;
   onLocateUser?: () => void;
@@ -67,6 +76,7 @@ const BASEMAP_MAXZOOM: Record<BasemapMode, number> = {
 };
 
 const RISK_TIER_BADGE: Record<PointInspectResponse["risk_tier"], string> = {
+  PERMANENT_WATER: "bg-sky-100 text-sky-900 border-sky-300 dark:bg-sky-500/20 dark:text-sky-200 dark:border-sky-500/40",
   NO_DATA: "bg-slate-100 text-slate-700 border-slate-300",
   OUT_OF_DOMAIN: "bg-slate-100 text-slate-700 border-slate-300",
   EXTREME: "bg-rose-100 text-rose-800 border-rose-300 dark:bg-rose-500/20 dark:text-rose-200 dark:border-rose-500/40",
@@ -85,8 +95,10 @@ export function MapView({
   metadata,
   prediction,
   corridors,
+  adminBoundaries = null,
   bridgesCulverts,
   checkpoints,
+  monitoringStations = null,
   fieldSurveys,
   incidents,
   overlayMode,
@@ -97,6 +109,10 @@ export function MapView({
   showCulverts,
   showRoadStatus,
   showIncidents,
+  showAdminBoundary = true,
+  showStations = true,
+  showPermanentWater = true,
+  permanentWaterFallbackCorners,
   userLocation = null,
   locatingUser = false,
   flyToTarget,
@@ -112,6 +128,7 @@ export function MapView({
   onInspectPoint,
   onClearInspectedPoint,
   onReportIncidentAtPoint,
+  onSelectStation,
   onPickLocation,
   onBarrierMapClick,
   onLocateUser,
@@ -147,6 +164,9 @@ export function MapView({
   onInspectRef.current = onInspectPoint;
   const surveysRef = useRef(fieldSurveys);
   surveysRef.current = fieldSurveys;
+  const stationMapRef = useRef<Record<string, SelectedMonitoringStation>>({});
+  const onSelectStationRef = useRef(onSelectStation);
+  onSelectStationRef.current = onSelectStation;
   const appliedBasemapRef = useRef<BasemapMode>(basemapMode);
 
   useEffect(() => {
@@ -199,6 +219,42 @@ export function MapView({
         type: "raster",
         source: "flood-raster",
         paint: { "raster-opacity": 0.85, "raster-resampling": "linear" },
+      });
+
+      map.addSource("permanent-water", {
+        type: "image",
+        url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=",
+        coordinates: [
+          [108.95, 13.18],
+          [109.42, 13.18],
+          [109.42, 12.88],
+          [108.95, 12.88],
+        ],
+      });
+      map.addLayer({
+        id: "permanent-water-layer",
+        type: "raster",
+        source: "permanent-water",
+        paint: { "raster-opacity": 0.82, "raster-resampling": "nearest" },
+      });
+
+      map.addSource("admin-boundaries", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+      map.addLayer({
+        id: "admin-boundaries-fill",
+        type: "fill",
+        source: "admin-boundaries",
+        paint: { "fill-color": "#14b8a6", "fill-opacity": 0.08 },
+      });
+      map.addLayer({
+        id: "admin-boundaries-line",
+        type: "line",
+        source: "admin-boundaries",
+        paint: {
+          "line-color": "#0d9488",
+          "line-width": 2.0,
+          "line-dasharray": [4, 2],
+          "line-opacity": 0.9,
+        },
       });
 
       map.addSource("corridors", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
@@ -288,6 +344,45 @@ export function MapView({
           "circle-color": ["match", ["get", "severity"], "CRITICAL", "#e11d48", "WARNING", "#f97316", "#38bdf8"],
           "circle-stroke-color": "#ffffff",
           "circle-stroke-width": 1.6,
+        },
+      });
+
+      map.addSource("monitoring-stations", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+      map.addLayer({
+        id: "monitoring-stations-halo",
+        type: "circle",
+        source: "monitoring-stations",
+        paint: {
+          "circle-radius": ["match", ["get", "station_type"], "reservoir", 13, 10],
+          "circle-color": [
+            "case",
+            ["in", ["get", "status"], ["literal", ["ALERT", "BD3"]]],
+            "#ef4444",
+            ["in", ["get", "status"], ["literal", ["WATCH", "BD2"]]],
+            "#f59e0b",
+            ["match", ["get", "station_type"], "reservoir", "#0284c7", "river_gauge", "#8b5cf6", "#10b981"],
+          ],
+          "circle-opacity": 0.22,
+        },
+      });
+      map.addLayer({
+        id: "monitoring-stations-layer",
+        type: "circle",
+        source: "monitoring-stations",
+        paint: {
+          "circle-radius": ["match", ["get", "station_type"], "reservoir", 8.5, "river_gauge", 6.5, 5.5],
+          "circle-color": [
+            "case",
+            ["in", ["get", "status"], ["literal", ["ALERT", "BD3"]]],
+            "#ef4444",
+            ["==", ["get", "status"], "BD2"],
+            "#f97316",
+            ["==", ["get", "status"], "WATCH"],
+            "#f59e0b",
+            ["match", ["get", "station_type"], "reservoir", "#0284c7", "river_gauge", "#8b5cf6", "#10b981"],
+          ],
+          "circle-stroke-color": "#ffffff",
+          "circle-stroke-width": 2.0,
         },
       });
 
@@ -434,7 +529,17 @@ export function MapView({
           .addTo(map);
       });
 
-      for (const lyr of ["checkpoints-layer", "incidents-layer"]) {
+      map.on("click", "monitoring-stations-layer", (e) => {
+        const feat = e.features?.[0];
+        if (!feat) return;
+        const key = String(feat.properties?.station_key ?? "");
+        const st = stationMapRef.current[key];
+        if (st && onSelectStationRef.current) {
+          onSelectStationRef.current(st);
+        }
+      });
+
+      for (const lyr of ["checkpoints-layer", "incidents-layer", "monitoring-stations-layer"]) {
         map.on("mouseenter", lyr, () => {
           map.getCanvas().style.cursor = "pointer";
         });
@@ -454,7 +559,9 @@ export function MapView({
           onPickLocationRef.current(lat, lon);
           return;
         }
-        const hits = map.queryRenderedFeatures(e.point, { layers: ["checkpoints-layer", "incidents-layer"] });
+        const hits = map.queryRenderedFeatures(e.point, {
+          layers: ["checkpoints-layer", "incidents-layer", "monitoring-stations-layer"],
+        });
         if (hits.length > 0) return;
         if (clickModeRef.current === "transect") {
           const clampedLat = Math.min(13.165, Math.max(12.895, lat));
@@ -551,10 +658,87 @@ export function MapView({
 
   useEffect(() => {
     const map = mapRef.current;
+    if (!map || !mapLoaded) return;
+    const pwSrc = map.getSource("permanent-water") as maplibregl.ImageSource | undefined;
+    const corners =
+      metadata?.permanent_water_meta?.corners_lonlat?.length === 4
+        ? metadata.permanent_water_meta.corners_lonlat
+        : permanentWaterFallbackCorners?.length === 4
+          ? permanentWaterFallbackCorners
+          : prediction?.mesh_corners_lonlat?.length === 4
+            ? prediction.mesh_corners_lonlat
+            : metadata?.mesh_corners_lonlat;
+    const url = metadata?.permanent_water_meta?.url ?? "/static/tiles/permanent_water_30m.png";
+    if (pwSrc && corners && corners.length === 4) {
+      pwSrc.updateImage({
+        url,
+        coordinates: corners as [[number, number], [number, number], [number, number], [number, number]],
+      });
+    }
+    if (map.getLayer("permanent-water-layer")) {
+      const vis = showPermanentWater && corners && corners.length === 4 ? "visible" : "none";
+      map.setLayoutProperty("permanent-water-layer", "visibility", vis);
+    }
+  }, [metadata, permanentWaterFallbackCorners, prediction?.mesh_corners_lonlat, showPermanentWater, mapLoaded]);
+
+  useEffect(() => {
+    const map = mapRef.current;
     if (!map || !mapLoaded || !corridors) return;
     const src = map.getSource("corridors") as maplibregl.GeoJSONSource | undefined;
     if (src) src.setData(corridors);
   }, [corridors, mapLoaded]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoaded) return;
+    const src = map.getSource("admin-boundaries") as maplibregl.GeoJSONSource | undefined;
+    if (src && adminBoundaries) src.setData(adminBoundaries);
+    const vis = showAdminBoundary && adminBoundaries ? "visible" : "none";
+    if (map.getLayer("admin-boundaries-fill")) map.setLayoutProperty("admin-boundaries-fill", "visibility", vis);
+    if (map.getLayer("admin-boundaries-line")) map.setLayoutProperty("admin-boundaries-line", "visibility", vis);
+  }, [adminBoundaries, showAdminBoundary, mapLoaded]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoaded) return;
+    const src = map.getSource("monitoring-stations") as maplibregl.GeoJSONSource | undefined;
+    const lookup: Record<string, SelectedMonitoringStation> = {};
+    const features: GeoJSON.Feature[] = [];
+    if (monitoringStations) {
+      for (const res of monitoringStations.reservoirs) {
+        const key = `reservoir:${res.id}`;
+        lookup[key] = res;
+        features.push({
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [res.lon, res.lat] },
+          properties: { station_key: key, station_type: "reservoir", status: res.status, name: res.name },
+        });
+      }
+      for (const g of monitoringStations.river_gauges) {
+        const key = `river_gauge:${g.id}`;
+        lookup[key] = g;
+        features.push({
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [g.lon, g.lat] },
+          properties: { station_key: key, station_type: "river_gauge", status: g.status, name: g.name },
+        });
+      }
+      for (const r of monitoringStations.rain_subzones) {
+        const key = `rain_station:${r.id}`;
+        lookup[key] = r;
+        features.push({
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [r.lon, r.lat] },
+          properties: { station_key: key, station_type: "rain_station", status: r.status, name: r.name },
+        });
+      }
+    }
+    stationMapRef.current = lookup;
+    if (src) src.setData({ type: "FeatureCollection", features });
+    const vis = showStations && features.length > 0 ? "visible" : "none";
+    if (map.getLayer("monitoring-stations-halo")) map.setLayoutProperty("monitoring-stations-halo", "visibility", vis);
+    if (map.getLayer("monitoring-stations-layer")) map.setLayoutProperty("monitoring-stations-layer", "visibility", vis);
+  }, [monitoringStations, showStations, mapLoaded]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -902,6 +1086,19 @@ export function MapView({
 
           {inspectedPoint && (
             <div className="mt-2 space-y-2 text-xs">
+              {inspectedPoint.surface_type &&
+                (inspectedPoint.surface_type !== "LAND_FLOODPLAIN" || (inspectedPoint.permanent_water_pct ?? 0) > 0) && (
+                  <div className="flex flex-wrap items-center justify-between gap-1 rounded border border-sky-200 bg-sky-50/70 px-2 py-1 text-[11px] text-sky-900 dark:border-sky-500/30 dark:bg-sky-950/30 dark:text-sky-200">
+                    <span className="font-semibold">
+                      {t.surfaceLabels[inspectedPoint.surface_type]}
+                    </span>
+                    {(inspectedPoint.permanent_water_pct ?? 0) > 0 && (
+                      <span className="font-mono tabular-nums">
+                        {inspectedPoint.permanent_water_pct?.toFixed(0)}% {uiLang === "vi" ? "nước 30 m" : "water 30 m"}
+                      </span>
+                    )}
+                  </div>
+                )}
               {/* 3-Column Stitch V3 Metric Tiles */}
               {inspectedPoint.in_active_floodplain && <div className="grid grid-cols-3 gap-1.5 text-center">
                 <div className="rounded border border-slate-200 bg-slate-50 p-1.5 dark:border-[#1E293B] dark:bg-[#070D19]/70">
@@ -1048,8 +1245,18 @@ export function MapView({
         )}
 
         <div className="legend-symbols">
+          {showPermanentWater && <>
+            <span><i className="rounded-sm bg-[#0f62a8]" />{t.vecPermanentWater}</span>
+            <span><i className="rounded-sm bg-[#94a3b8]" />{t.vecSandbar}</span>
+          </>}
           <span><i className="rounded-sm bg-[#ef4444]" />{t.vecCt01}</span>
           <span><i className="bg-[#f59e0b]" />{t.vecQl1a}</span>
+          {showAdminBoundary && adminBoundaries && (
+            <span><i className="border-t-2 border-dashed border-[#0d9488]" />{uiLang === "vi" ? "Xã Hòa Thịnh" : "Hoa Thinh"}</span>
+          )}
+          {showStations && monitoringStations && (
+            <span><i className="dot bg-[#0284c7] ring-1 ring-white" />{uiLang === "vi" ? "Trạm đo & Hồ" : "Gauges & Dams"}</span>
+          )}
           {showCheckpoints && <span><i className="dot bg-[#fbbf24]" />{t.vecHwm(checkpoints?.features.length ?? 0)}</span>}
           {showIncidents && <span><i className="dot bg-[#e11d48] ring-1 ring-zinc-800 dark:ring-white" />{t.vecIncidents}</span>}
           {showRoadStatus && <>

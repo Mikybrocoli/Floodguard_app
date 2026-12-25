@@ -1,5 +1,6 @@
-import { Download, Printer, X } from "lucide-react";
-import { buildGeoJsonExportUrl } from "../services/api";
+import { Download, FileSpreadsheet, Printer, X } from "lucide-react";
+import { buildExcelReportUrl, buildGeoJsonExportUrl } from "../services/api";
+import { BrandLogoMark, BrandWordmark } from "./BrandLogo";
 import type { BaselineState, CustomBarrierSpec, EngineMode, InfraState, PredictFloodResponse } from "../types/flood";
 
 interface Props {
@@ -48,6 +49,19 @@ export function ReportExportModal({
     custom_barriers: customBarriers,
   }, prediction.data_version);
 
+  const excelUrl = buildExcelReportUrl({
+    discharge_rate: dischargeRate,
+    rainfall_24h: rainfall24h,
+    tide_level: tideLevel,
+    infra_state: infraState,
+    compare_baseline: compareBaseline,
+    engine_mode: engineMode,
+    culvert_alpha: culvertAlpha,
+    retrofit_design_id: retrofitDesignId,
+    downstream_rain_4zones_mm: downstreamRain4ZonesMm,
+    custom_barriers: customBarriers,
+  }, prediction.data_version);
+
   return (
     <div
       onClick={(e) => {
@@ -66,6 +80,14 @@ export function ReportExportModal({
             Xuất báo cáo kịch bản
           </h2>
           <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={excelUrl}
+              download="baha_flood_report.xlsx"
+              className="flex items-center gap-1.5 rounded border border-sky-300 bg-sky-50 px-3 py-1 text-xs font-semibold text-sky-800 transition-colors hover:bg-sky-100 dark:border-sky-500/40 dark:bg-sky-500/20 dark:text-sky-200 dark:hover:bg-sky-500/30"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              Tải Excel (.xlsx)
+            </a>
             <a
               href={geojsonUrl}
               download="baha_flood_scenario.geojson"
@@ -97,15 +119,21 @@ export function ReportExportModal({
 
         <div className="flex-1 overflow-y-auto p-3 text-[13px] leading-relaxed sm:p-6">
           <div className="border-b border-slate-200 pb-3 dark:border-[var(--line)]">
-            <div className="font-mono text-xs font-semibold text-sky-700 dark:text-sky-400">
-              BaHa-FloodGuard WebGIS v3.1.0
+            <div className="flex items-center gap-3">
+              <BrandLogoMark size={34} />
+              <div className="min-w-0">
+                <div className="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  <BrandWordmark />{" "}
+                  <span className="font-normal text-slate-500 dark:text-slate-400">WebGIS v3.1.0</span>
+                </div>
+                <h3 className="mt-0.5 text-lg font-semibold text-slate-900 dark:text-white">
+                  Đánh giá ngập lụt và tác động của hạ tầng hạ du sông Ba Hạ
+                </h3>
+              </div>
             </div>
-            <h3 className="mt-1 text-lg font-semibold text-slate-900 dark:text-white">
-              Đánh giá ngập lụt và tác động của hạ tầng hạ du sông Ba Hạ
-            </h3>
-            <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+            <div className="mt-2 text-xs text-slate-600 dark:text-slate-400">
               Thời điểm trích xuất:{" "}
-              <span className="font-mono tabular-nums">{new Date().toLocaleString("vi-VN")}</span> • Phiên bản dữ liệu: {prediction.data_version} • Mức cảnh báo:{" "}
+              <span className="font-mono tabular-nums">{new Date().toLocaleString("vi-VN")}</span> • Phiên bản dữ liệu: v{prediction.data_version} • LSG: <span className="font-mono">{prediction.lsg_version ?? prediction.engine_mode_used}</span> • Mức cảnh báo:{" "}
               <b className="text-slate-900 dark:text-slate-100">{prediction.alert_label_vi}</b>
             </div>
           </div>
@@ -130,7 +158,10 @@ export function ReportExportModal({
                 Phạm vi và độ sâu
               </div>
               <div className="mt-1 font-mono font-semibold tabular-nums">
-                Diện ngập: {prediction.inundated_area_km2.toFixed(2)} km²
+                Ngập đất liền ròng: {prediction.inundated_area_km2.toFixed(2)} km²
+              </div>
+              <div className="font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-300">
+                Gộp 150 m: {(prediction.gross_active_floodplain_wet_km2 ?? prediction.inundated_area_km2).toFixed(2)} km²
               </div>
               <div className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
                 Sâu cực đại: {prediction.max_flood_depth_m.toFixed(2)} m
@@ -141,13 +172,19 @@ export function ReportExportModal({
             </div>
             <div className="rounded border border-slate-200 bg-slate-50/80 p-2.5 dark:border-[var(--line)] dark:bg-[var(--subtle)]">
               <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                Dềnh lũ tại CT.01
+                Dềnh lũ CT.01 (4 miền)
               </div>
               <div className="mt-1 font-mono font-semibold tabular-nums">
-                Tây p95 ΔH: +{prediction.backwater_delta_H_p95_m.toFixed(3)} m
+                Tây 0–5 km p95: <span className="whitespace-nowrap">+{prediction.backwater_delta_H_p95_m.toFixed(3)} m</span>
               </div>
-              <div className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                Hòa Thịnh p95: +{prediction.hoa_thinh_p95_delta_H_m.toFixed(3)} m
+              <div className="font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-300">
+                Dải Tây Nam: +{(prediction.southern_west_strip_p95_delta_H_m ?? prediction.hoa_thinh_p95_delta_H_m).toFixed(3)} m
+              </div>
+              <div className="font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-300">
+                D8 kết nối: +{(prediction.d8_connected_p95_delta_H_m ?? prediction.backwater_delta_H_p95_m).toFixed(3)} m
+              </div>
+              <div className="font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-300">
+                Xã HT chính thức: +{(prediction.hoa_thinh_commune_p95_delta_H_m ?? prediction.hoa_thinh_p95_delta_H_m).toFixed(3)} m
               </div>
               <div className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
                 Áp lực ngang: {prediction.lateral_thrust_p95_kn_m.toFixed(2)} kN/m
@@ -161,12 +198,36 @@ export function ReportExportModal({
                 Chia cắt (≥0,3m): {prediction.road_impassable_pct.toFixed(1)}%
               </div>
               <div className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                Động cơ: {prediction.engine_mode_used} ({prediction.inference_time_ms.toFixed(0)}ms)
+                Động cơ: {prediction.lsg_version ?? prediction.engine_mode_used} ({prediction.inference_time_ms.toFixed(0)}ms)
               </div>
               <div className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
                 Khẩu độ α={Math.round(prediction.effective_culvert_alpha * 100)}% {prediction.active_retrofit_design ?? ""}
               </div>
             </div>
+          </div>
+
+          <div className="mt-4 rounded border border-sky-200 bg-sky-50/70 p-3 text-xs leading-relaxed text-slate-700 dark:border-sky-500/30 dark:bg-sky-950/25 dark:text-slate-200">
+            <div className="font-semibold text-sky-900 dark:text-sky-200">
+              Chú thích đối soát mặt sông, hồ &amp; bãi bồi (tách khỏi diện ngập đất liền)
+            </div>
+            <div className="mt-1.5 grid gap-1 font-mono text-[11px] sm:grid-cols-2">
+              <span>• Ngập đất liền ròng: <b>{prediction.inundated_area_km2.toFixed(2)} km²</b></span>
+              <span>• Ngập gộp lưới 150 m: <b>{(prediction.gross_active_floodplain_wet_km2 ?? prediction.inundated_area_km2).toFixed(2)} km²</b></span>
+              <span>
+                • Sông, hồ, ao nội địa (đã tách):{" "}
+                <b>{(prediction.permanent_water_inland_km2 ?? 26.82).toFixed(2)} km²</b>{" "}
+                ({(prediction.permanent_water_wc80_inland_km2 ?? 21.29).toFixed(2)} WC80 +{" "}
+                {(prediction.permanent_water_osm_river_km2 ?? 5.53).toFixed(2)} sông OSM)
+              </span>
+              <span>• Bãi bồi / kênh hẹp ướt (đã tách): <b>{(prediction.riverbed_sandbar_wet_km2 ?? 0).toFixed(2)} km²</b></span>
+              <span>• Biển Đông / cửa sông (đã tách): <b>{(prediction.ocean_area_km2 ?? 109.6).toFixed(2)} km²</b></span>
+              <span>• Đất ven bờ ô hỗn hợp pool_any: <b>{(prediction.mixed_bank_excluded_land_km2 ?? 25.76).toFixed(2)} km²</b></span>
+            </div>
+            {prediction.area_accounting_note_vi && (
+              <p className="mt-1.5 text-[11px] text-slate-600 dark:text-slate-300">
+                {prediction.area_accounting_note_vi}
+              </p>
+            )}
           </div>
 
           <div className="mt-4 overflow-x-auto print:overflow-visible">

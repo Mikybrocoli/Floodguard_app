@@ -163,7 +163,7 @@ def compute_forecast_envelope(req: ForecastEnvelopeRequest, eng: SurrogateEngine
             q_hold, r_step, req.tide_level, req.infra_state, compare_base,
             step_engine, req.culvert_alpha, None, None, rain4_step, req.custom_barriers,
         )
-        area_hold = round(float((eng.active_fp & (h_hold >= 0.15)).sum() * eng.cell_area_km2), 2)
+        area_hold = round(float(eng.land_frac[eng.active_fp & (h_hold >= 0.15)].sum() * eng.cell_area_km2), 2)
         max_hold = round(float(h_hold[eng.active_fp].max()), 2) if eng.active_fp.any() else 0.0
 
         if abs(q_trend - q_hold) < 5.0:
@@ -173,7 +173,7 @@ def compute_forecast_envelope(req: ForecastEnvelopeRequest, eng: SurrogateEngine
                 q_trend, r_step, req.tide_level, req.infra_state, compare_base,
                 step_engine, req.culvert_alpha, None, None, rain4_step, req.custom_barriers,
             )
-            area_trend = round(float((eng.active_fp & (h_trend >= 0.15)).sum() * eng.cell_area_km2), 2)
+            area_trend = round(float(eng.land_frac[eng.active_fp & (h_trend >= 0.15)].sum() * eng.cell_area_km2), 2)
 
         if abs(q_bal - q_hold) < 5.0:
             area_bal, max_bal = area_hold, max_hold
@@ -182,7 +182,7 @@ def compute_forecast_envelope(req: ForecastEnvelopeRequest, eng: SurrogateEngine
                 q_bal, r_step, req.tide_level, req.infra_state, compare_base,
                 step_engine, req.culvert_alpha, None, None, rain4_step, req.custom_barriers,
             )
-            area_bal = round(float((eng.active_fp & (h_bal >= 0.15)).sum() * eng.cell_area_km2), 2)
+            area_bal = round(float(eng.land_frac[eng.active_fp & (h_bal >= 0.15)].sum() * eng.cell_area_km2), 2)
             max_bal = round(float(h_bal[eng.active_fp].max()), 2) if eng.active_fp.any() else 0.0
 
         bal_alert, _, _ = evaluate_operational_alert(q_bal, area_bal, 0.0, 0.0, 0.0, req.infra_state)
@@ -210,7 +210,7 @@ def compute_forecast_envelope(req: ForecastEnvelopeRequest, eng: SurrogateEngine
         tide_level=req.tide_level,
         infra_state=req.infra_state,
         compare_baseline=compare_base,  # type: ignore[arg-type]
-        engine_mode="lsg_hybrid" if (has_custom or eng.lsg_available) else "fast_lgbm",  # type: ignore[arg-type]
+        engine_mode=step_engine,  # type: ignore[arg-type]
         culvert_alpha=req.culvert_alpha,
         downstream_rain_4zones_mm=req.downstream_rain_4zones_mm,
         custom_barriers=req.custom_barriers,
@@ -218,9 +218,9 @@ def compute_forecast_envelope(req: ForecastEnvelopeRequest, eng: SurrogateEngine
     balance_24h_pred = eng.predict_scenario(bal_req)
 
     engine_note_vi = (
-        "bộ giải 600 m + LSG_raw không kẹp cắt tràn đồng"
+        "bộ giải 300 m + LSG-v3"
         if step_engine == "lsg_hybrid"
-        else "bộ suy luận nhanh fast_lgbm (bản đồ 24 h dùng LSG_raw khi khả dụng)"
+        else "bộ suy luận nhanh fast_lgbm (chuyển sang LSG-v3 khi có công trình mới/mưa 4 vùng/cống khác chuẩn)"
     )
     return ForecastEnvelopeResponse(
         methodology_note_vi=(

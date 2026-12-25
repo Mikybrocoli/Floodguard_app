@@ -15,6 +15,7 @@ os.environ["BAHA_OPS_DB_PATH"] = str(_TMP_DB)
 os.environ["BAHA_OPERATOR_API_KEY"] = secrets.token_urlsafe(32)
 os.environ["BAHA_EXPERT_ACCESS_PASSWORD"] = secrets.token_urlsafe(16)
 os.environ["BAHA_ENABLE_AUTO_SYNC"] = "false"
+os.environ["BAHA_TELEGRAM_ENABLED"] = "false"
 os.environ["BAHA_ENV"] = "production"
 
 from fastapi.testclient import TestClient
@@ -26,7 +27,7 @@ if str(BACKEND_DIR) not in sys.path:
 from app.core.config import EXPERT_ACCESS_PASSWORD, FRONTEND_DIST_DIR, OPERATOR_API_KEY
 from app.main import app
 from app.models.physics_2d import run_2d_inertial_solver
-from app.services import ops_db, sar_stac_ingest
+from app.services import ops_db, sar_stac_ingest, vpmc_router
 
 
 def test_production_suite():
@@ -40,6 +41,7 @@ def test_production_suite():
         assert r_health.status_code == 200
         h = r_health.json()
         assert h["status"] == "ok" and h["active_cells"] == 18463 and h["lsg_available"] is True
+        assert h["lsg_version"] == "lsg_v3_carved_300m_12h"
         assert "X-Content-Type-Options" in r_health.headers
         print("1. Health OK:", h)
 
@@ -64,10 +66,10 @@ def test_production_suite():
         assert r_shap.status_code == 200
         assert len(r_shap.json()["era_2025_post_ct01"]["ranking"]) == 10
 
-        for layer in ("corridors", "bridges_culverts", "survey_checkpoints"):
+        for layer in ("corridors", "bridges_culverts", "survey_checkpoints", "admin_boundaries"):
             rl = client.get(f"/api/spatial/{layer}")
             assert rl.status_code == 200 and len(rl.json()["features"]) > 0
-        print("4. SHAP & Spatial layers OK")
+        print("4. SHAP & Spatial layers OK (incl. admin_boundaries)")
 
         # 4. All 6 SAR PNGs + 30m hotspot PNG
         for fn in (
@@ -616,13 +618,115 @@ def test_production_suite():
         assert "Cận trên" not in rec_res["methodology_note_vi"]
         print(f"18. Paper 2 Forecast Envelope OK (5 horizons, +1h exact q096={env_res['short_lead_096_q_m3s']}, recession_24h={rec_res['horizons'][-1]['balance_q_m3s']})")
 
+        # 19. LSG-v3 4-domain outputs, Monitoring Stations, SCADA QC, VPMC router & XLSX report
+        assert "southern_west_strip_p95_delta_H_m" in pp4
+        assert "d8_connected_p95_delta_H_m" in pp4
+        assert "hoa_thinh_commune_p95_delta_H_m" in pp4
+        assert pp4["lsg_version"] == "lsg_v3_carved_300m_12h"
+        assert bsum.get("coarse_grid_m") == 300.0
+
+        r_mon = client.get("/api/monitoring/stations?hours=72")
+        assert r_mon.status_code == 200
+        mon = r_mon.json()
+        assert len(mon["reservoirs"]) == 2
+        assert len(mon["river_gauges"]) == 2
+        assert len(mon["rain_subzones"]) == 8
+
+        # SCADA QC spike detection
+        ops_db.record_scada_snapshot({
+            "available": True,
+            "sbh": {"reservoir_id": "27", "reservoir_name": "Sông Ba Hạ", "obs_datetime_iso": "2026-12-25T08:00:00+07:00", "htl_m": 104.0, "qve_m3s": 200.0, "sum_qx_m3s": 180.0},
+            "song_hinh": {"reservoir_id": "71", "reservoir_name": "Sông Hinh", "obs_datetime_iso": "2026-12-25T08:00:00+07:00", "htl_m": 208.0, "qve_m3s": 50.0, "sum_qx_m3s": 20.0},
+        })
+        ops_db.record_scada_snapshot({
+            "available": True,
+            "sbh": {"reservoir_id": "27", "reservoir_name": "Sông Ba Hạ", "obs_datetime_iso": "2026-12-25T09:00:00+07:00", "htl_m": 92.0, "qve_m3s": 210.0, "sum_qx_m3s": 190.0},
+            "song_hinh": None,
+        })
+        hist_sbh = ops_db.list_scada_history(hours=336, reservoir_id="27")
+        spike_rows = [r for r in hist_sbh if r["obs_datetime_iso"].startswith("2026-12-25T09:00")]
+        assert spike_rows and spike_rows[0]["qc_flag"] == "SUSPECT_SPIKE"
+
+        # VPMC 4-reach routing (>=3 OK rows spanning >=2h) and fallback (<3 rows)
+        fb = vpmc_router.route_live_scada_vpmc([], {"total_release_m3s": 1000.0})
+        assert fb["routing_method"] == "fallback_096_factor" and fb["routed_confluence_m3s"] == 960.0
+        vpmc_hist = [
+            {"reservoir_id": "27", "obs_datetime_iso": "2026-12-25T06:00:00+07:00", "sum_qx_m3s": 1000.0, "qc_flag": "OK"},
+            {"reservoir_id": "27", "obs_datetime_iso": "2026-12-25T07:00:00+07:00", "sum_qx_m3s": 2000.0, "qc_flag": "OK"},
+            {"reservoir_id": "27", "obs_datetime_iso": "2026-12-25T08:00:00+07:00", "sum_qx_m3s": 4000.0, "qc_flag": "OK"},
+            {"reservoir_id": "71", "obs_datetime_iso": "2026-12-25T06:00:00+07:00", "sum_qx_m3s": 300.0, "qxt_m3s": 200.0, "qxm_m3s": 100.0, "qc_flag": "OK"},
+            {"reservoir_id": "71", "obs_datetime_iso": "2026-12-25T08:00:00+07:00", "sum_qx_m3s": 800.0, "qxt_m3s": 600.0, "qxm_m3s": 200.0, "qc_flag": "OK"},
+        ]
+        vr = vpmc_router.route_live_scada_vpmc(vpmc_hist, {"total_release_m3s": 4800.0, "latest_obs_time": "2026-12-25T08:00:00+07:00"})
+        assert vr["routing_method"] == "vpmc_4reach" and 0.0 < vr["routed_confluence_m3s"] < 4800.0
+
+        # XLSX export verification
+        import io, zipfile
+        r_xlsx = client.get("/api/export/report.xlsx?discharge_rate=5000&rainfall_24h=150&tide_level=1.5&engine_mode=fast_lgbm")
+        assert r_xlsx.status_code == 200
+        assert r_xlsx.headers["content-type"].startswith("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        with zipfile.ZipFile(io.BytesIO(r_xlsx.content)) as zf:
+            names = set(zf.namelist())
+            for i in range(1, 5):
+                assert f"xl/worksheets/sheet{i}.xml" in names
+        print(f"19. LSG-v3 4-domain, Monitoring, QC Spike, VPMC ({vr['routed_confluence_m3s']} m3/s), XLSX OK")
+
+        # 20. Permanent water vs flooded land separation & dry/low-flow checks
+        r_pw_tile = client.get("/static/tiles/permanent_water_30m.png")
+        assert r_pw_tile.status_code == 200 and len(r_pw_tile.content) > 500
+        pw_meta = client.get("/api/metadata").json().get("permanent_water_meta")
+        assert pw_meta is not None and pw_meta["inland_water_km2"] > 20.0
+
+        r_dry_fast = client.post(
+            "/api/predict-flood",
+            json={"discharge_rate": 0.0, "rainfall_24h": 0.0, "tide_level": 1.0, "infra_state": "S2", "compare_baseline": "S1", "engine_mode": "fast_lgbm"},
+        )
+        assert r_dry_fast.status_code == 200 and r_dry_fast.json()["inundated_area_km2"] == 0.0
+
+        r_low_fast = client.post(
+            "/api/predict-flood",
+            json={"discharge_rate": 290.0, "rainfall_24h": 0.0, "tide_level": 1.4, "infra_state": "S2", "compare_baseline": "S1", "engine_mode": "fast_lgbm"},
+        )
+        assert r_low_fast.status_code == 200 and r_low_fast.json()["inundated_area_km2"] < 2.5
+
+        r_dry_lsg = client.post(
+            "/api/predict-flood",
+            json={"discharge_rate": 0.0, "rainfall_24h": 0.0, "tide_level": 1.4, "infra_state": "S2", "compare_baseline": "S1", "engine_mode": "lsg_hybrid"},
+        )
+        assert r_dry_lsg.status_code == 200 and r_dry_lsg.json()["inundated_area_km2"] < 3.0
+
+        assert pf["inundated_area_km2"] <= pf["gross_active_floodplain_wet_km2"]
+        assert pf["permanent_water_inland_km2"] > 20.0
+        assert pf["riverbed_sandbar_wet_km2"] > 0.0
+        assert len(pf["area_accounting_note_vi"]) > 20
+
+        r_riv = client.get("/api/point-inspect?lat=13.06411&lon=109.29753&discharge_rate=290&rainfall_24h=0&tide_level=1.4")
+        assert r_riv.status_code == 200
+        riv = r_riv.json()
+        assert riv["surface_type"] == "PERMANENT_WATER" and riv["risk_tier"] == "PERMANENT_WATER"
+
+        r_oc = client.get("/api/point-inspect?lat=13.050&lon=109.380&discharge_rate=290&rainfall_24h=0&tide_level=1.4")
+        assert r_oc.status_code == 200
+        oc = r_oc.json()
+        assert oc["surface_type"] == "OCEAN_ESTUARY" and oc["risk_tier"] == "PERMANENT_WATER"
+        print(
+            f"20. Water-vs-Flood separation OK: dry_fast=0.0, low_fast={r_low_fast.json()['inundated_area_km2']}, "
+            f"dry_lsg={r_dry_lsg.json()['inundated_area_km2']}, Q16100 net={pf['inundated_area_km2']}/{pf['gross_active_floodplain_wet_km2']} km2"
+        )
+
         # 10. Unified Production SPA Serving (when dist is built)
         if (FRONTEND_DIST_DIR / "index.html").exists():
             r_spa = client.get("/")
             assert r_spa.status_code == 200 and "BaHa-FloodGuard" in r_spa.text
             r_dss = client.get("/dss")
             assert r_dss.status_code == 200 and "BaHa-FloodGuard" in r_dss.text
-            print("12. Unified Production SPA Roots (/ & /dss) OK")
+            r_man = client.get("/manifest.webmanifest")
+            assert r_man.status_code == 200 and "BaHa-FloodGuard" in r_man.text
+            r_sw = client.get("/sw.js")
+            assert r_sw.status_code == 200 and "CACHE_NAME" in r_sw.text
+            r_ico = client.get("/icon.svg")
+            assert r_ico.status_code == 200 and "<svg" in r_ico.text
+            print("12. Unified Production SPA Roots (/, /dss, PWA assets) OK")
 
 
 def test_physics_2d_solver_unit():

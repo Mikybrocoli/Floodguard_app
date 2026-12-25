@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
+  Bell,
+  BellRing,
   ChevronDown,
   ChevronUp,
   ClipboardList,
@@ -19,18 +21,48 @@ import {
   Route,
   ShieldAlert,
   Sun,
-  Waves,
+  Users,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
+import { BrandLogoMark, BrandWordmark } from "./BrandLogo";
 import { UI_TEXT, type UiLang } from "../i18n";
 import type {
   FloodIncident,
   LiveConditionsResponse,
+  MonitoringStationsResponse,
   OpsSummary,
   PredictFloodResponse,
   SyncStatus,
   UiTheme,
 } from "../types/flood";
+
+function playAlertChime() {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const playTone = (freq: number, start: number, dur: number) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.exponentialRampToValueAtTime(0.12, start + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + dur);
+    };
+    playTone(880, now, 0.22);
+    playTone(1175, now + 0.24, 0.3);
+  } catch {
+    // Ignore autoplay/Web Audio restrictions
+  }
+}
 
 interface Props {
   prediction: PredictFloodResponse | null;
@@ -40,6 +72,7 @@ interface Props {
   syncing: boolean;
   opsSummary: OpsSummary | null;
   liveConditions: LiveConditionsResponse | null;
+  monitoringStations?: MonitoringStationsResponse | null;
   autoLiveMode: boolean;
   copiedToast: boolean;
   uiTheme: UiTheme;
@@ -54,6 +87,7 @@ interface Props {
   onOpenReport: () => void;
   onCopyShareLink: () => void;
   onRefreshLive: () => void;
+  onSwitchToCitizen?: () => void;
   onDismissIncident?: (id: number) => void;
   onFlyToIncident?: (inc: FloodIncident) => void;
   onOpenIncidentsTab?: () => void;
@@ -78,6 +112,7 @@ export function KpiHeaderBar({
   syncing,
   opsSummary,
   liveConditions,
+  monitoringStations = null,
   autoLiveMode,
   copiedToast,
   uiTheme,
@@ -92,21 +127,35 @@ export function KpiHeaderBar({
   onOpenReport,
   onCopyShareLink,
   onRefreshLive,
+  onSwitchToCitizen,
   onDismissIncident,
   onFlyToIncident,
   onOpenIncidentsTab,
 }: Props) {
   const [kpiExpanded, setKpiExpanded] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [alertsOpen, setAlertsOpen] = useState(false);
+  const [audioEnabled, setAudioEnabled] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("baha_alert_audio_enabled") === "1";
+    } catch {
+      return false;
+    }
+  });
   const summaryRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const alertsRef = useRef<HTMLDivElement | null>(null);
+  const lastAlertSigRef = useRef<string>("");
 
   useEffect(() => {
-    if (!menuOpen && !kpiExpanded) return;
+    if (!menuOpen && !kpiExpanded && !alertsOpen) return;
     const onPointerDown = (e: MouseEvent) => {
       if (!summaryRef.current?.contains(e.target as Node)) setKpiExpanded(false);
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setMenuOpen(false);
+      }
+      if (alertsRef.current && !alertsRef.current.contains(e.target as Node)) {
+        setAlertsOpen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
@@ -114,6 +163,7 @@ export function KpiHeaderBar({
       e.preventDefault();
       setMenuOpen(false);
       setKpiExpanded(false);
+      setAlertsOpen(false);
     };
     window.addEventListener("mousedown", onPointerDown);
     window.addEventListener("keydown", onKeyDown, true);
@@ -121,7 +171,7 @@ export function KpiHeaderBar({
       window.removeEventListener("mousedown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [menuOpen, kpiExpanded]);
+  }, [menuOpen, kpiExpanded, alertsOpen]);
 
   const t = UI_TEXT[uiLang].header;
   const locale = uiLang === "en" ? "en-US" : "vi-VN";
@@ -135,6 +185,78 @@ export function KpiHeaderBar({
       ? prediction.alert_label_vi
       : UI_TEXT.en.alertLevel[prediction.alert_level]
     : "";
+
+  const alertItems: Array<{ id: string; severity: string; title: string; detail: string }> = [];
+  if (prediction && (alertLevel === "LEVEL_3_WARNING" || alertLevel === "LEVEL_4_EMERGENCY")) {
+    alertItems.push({
+      id: `sim-${alertLevel}`,
+      severity: alertLevel === "LEVEL_4_EMERGENCY" ? "CRITICAL" : "WARNING",
+      title: UI_TEXT[uiLang].alertLevel[alertLevel],
+      detail: alertLabel,
+    });
+  }
+  if (opsSummary?.active_telemetry) {
+    alertItems.push({
+      id: `tel-${opsSummary.active_telemetry.id}`,
+      severity: "WARNING",
+      title: uiLang === "vi" ? "Công điện xả đập đang bật" : "Active Dam Dispatch",
+      detail: `Q = ${opsSummary.active_telemetry.discharge_rate.toLocaleString(locale)} m³/s · ${opsSummary.active_telemetry.source_ref}`,
+    });
+  }
+  if (opsSummary?.active_bulletin) {
+    alertItems.push({
+      id: `bul-${opsSummary.active_bulletin.id}`,
+      severity: "INFO",
+      title: opsSummary.active_bulletin.title,
+      detail: opsSummary.active_bulletin.message,
+    });
+  }
+  if (latestOpenIncident && latestOpenIncident.severity === "CRITICAL") {
+    alertItems.push({
+      id: `inc-${latestOpenIncident.id}`,
+      severity: "CRITICAL",
+      title: `${t.incidentBadge}: ${latestOpenIncident.location_name}`,
+      detail: latestOpenIncident.description,
+    });
+  }
+  for (const sa of monitoringStations?.active_station_alerts ?? []) {
+    alertItems.push({
+      id: `st-${sa.station_id}-${sa.severity}`,
+      severity: sa.severity,
+      title: sa.name,
+      detail: sa.message,
+    });
+  }
+
+  const criticalSig = alertItems
+    .filter((it) => it.severity === "CRITICAL" || it.severity === "WARNING")
+    .map((it) => it.id)
+    .sort()
+    .join("|");
+
+  useEffect(() => {
+    if (!criticalSig) {
+      lastAlertSigRef.current = "";
+      return;
+    }
+    if (lastAlertSigRef.current && criticalSig !== lastAlertSigRef.current && audioEnabled) {
+      playAlertChime();
+    }
+    lastAlertSigRef.current = criticalSig;
+  }, [criticalSig, audioEnabled]);
+
+  const toggleAudio = () => {
+    setAudioEnabled((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("baha_alert_audio_enabled", next ? "1" : "0");
+      } catch {
+        // Ignore storage errors
+      }
+      if (next) playAlertChime();
+      return next;
+    });
+  };
 
   const backwaterHigh = Boolean(prediction && prediction.backwater_delta_H_p95_m >= 0.05);
   const thrustHigh = Boolean(prediction && prediction.lateral_thrust_p95_kn_m >= 2.0);
@@ -153,9 +275,9 @@ export function KpiHeaderBar({
   return (
     <header className="workspace-header no-print">
       <div className="brand">
-        <Waves aria-hidden="true" />
+        <BrandLogoMark size={36} />
         <div>
-          <h1>BaHa-FloodGuard</h1>
+          <h1><BrandWordmark /></h1>
           <span>{uiLang === "vi" ? "Hạ du sông Ba" : "Lower Ba River"} · v3.1</span>
         </div>
       </div>
@@ -234,12 +356,18 @@ export function KpiHeaderBar({
               unit={prediction ? "km²" : undefined}
               sub={
                 prediction
-                  ? t.kpiAreaSub(
+                  ? `${t.kpiAreaSub(
                       formatNumber(prediction.max_flood_depth_m, 2),
                       prediction.estimated_exposed_households.toLocaleString(locale)
-                    )
+                    )} · ${t.kpiWaterSep(
+                      formatNumber(prediction.permanent_water_inland_km2 ?? 26.82, 2),
+                      (prediction.riverbed_sandbar_wet_km2 ?? 0) > 0
+                        ? formatNumber(prediction.riverbed_sandbar_wet_km2 ?? 0, 2)
+                        : undefined
+                    )}`
                   : undefined
               }
+              tooltip={prediction?.area_accounting_note_vi}
               loading={loading}
             />
             <KpiCell
@@ -256,7 +384,15 @@ export function KpiHeaderBar({
               unit={prediction ? "m" : undefined}
               sub={
                 prediction
-                  ? t.kpiHoaThinh(`${prediction.hoa_thinh_p95_delta_H_m >= 0 ? "+" : ""}${formatNumber(prediction.hoa_thinh_p95_delta_H_m, 3)}`)
+                  ? prediction.southern_west_strip_p95_delta_H_m != null &&
+                    prediction.d8_connected_p95_delta_H_m != null &&
+                    prediction.hoa_thinh_commune_p95_delta_H_m != null
+                    ? t.kpiFourDomains(
+                        `${prediction.southern_west_strip_p95_delta_H_m >= 0 ? "+" : ""}${formatNumber(prediction.southern_west_strip_p95_delta_H_m, 3)}`,
+                        `${prediction.d8_connected_p95_delta_H_m >= 0 ? "+" : ""}${formatNumber(prediction.d8_connected_p95_delta_H_m, 3)}`,
+                        `${prediction.hoa_thinh_commune_p95_delta_H_m >= 0 ? "+" : ""}${formatNumber(prediction.hoa_thinh_commune_p95_delta_H_m, 3)}`
+                      )
+                    : t.kpiHoaThinh(`${prediction.hoa_thinh_p95_delta_H_m >= 0 ? "+" : ""}${formatNumber(prediction.hoa_thinh_p95_delta_H_m, 3)}`)
                   : undefined
               }
               loading={loading}
@@ -383,6 +519,79 @@ export function KpiHeaderBar({
             </button>
           );
         })()}
+
+        {onSwitchToCitizen && (
+          <button
+            type="button"
+            onClick={onSwitchToCitizen}
+            title={t.citizenModeTitle}
+            aria-label={t.citizenModeTitle}
+            className="tool-btn ops-btn"
+          >
+            <Users className="h-3.5 w-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
+            <span className="hidden xl:inline">{t.citizenMode}</span>
+          </button>
+        )}
+
+        <div ref={alertsRef} className="relative">
+          <button
+            type="button"
+            onClick={() => setAlertsOpen((v) => !v)}
+            aria-expanded={alertsOpen}
+            title={t.alertsTitle}
+            aria-label={t.alertsTitle}
+            className="tool-btn relative"
+          >
+            {alertItems.some((it) => it.severity === "CRITICAL") ? (
+              <BellRing className="h-4 w-4 text-rose-500" />
+            ) : (
+              <Bell className="h-4 w-4" />
+            )}
+            {alertItems.length > 0 && (
+              <span className="absolute -right-0.5 -top-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[10px] font-bold text-white">
+                {alertItems.length}
+              </span>
+            )}
+          </button>
+          {alertsOpen && (
+            <div className="map-surface absolute right-0 top-11 z-40 max-h-[calc(100dvh-72px)] w-80 max-w-[calc(100vw-24px)] overflow-y-auto p-2.5 text-xs">
+              <div className="mb-2 flex items-center justify-between border-b border-[var(--line)] pb-1.5">
+                <span className="font-semibold">{t.alertsTitle}</span>
+                <button
+                  type="button"
+                  onClick={toggleAudio}
+                  title={audioEnabled ? t.audioOn : t.audioOff}
+                  aria-label={audioEnabled ? t.audioOn : t.audioOff}
+                  className="inline-flex items-center gap-1 rounded border border-[var(--line)] px-1.5 py-0.5 text-[11px] hover:bg-[var(--subtle)]"
+                >
+                  {audioEnabled ? <Volume2 className="h-3.5 w-3.5 text-emerald-500" /> : <VolumeX className="h-3.5 w-3.5 text-[var(--muted)]" />}
+                  <span>{audioEnabled ? "ON" : "OFF"}</span>
+                </button>
+              </div>
+              {alertItems.length === 0 ? (
+                <p className="py-3 text-center text-[var(--muted)]">{t.noAlerts}</p>
+              ) : (
+                <div className="space-y-1.5">
+                  {alertItems.map((it) => (
+                    <div
+                      key={it.id}
+                      className={`rounded-md border p-2 ${
+                        it.severity === "CRITICAL"
+                          ? "border-rose-300 bg-rose-50/70 dark:border-rose-500/40 dark:bg-rose-950/25"
+                          : it.severity === "WARNING"
+                            ? "border-amber-300 bg-amber-50/70 dark:border-amber-500/40 dark:bg-amber-950/25"
+                            : "border-[var(--line)] bg-[var(--subtle)]"
+                      }`}
+                    >
+                      <div className="font-semibold">{it.title}</div>
+                      <div className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">{it.detail}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
 
         <button
           type="button"
@@ -561,6 +770,7 @@ interface KpiCellProps {
   valueTone?: string;
   unit?: string;
   sub?: string;
+  tooltip?: string;
   statusDot?: string;
   loading?: boolean;
 }
@@ -573,6 +783,7 @@ function KpiCell({
   valueTone,
   unit,
   sub,
+  tooltip,
   statusDot,
   loading,
 }: KpiCellProps) {
@@ -604,7 +815,7 @@ function KpiCell({
         </span>
         {sub && (
           <span
-            title={sub}
+            title={tooltip || sub}
             className="text-xs tabular-nums text-[var(--muted)]"
           >
             {sub}

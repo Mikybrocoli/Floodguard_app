@@ -297,7 +297,7 @@ def _resample_smooth_depth(
     target_size: Tuple[int, int],
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, Tuple[float, float, float, float], float]:
     """Smoothly resample continuous flood depth and domain mask onto a local UTM box."""
-    fp = np.asarray(eng.active_fp, dtype=bool)
+    fp = np.asarray(getattr(eng, "flood_display_mask", eng.active_fp), dtype=bool)
     h = np.asarray(h_grid, dtype=np.float32)
     fp = fp & np.isfinite(h)
     h_valid = np.where(fp, np.maximum(h, 0.0), 0.0).astype(np.float32)
@@ -342,6 +342,42 @@ def _resample_smooth_depth(
         y_utm + target_h * metres_per_pixel / 2,
     )
     return h_img, valid_px, fp_img, bounds, metres_per_pixel
+
+
+def _resample_permanent_water_rgba(
+    eng,
+    lat: float,
+    lon: float,
+    width_m: int,
+    target_size: Tuple[int, int],
+) -> np.ndarray:
+    """Resample permanent inland water mask (WC 80 + OSM river >= 50%, non-ocean) into steel-blue RGBA."""
+    wc80 = getattr(eng, "wc80_frac", None)
+    osm_r = getattr(eng, "osm_river_frac", None)
+    ocean = getattr(eng, "ocean_mask", None)
+    target_w, target_h = target_size
+    if wc80 is None or osm_r is None or ocean is None:
+        return np.zeros((target_h, target_w, 4), dtype=np.uint8)
+    pw_mask = (((wc80 + osm_r) >= 0.5) & (~ocean)).astype(np.float32)
+    metres_per_pixel = width_m / target_w
+    cells_per_pixel = metres_per_pixel / eng.dx
+    x_utm, y_utm = eng._wgs_to_utm.transform(float(lon), float(lat))
+    col = (x_utm - eng.mesh_xmin) / eng.dx
+    row = (eng.mesh_ymax - y_utm) / eng.dx
+    left = col - target_w * cells_per_pixel / 2
+    top = row - target_h * cells_per_pixel / 2
+    affine_params = (cells_per_pixel, 0, left, 0, cells_per_pixel, top)
+    pw_img = np.asarray(
+        Image.fromarray(pw_mask, mode="F").transform(
+            (target_w, target_h), Image.Transform.AFFINE, affine_params,
+            resample=Image.Resampling.BILINEAR, fillcolor=0.0,
+        ),
+        dtype=np.float32,
+    )
+    rgba = np.zeros((target_h, target_w, 4), dtype=np.uint8)
+    hit = pw_img >= 0.45
+    rgba[hit] = [15, 98, 168, 185]
+    return rgba
 
 
 def _smooth_domain_weight(fp_img: np.ndarray, sigma: float) -> np.ndarray:
@@ -401,7 +437,11 @@ def render_point_flood_map_png(
 
     fp_smooth = _smooth_domain_weight(fp_img, sigma=7.0)
     rgba_hi = _colorize_smooth_flood_rgba(h_img, valid_weight=fp_smooth, nodata_weight=1.0 - fp_smooth)
-    overlay = Image.fromarray(rgba_hi, mode="RGBA")
+    pw_rgba = _resample_permanent_water_rgba(eng, lat, lon, width_m, _SIZE)
+    overlay = Image.alpha_composite(
+        Image.fromarray(rgba_hi, mode="RGBA"),
+        Image.fromarray(pw_rgba, mode="RGBA"),
+    )
 
     basemap = _topographic_map(bounds)
     offline = basemap is None
@@ -460,6 +500,11 @@ def render_point_flood_map_png(
     draw.text((x_cur, ly), grad_lbl, fill=(226, 232, 240), font=f_legend)
     x_cur += int(draw.textlength(grad_lbl, font=f_legend)) + 24
 
+    draw.rectangle((x_cur, ly + 2, x_cur + 19, ly + 21), fill=(15, 98, 168))
+    pw_lbl = _safe_text("Sông, hồ", unicode_ok)
+    draw.text((x_cur + 25, ly), pw_lbl, fill=(226, 232, 240), font=f_legend)
+    x_cur += 25 + int(draw.textlength(pw_lbl, font=f_legend)) + 20
+
     draw.rectangle((x_cur, ly + 2, x_cur + 19, ly + 21), fill=(210, 212, 214))
     draw.text((x_cur + 25, ly), _safe_text("Vùng mờ: ngoài lưới 150 m", unicode_ok), fill=(226, 232, 240), font=f_legend)
 
@@ -499,9 +544,14 @@ def render_local_smooth_overlay_png(
     )
     fp_smooth = _smooth_domain_weight(fp_img, sigma=6.0)
     rgba = _colorize_smooth_flood_rgba(h_img, valid_weight=fp_smooth, nodata_weight=None)
+    pw_rgba = _resample_permanent_water_rgba(eng, lat, lon, width_m, (size_px, size_px))
+    merged = Image.alpha_composite(
+        Image.fromarray(rgba, mode="RGBA"),
+        Image.fromarray(pw_rgba, mode="RGBA"),
+    )
 
     buf = io.BytesIO()
-    Image.fromarray(rgba, mode="RGBA").save(buf, format="PNG", optimize=False)
+    merged.save(buf, format="PNG", optimize=False)
     data_url = f"data:image/png;base64,{base64.b64encode(buf.getvalue()).decode('ascii')}"
 
     xmin, ymin, xmax, ymax = bounds

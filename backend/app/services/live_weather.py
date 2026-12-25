@@ -22,7 +22,7 @@ from app.core.config import (
     VRAIN_API_BASE_URL,
     VRAIN_API_KEY,
 )
-from app.services import evn_scada
+from app.services import evn_scada, ops_db, vpmc_router
 
 STATIONS = [
     {"id": "Song_Ba_Ha_Dam", "name": "Đập Thủy điện Sông Ba Hạ", "lat": 13.025, "lon": 108.905},
@@ -169,6 +169,22 @@ def _finite_value(value: Any) -> float:
     return float(value)
 
 
+def _rain_hourly_series(hourly: dict, anchor: datetime) -> List[Dict[str, Any]]:
+    end = int(anchor.timestamp())
+    times = hourly.get("time", [])
+    rain = hourly.get("precipitation", [])
+    samples = {int(t): r for t, r in zip(times, rain)}
+    tz_ict = timezone(timedelta(hours=7))
+    out: List[Dict[str, Any]] = []
+    for ts in range(end - 23 * 3600, end + 1, 3600):
+        val = samples.get(ts)
+        if val is None or not math.isfinite(float(val)):
+            val = 0.0
+        dt_ict = datetime.fromtimestamp(ts, tz=tz_ict)
+        out.append({"time_ict": dt_ict.strftime("%H:%M"), "rain_mm": round(float(val), 1)})
+    return out
+
+
 def _rain_windows(hourly: dict, anchor: datetime) -> tuple[float, float, float]:
     # Open-Meteo precipitation at t covers the hour ending at t.
     end = int(anchor.timestamp())
@@ -296,6 +312,7 @@ async def _fetch_from_open_meteo() -> Dict[str, Any]:
             "rain_last_24h_mm": round(rain_past_24, 1),
             "rain_next_24h_mm": round(rain_next_24, 1),
             "wind_max_kmh": round(wind_max, 1),
+            "hourly_24h": _rain_hourly_series(hourly, anchor),
         })
 
     f_list = f_json if isinstance(f_json, list) else ([f_json] if isinstance(f_json, dict) else [])
@@ -304,6 +321,19 @@ async def _fetch_from_open_meteo() -> Dict[str, Any]:
     q_th_raw = _extract_glofas_discharge(f_list[1], local_day) if len(f_list) >= 2 else None
 
     if evn_data.get("available"):
+        try:
+            ops_db.record_scada_snapshot(evn_data)
+        except Exception:
+            pass
+        try:
+            routed = vpmc_router.route_live_scada_vpmc(ops_db.list_scada_history(hours=24), evn_data)
+            evn_data["routing_method"] = routed["routing_method"]
+            if routed["routing_method"] == "vpmc_4reach":
+                evn_data["routed_confluence_m3s"] = routed["routed_confluence_m3s"]
+                evn_data["vpmc_tau_sbh_h"] = routed["tau_sbh_h"]
+                evn_data["vpmc_tau_sh_h"] = routed["tau_sh_h"]
+        except Exception:
+            evn_data.setdefault("routing_method", "fallback_096_factor")
         discharge_source = "evn_scada"
         effective_q = float(evn_data["routed_confluence_m3s"])
         q_cs = q_cs_raw if q_cs_raw is not None else effective_q
@@ -348,19 +378,23 @@ async def _fetch_from_open_meteo() -> Dict[str, Any]:
             tide_source = "open_meteo_marine"
 
     station_by_id = {r["id"]: r for r in station_rows}
-    extra_by_id: Dict[str, Dict[str, float]] = {}
+    extra_by_id: Dict[str, Dict[str, Any]] = {}
     if isinstance(extra_subzone_json, list) and len(extra_subzone_json) == len(_EXTRA_SUBZONES):
         for sz, item in zip(_EXTRA_SUBZONES, extra_subzone_json):
             try:
                 p24, n24, _ = _rain_windows(item.get("hourly", {}), anchor)
-                extra_by_id[sz["id"]] = {"rain_last_24h_mm": round(p24, 1), "rain_next_24h_mm": round(n24, 1)}
+                extra_by_id[sz["id"]] = {
+                    "rain_last_24h_mm": round(p24, 1),
+                    "rain_next_24h_mm": round(n24, 1),
+                    "hourly_24h": _rain_hourly_series(item.get("hourly", {}), anchor),
+                }
             except Exception:
                 pass
 
     subzones_8: List[Dict[str, Any]] = []
     for sz in SUBZONES_8:
         src = station_by_id.get(sz["id"]) or extra_by_id.get(sz["id"])
-        fallback_ref = station_by_id.get("Cung_Son", {"rain_last_24h_mm": 0.0, "rain_next_24h_mm": 0.0})
+        fallback_ref = station_by_id.get("Cung_Son", {"rain_last_24h_mm": 0.0, "rain_next_24h_mm": 0.0, "hourly_24h": []})
         subzones_8.append({
             "id": sz["id"],
             "name": sz["name"],
@@ -369,6 +403,7 @@ async def _fetch_from_open_meteo() -> Dict[str, Any]:
             "lon": sz["lon"],
             "rain_last_24h_mm": src["rain_last_24h_mm"] if src else fallback_ref["rain_last_24h_mm"],
             "rain_next_24h_mm": src["rain_next_24h_mm"] if src else fallback_ref["rain_next_24h_mm"],
+            "hourly_24h": src.get("hourly_24h", []) if src else fallback_ref.get("hourly_24h", []),
         })
     sub_next = {s["id"]: float(s["rain_next_24h_mm"]) for s in subzones_8}
     sub_last = {s["id"]: float(s["rain_last_24h_mm"]) for s in subzones_8}
@@ -376,8 +411,13 @@ async def _fetch_from_open_meteo() -> Dict[str, Any]:
     downstream_4_last = [sub_last["Cung_Son"], sub_last["Tuy_Hoa"], sub_last["Hoa_Thinh"], sub_last["O_Loan"]]
 
     if discharge_source == "evn_scada":
+        route_label = (
+            "VPMC 4 đoạn"
+            if evn_data.get("routing_method") == "vpmc_4reach"
+            else "0,96 × [SBH + Sông Hinh]"
+        )
         q_note = (
-            f"Lưu lượng xả đập thực tế từ EVN SCADA (0,96 × [SBH + Sông Hinh] = "
+            f"Lưu lượng xả đập thực tế từ EVN SCADA ({route_label} = "
             f"{effective_q:.1f} m³/s; {evn_data.get('sync_info') or 'vừa đồng bộ'})"
         )
         provider = "EVN SCADA + Open-Meteo Forecast + Marine + GloFAS"

@@ -106,23 +106,24 @@ def _write_rgba_png(rgba_arr: np.ndarray, dst: Path, out_size: tuple[int, int], 
 
 
 def render_sar_tiles():
-    """Render all 6 Sentinel-1A/1C SAR flood masks (2020, 2021, and 4-stage Nov 2025) to RGBA PNGs."""
+    """Render all 6 Sentinel-1A/1C flood masks (preferring calibrated 3-state 0/1/255 RTC) to RGBA PNGs."""
     ensure_data_dirs()
     spatial = ROOT_XU_LY / "spatial_data"
-    with rasterio.open(spatial / "flood_sar_20201111.tif") as s20:
-        m20 = s20.read(1)
-        tr = s20.transform
-        h, w = m20.shape
-    with rasterio.open(spatial / "flood_sar_20211130.tif") as s21:
-        m21 = s21.read(1)
-    with rasterio.open(spatial / "flood_sar_20251115.tif") as s15:
-        m15 = s15.read(1)
-    with rasterio.open(spatial / "flood_sar_20251116.tif") as s16:
-        m16 = s16.read(1)
-    with rasterio.open(spatial / "flood_sar_20251121.tif") as s25:
-        m25 = s25.read(1)
-    with rasterio.open(spatial / "flood_sar_20251128.tif") as s28:
-        m28 = s28.read(1)
+    rtc_dir = spatial / "sar_rtc"
+
+    def _load_mask(date_str: str) -> tuple[np.ndarray, Any]:
+        rtc_path = rtc_dir / f"flood_{date_str}.tif"
+        src_path = rtc_path if rtc_path.exists() else (spatial / f"flood_sar_{date_str}.tif")
+        with rasterio.open(src_path) as ds:
+            return ds.read(1), ds.transform
+
+    m20, tr = _load_mask("20201111")
+    h, w = m20.shape
+    m21, _ = _load_mask("20211130")
+    m15, _ = _load_mask("20251115")
+    m16, _ = _load_mask("20251116")
+    m25, _ = _load_mask("20251121")
+    m28, _ = _load_mask("20251128")
 
     sar_corners = _utm_corners_to_lonlat(tr.c, tr.f, tr.a, h, w)
     out_size = (w // 2, h // 2)
@@ -145,12 +146,12 @@ def render_sar_tiles():
 
     a25 = np.zeros((h, w, 4), dtype=np.uint8)
     a25[(m25 == 1) & (m21 == 1)] = [2, 132, 199, 220]
-    a25[(m25 == 1) & (m21 == 0)] = [0, 245, 212, 235]
+    a25[(m25 == 1) & (m21 != 1)] = [0, 245, 212, 235]
     _write_rgba_png(a25, DATA_TILES / "sar_20251121.png", out_size)
 
     a28 = np.zeros((h, w, 4), dtype=np.uint8)
     a28[(m28 == 1) & (m25 == 1)] = [37, 99, 235, 220]
-    a28[(m28 == 1) & (m25 == 0)] = [245, 158, 11, 225]
+    a28[(m28 == 1) & (m25 != 1)] = [245, 158, 11, 225]
     _write_rgba_png(a28, DATA_TILES / "sar_20251128.png", out_size)
     return sar_corners
 
@@ -250,6 +251,27 @@ def sync_lightweight_assets() -> dict:
     cp_text = (spatial / "priority_CT01_survey_checkpoints.geojson").read_text(encoding="utf-8")
     _atomic_write_text(DATA_SPATIAL / "survey_checkpoints.geojson", cp_text)
 
+    admin_src = spatial / "hoa_thinh_2025_boundary.geojson"
+    if admin_src.exists():
+        raw_admin = json.loads(admin_src.read_text(encoding="utf-8"))
+        if raw_admin.get("type") == "Feature":
+            admin_fc = {"type": "FeatureCollection", "features": [raw_admin]}
+        else:
+            admin_fc = raw_admin
+        _atomic_write_text(
+            DATA_SPATIAL / "admin_boundaries.geojson",
+            json.dumps(_sanitize_json_numbers(admin_fc), ensure_ascii=False, allow_nan=False),
+        )
+
+    def _read_opt_json(filename: str):
+        p = results / filename
+        if not p.exists():
+            return None
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+
     field_records = []
     if survey_csv.exists():
         df = pd.read_csv(survey_csv, dtype=str).fillna("")
@@ -267,6 +289,82 @@ def sync_lightweight_assets() -> dict:
     sat_cat_path = spatial / "nov2025_satellite_catalog.json"
     sat_cat = json.loads(sat_cat_path.read_text(encoding="utf-8")) if sat_cat_path.exists() else {}
 
+    # Curated Paper 1 finalized audit summaries
+    coa_raw = _read_opt_json("corrected_observation_audit.json")
+    corrected_rtc_audit = None
+    if coa_raw:
+        did_valid_rows = []
+        for row in coa_raw.get("did", []):
+            band = row.get("band", [])
+            valid = row.get("valid", {})
+            did_valid_rows.append({
+                "band_label": f"{band[0]}–{band[1]} m" if len(band) == 2 else str(band),
+                "valid_w_e": row.get("valid_w_e", []),
+                "placebo": valid.get("placebo"),
+                "vs_2021": valid.get("vs_2021"),
+                "vs_mean20_21": valid.get("vs_mean20_21"),
+                "vs_five": valid.get("vs_five"),
+            })
+        corrected_rtc_audit = {
+            "timeline": coa_raw.get("timeline", {}),
+            "shared_wet_21_and_28_km2": coa_raw.get("shared_wet_21_and_28_km2"),
+            "dry_season": coa_raw.get("dry_season", {}),
+            "did_valid": did_valid_rows,
+        }
+
+    sep_raw = _read_opt_json("ct01_separation_audit_results.json")
+    ct01_separation_audit = None
+    if sep_raw:
+        m1 = sep_raw.get("module1_multicollinearity", {})
+        m2 = sep_raw.get("module2_within_year_nested_ablation", {})
+        m2_25 = m2.get("within_year_2025_post_ct01", {}).get("contrasts_1km_bootstrap", {})
+        m4 = sep_raw.get("module4_three_zone_and_physics", {})
+        ct01_separation_audit = {
+            "linear_redundancy_ols": m1.get("linear_redundancy_ols", {}),
+            "nonlinear_oos_m2_predicting_ct01": m1.get("nonlinear_oos_m2_predicting_ct01", {}),
+            "within_2025_contrasts": {
+                k: {
+                    "auc_a": v.get("auc_a"),
+                    "auc_b": v.get("auc_b"),
+                    "delta_auc": v.get("delta_auc"),
+                }
+                for k, v in m2_25.items()
+            },
+            "sar_rtc_3zone_did": m4.get("sar_rtc_3zone_did", {}),
+            "physics_2d_3zone_all_fp": m4.get("physics_2d_3zone_crosscheck", {}).get("all_floodplain", {}),
+        }
+
+    csi_raw = _read_opt_json("csi_landcover_vpmc_audit_results.json")
+    worldcover_vpmc_audit = None
+    if csi_raw:
+        worldcover_vpmc_audit = {
+            "denominator_reconciliation": csi_raw.get("denominator_reconciliation", {}),
+            "worldcover_aggregated_breakdown": csi_raw.get("worldcover_aggregated_breakdown", {}),
+            "vpmc_125h_invariance_audit": csi_raw.get("vpmc_125h_invariance_audit", {}),
+        }
+
+    culv_raw = _read_opt_json("culvert_12h_and_warmstart_results.json")
+    culvert_12h_warmstart = None
+    if culv_raw:
+        p1_rows = culv_raw.get("part1_12h_multi_storm_screening", [])
+        culvert_12h_warmstart = {
+            "metadata": culv_raw.get("metadata", {}),
+            "part1_12h_q18133": [r for r in p1_rows if float(r.get("q_m3s", 0.0)) > 15000.0],
+            "part2_125h_warmstart_verification": culv_raw.get("part2_125h_warmstart_verification", []),
+        }
+
+    lsg3_raw = _read_opt_json("lsg_v3_wse_12h_results.json")
+    lsg_v3_benchmark = None
+    if lsg3_raw:
+        lsg_v3_benchmark = {
+            "metadata": lsg3_raw.get("metadata", {}),
+            "regime_a_unseen36_12h": lsg3_raw.get("regime_a_unseen36_12h", {}),
+            "regime_b_discharge_ood_gt9500_12h": lsg3_raw.get("regime_b_discharge_ood_gt9500_12h", {}),
+            "regime_c_exact_nov2025_18133_12h": lsg3_raw.get("regime_c_exact_nov2025_18133_12h", {}),
+            "regime_d_strict_zero_s2_ood_12h": lsg3_raw.get("regime_d_strict_zero_s2_ood_12h", {}),
+            "lsg_v3_top15_features": lsg3_raw.get("lsg_v3_top15_features", []),
+        }
+
     consolidated = _sanitize_json_numbers({
         "branch1_2021_baseline": b1,
         "nov2025_sar_did_shap": n25,
@@ -274,12 +372,23 @@ def sync_lightweight_assets() -> dict:
         "hydro_meteo": hm,
         "nov2025_satellite_catalog": sat_cat,
         "field_survey_records": field_records,
+        "corrected_rtc_audit": corrected_rtc_audit or {},
+        "ct01_separation_audit": ct01_separation_audit or {},
+        "worldcover_vpmc_audit": worldcover_vpmc_audit or {},
+        "culvert_12h_warmstart": culvert_12h_warmstart or {},
+        "lsg_v3_benchmark": lsg_v3_benchmark or {},
     })
     _atomic_write_text(
         DATA_SPATIAL / "research_metrics.json",
         json.dumps(consolidated, ensure_ascii=False, indent=2, allow_nan=False),
     )
-    return {"mode": "lightweight", "corridors": len(corridor_feats), "field_records": len(field_records)}
+    return {
+        "mode": "lightweight",
+        "corridors": len(corridor_feats),
+        "field_records": len(field_records),
+        "has_admin_boundaries": admin_src.exists(),
+        "has_lsg_v3_bench": lsg_v3_benchmark is not None,
+    }
 
 
 def _export_coarse_600m_mesh(sim_mod) -> None:
@@ -309,11 +418,246 @@ def _export_coarse_600m_mesh(sim_mod) -> None:
     )
 
 
+def _build_carved_300m_mesh_no_torch(mesh_fine_v2: dict, mesh_300: dict) -> dict:
+    """Exact NumPy mirror of 32_lsg_v3_wse_12h_surrogate.build_carved_coarse_mesh (no torch dependency)."""
+    m = dict(mesh_300)
+    r = 2
+    z15 = mesh_fine_v2["dem_S0"]
+    dr15 = mesh_fine_v2["dist_river"]
+    bc15 = mesh_fine_v2["bc_mask"]
+    exp15 = mesh_fine_v2["exp_mask"]
+    Hc, Wc = m["dem_S0"].shape
+    sl_h, sl_w = Hc * r, Wc * r
+
+    z_blk = z15[:sl_h, :sl_w].reshape(Hc, r, Wc, r)
+    z_min = z_blk.min(axis=(1, 3))
+    z_p25 = np.percentile(z_blk, 25, axis=(1, 3)).astype(np.float32)
+    has_riv = dr15[:sl_h, :sl_w].reshape(Hc, r, Wc, r).min(axis=(1, 3)) <= 300.0
+    m["dem_S0"] = np.where(has_riv, z_min, z_p25).astype(np.float32)
+
+    exp_cnt = exp15[:sl_h, :sl_w].reshape(Hc, r, Wc, r).sum(axis=(1, 3))
+    exp_bc_cnt = ((exp15 > 0) & (bc15 > 0))[:sl_h, :sl_w].reshape(Hc, r, Wc, r).sum(axis=(1, 3))
+    no_bc_exp = (exp_cnt > 0) & ((exp_bc_cnt / np.maximum(exp_cnt, 1)) < 0.40)
+    fp = m["dem_bare"] < 25.0
+    emb_exp = np.where(no_bc_exp & fp, 3.5, 0.0).astype(np.float32)
+    emb_ql1a = np.where((m["ql1a_mask"] == 1) & fp & (m["bc_mask"] == 0), 1.8, 0.0).astype(np.float32)
+    emb_s1 = np.maximum.reduce([emb_ql1a, m["emb_rail"], m["emb_ql25_29"]]).astype(np.float32)
+    emb_s2 = np.maximum(emb_s1, emb_exp).astype(np.float32)
+
+    m["is_bar_S1_x"] = (emb_s1[:, :-1] > 0) | (emb_s1[:, 1:] > 0)
+    m["is_bar_S1_y"] = (emb_s1[:-1, :] > 0) | (emb_s1[1:, :] > 0)
+    m["zc_S1_x"] = np.maximum(m["dem_S0"][:, :-1], m["dem_S0"][:, 1:]) + np.maximum(emb_s1[:, :-1], emb_s1[:, 1:])
+    m["zc_S1_y"] = np.maximum(m["dem_S0"][:-1, :], m["dem_S0"][1:, :]) + np.maximum(emb_s1[:-1, :], emb_s1[1:, :])
+    m["is_bar_S2_x"] = (emb_s2[:, :-1] > 0) | (emb_s2[:, 1:] > 0)
+    m["is_bar_S2_y"] = (emb_s2[:-1, :] > 0) | (emb_s2[1:, :] > 0)
+    m["zc_S2_x"] = np.maximum(m["dem_S0"][:, :-1], m["dem_S0"][:, 1:]) + np.maximum(emb_s2[:, :-1], emb_s2[:, 1:])
+    m["zc_S2_y"] = np.maximum(m["dem_S0"][:-1, :], m["dem_S0"][1:, :]) + np.maximum(emb_s2[:-1, :], emb_s2[1:, :])
+    m["is_exp_face_x"] = (emb_exp[:, :-1] > 0) | (emb_exp[:, 1:] > 0)
+    m["is_exp_face_y"] = (emb_exp[:-1, :] > 0) | (emb_exp[1:, :] > 0)
+    return m
+
+
+def _export_carved_300m_mesh(mesh_carved: dict) -> None:
+    _atomic_save_npz(
+        DATA_SPATIAL / "webapp_coarse_300m_carved.npz",
+        dx=np.array([mesh_carved["dx"]], dtype=np.float32),
+        mesh_xmin=np.array([mesh_carved["mesh_xmin"]], dtype=np.float64),
+        mesh_ymax=np.array([mesh_carved["mesh_ymax"]], dtype=np.float64),
+        dem_bare=mesh_carved["dem_bare"].astype(np.float32),
+        dem_S0=mesh_carved["dem_S0"].astype(np.float32),
+        manning=mesh_carved["manning"].astype(np.float32),
+        inflow_mask=mesh_carved["inflow_mask"].astype(bool),
+        ocean_mask=mesh_carved["ocean_mask"].astype(bool),
+        is_bar_S1_x=mesh_carved["is_bar_S1_x"].astype(bool),
+        is_bar_S1_y=mesh_carved["is_bar_S1_y"].astype(bool),
+        zc_S1_x=mesh_carved["zc_S1_x"].astype(np.float32),
+        zc_S1_y=mesh_carved["zc_S1_y"].astype(np.float32),
+        is_bar_S2_x=mesh_carved["is_bar_S2_x"].astype(bool),
+        is_bar_S2_y=mesh_carved["is_bar_S2_y"].astype(bool),
+        zc_S2_x=mesh_carved["zc_S2_x"].astype(np.float32),
+        zc_S2_y=mesh_carved["zc_S2_y"].astype(np.float32),
+        is_exp_face_x=mesh_carved["is_exp_face_x"].astype(bool),
+        is_exp_face_y=mesh_carved["is_exp_face_y"].astype(bool),
+        exp_seg_x=mesh_carved["exp_seg_x"].astype(np.int32),
+        exp_seg_y=mesh_carved["exp_seg_y"].astype(np.int32),
+    )
+
+
+def _compute_lsg_v3_and_domain_arrays(sim_mod, mod20, mesh_fine_v2: dict, mesh_carved_300: dict, active_fp: np.ndarray) -> dict[str, np.ndarray]:
+    from affine import Affine
+    from rasterio.features import rasterize
+    from scipy import ndimage
+    from shapely.geometry import shape
+    from shapely.ops import transform as shp_transform
+
+    z_300 = mesh_carved_300["dem_S0"].astype(np.float32)
+    z_150 = mesh_fine_v2["dem_S0"].astype(np.float32)
+    elev_gap_2d = (z_300.repeat(2, axis=0).repeat(2, axis=1) - z_150).astype(np.float32)
+
+    static_names = [
+        "dem_bare", "hand", "slope", "twi", "dist_river", "manning",
+        "west_exp", "west_ql1a", "culv_dens", "signed_exp",
+        "railway_mask", "ql25_ql29_mask", "tpi", "lat", "lon",
+    ]
+    static_feats_v3 = np.column_stack(
+        [mesh_fine_v2[k][active_fp] for k in static_names] + [elev_gap_2d[active_fp]]
+    ).astype(np.float32)
+
+    fp = mesh_fine_v2["dem_bare"] < 25.0
+    no_bc = mesh_fine_v2["bc_mask"] == 0
+    emb_ql1a = np.where((mesh_fine_v2["ql1a_mask"] == 1) & fp & no_bc, 1.8, 0.0).astype(np.float32)
+    emb_rail = mesh_fine_v2["emb_rail"].astype(np.float32)
+    emb_ql25 = mesh_fine_v2["emb_ql25_29"].astype(np.float32)
+    emb_exp = np.where((mesh_fine_v2["exp_mask"] == 1) & fp & no_bc, 3.5, 0.0).astype(np.float32)
+
+    emb_s0 = np.zeros_like(emb_ql1a, dtype=np.float32)
+    emb_s1 = np.maximum.reduce([emb_ql1a, emb_rail, emb_ql25]).astype(np.float32)
+    emb_s2 = np.maximum(emb_s1, emb_exp).astype(np.float32)
+
+    west_s0 = np.zeros_like(mesh_fine_v2["west_ql1a"], dtype=np.float32)
+    west_s1 = mesh_fine_v2["west_ql1a"].astype(np.float32)
+    west_s2 = np.maximum(mesh_fine_v2["west_ql1a"], mesh_fine_v2["west_exp"]).astype(np.float32)
+
+    extras: dict[str, np.ndarray] = {
+        "static_feats_v3": static_feats_v3,
+        "elev_gap_2d": elev_gap_2d,
+        "emb_S0_2d": emb_s0,
+        "emb_S1_2d": emb_s1,
+        "emb_S2_2d": emb_s2,
+        "west_bar_S0_2d": west_s0,
+        "west_bar_S1_2d": west_s1,
+        "west_bar_S2_2d": west_s2,
+    }
+    for sid, emb, west_bar in [(0, emb_s0, west_s0), (1, emb_s1, west_s1), (2, emb_s2, west_s2)]:
+        if np.any(emb > 0):
+            dist_emb = np.minimum(ndimage.distance_transform_edt(emb <= 0) * 150.0, 5000.0).astype(np.float32)
+        else:
+            dist_emb = np.full_like(emb, 5000.0, dtype=np.float32)
+        emb_m3 = ndimage.uniform_filter(emb, 3, mode="constant").astype(np.float32)
+        emb_m9 = ndimage.uniform_filter(emb, 9, mode="constant").astype(np.float32)
+        extras[f"barrier_geom_S{sid}"] = np.column_stack([
+            emb[active_fp], dist_emb[active_fp], emb_m3[active_fp], emb_m9[active_fp], west_bar[active_fp]
+        ]).astype(np.float32)
+
+    # Official Hòa Thịnh commune mask rasterized onto 150 m grid
+    H, W = active_fp.shape
+    dx = float(mesh_fine_v2["dx"])
+    tf = Affine(dx, 0.0, float(mesh_fine_v2["mesh_xmin"]), 0.0, -dx, float(mesh_fine_v2["mesh_ymax"]))
+    admin_path = ROOT_XU_LY / "spatial_data" / "hoa_thinh_2025_boundary.geojson"
+    if admin_path.exists():
+        raw_ht = json.loads(admin_path.read_text(encoding="utf-8"))
+        feat = raw_ht["features"][0] if raw_ht.get("type") == "FeatureCollection" else raw_ht
+        tr = pyproj.Transformer.from_crs("EPSG:4326", "EPSG:32649", always_xy=True)
+        geom_utm = shp_transform(tr.transform, shape(feat["geometry"]))
+        ht_mask = rasterize([(geom_utm, 1)], out_shape=(H, W), transform=tf, fill=0, dtype="uint8") > 0
+        extras["hoa_thinh_commune_mask"] = (ht_mask & active_fp).astype(bool)
+    else:
+        extras["hoa_thinh_commune_mask"] = np.zeros((H, W), dtype=bool)
+
+    # Vectorized D8 steepest-descent flow-path catchment draining into CT.01 (matches Script 23)
+    dem30, _ = sim_mod.load_tif("dem_bare_30m.tif")
+    exp30, _ = sim_mod.load_tif("expressway_mask.tif")
+    ct01_target = ndimage.binary_dilation(exp30 > 0, iterations=1)
+    h30, w30 = dem30.shape
+    z_sm = ndimage.gaussian_filter(dem30.astype(np.float64), sigma=1.0)
+    offsets = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)]
+    dists = [math.sqrt(2.0), 1.0, math.sqrt(2.0), 1.0, 1.0, math.sqrt(2.0), 1.0, math.sqrt(2.0)]
+    rr, cc = np.indices((h30, w30), dtype=np.int32)
+    best_slope = np.zeros((h30, w30), dtype=np.float64)
+    next_r, next_c = rr.copy(), cc.copy()
+    for (dr, dc), dist in zip(offsets, dists):
+        nr = np.clip(rr + dr, 0, h30 - 1)
+        nc = np.clip(cc + dc, 0, w30 - 1)
+        slp = (z_sm - z_sm[nr, nc]) / dist
+        better = slp > best_slope
+        best_slope = np.where(better, slp, best_slope)
+        next_r = np.where(better, nr, next_r)
+        next_c = np.where(better, nc, next_c)
+    t_flat = ct01_target.ravel()
+    nxt = (next_r * w30 + next_c).ravel()
+    idx_flat = np.arange(h30 * w30, dtype=np.int32)
+    cur = np.where(t_flat, idx_flat, nxt)
+    for _ in range(int(math.ceil(math.log2(200)))):
+        cur = cur[cur]
+    d8_hits30 = t_flat[cur].reshape(h30, w30)
+    d8_hits_150 = sim_mod.pool_any(d8_hits30[sim_mod.R0:sim_mod.R1, sim_mod.C0:sim_mod.C1], 5) > 0
+    signed_exp = mesh_fine_v2["signed_exp"]
+    extras["d8_connected_w_mask"] = (active_fp & (signed_exp > 0.0) & (signed_exp <= 4000.0) & d8_hits_150).astype(bool)
+    return extras
+
+
+def _compute_surface_water_arrays(sim_mod, mesh_fine: dict) -> dict[str, np.ndarray]:
+    """Compute 30 m -> 150 m sub-grid water/sandbar/land fractions and surface_class."""
+    sl = (slice(sim_mod.R0, sim_mod.R1), slice(sim_mod.C0, sim_mod.C1))
+    wc_sl = sim_mod.load_tif("worldcover_30m_utm49n.tif")[0][sl]
+    dr_sl = sim_mod.load_tif("dist_to_river_m.tif")[0][sl]
+    hand_sl = sim_mod.load_tif("hand_m.tif")[0][sl]
+    H, W = mesh_fine["dem_bare"].shape
+    h5, w5 = H * 5, W * 5
+    wc_sl = wc_sl[:h5, :w5]
+    dr_sl = dr_sl[:h5, :w5]
+    hand_sl = hand_sl[:h5, :w5]
+
+    wc80_frac = (wc_sl == 80).reshape(H, 5, W, 5).mean(axis=(1, 3)).astype(np.float32)
+    osm_river_frac = ((dr_sl == 0) & (wc_sl != 80)).reshape(H, 5, W, 5).mean(axis=(1, 3)).astype(np.float32)
+    sandbar_frac = ((wc_sl == 60) & (dr_sl <= 300.0) & (hand_sl <= 2.0)).reshape(H, 5, W, 5).mean(axis=(1, 3)).astype(np.float32)
+    wetland_frac = (wc_sl == 90).reshape(H, 5, W, 5).mean(axis=(1, 3)).astype(np.float32)
+    land_frac = np.clip(1.0 - wc80_frac - osm_river_frac - sandbar_frac - wetland_frac, 0.0, 1.0).astype(np.float32)
+
+    dem_bare = mesh_fine["dem_bare"]
+    ocean = mesh_fine["ocean_mask"].astype(bool)
+    inland_fp = (~ocean) & (dem_bare > 0.35) & (dem_bare < 22.0)
+    active_fp = inland_fp & (mesh_fine["perm_water"] == 0)
+
+    surface_class = np.zeros((H, W), dtype=np.uint8)
+    surface_class[active_fp & ((land_frac < 0.5) | (osm_river_frac >= 0.36))] = 3
+    surface_class[inland_fp & (wc80_frac > 0.0) & (wc80_frac < 0.5)] = 2
+    surface_class[(~ocean) & (dem_bare >= 22.0)] = 5
+    surface_class[(~ocean) & ((wc80_frac >= 0.5) | ((wc80_frac + osm_river_frac) >= 0.5))] = 1
+    surface_class[ocean] = 4
+
+    return {
+        "wc80_frac": wc80_frac,
+        "osm_river_frac": osm_river_frac,
+        "sandbar_frac": sandbar_frac,
+        "wetland_frac": wetland_frac,
+        "land_frac": land_frac,
+        "surface_class": surface_class,
+    }
+
+
+def render_permanent_water_tile(sim_mod, mesh_fine: dict) -> dict[str, Any]:
+    """Render 30 m permanent inland water (WC 80 + OSM river) and dry riverbed sandbar RGBA PNG."""
+    ensure_data_dirs()
+    sl = (slice(sim_mod.R0, sim_mod.R1), slice(sim_mod.C0, sim_mod.C1))
+    wc_sl = sim_mod.load_tif("worldcover_30m_utm49n.tif")[0][sl]
+    dr_sl = sim_mod.load_tif("dist_to_river_m.tif")[0][sl]
+    hand_sl = sim_mod.load_tif("hand_m.tif")[0][sl]
+    h5, w5 = mesh_fine["dem_bare"].shape[0] * 5, mesh_fine["dem_bare"].shape[1] * 5
+    wc_sl = wc_sl[:h5, :w5]
+    dr_sl = dr_sl[:h5, :w5]
+    hand_sl = hand_sl[:h5, :w5]
+
+    ocean30 = mesh_fine["ocean_mask"].astype(bool).repeat(5, axis=0).repeat(5, axis=1)
+    water_inland_30 = ((wc_sl == 80) | (dr_sl == 0)) & (~ocean30)
+    sandbar_30 = ((((wc_sl == 60) & (dr_sl <= 300.0) & (hand_sl <= 2.0)) | (wc_sl == 90)) & (~water_inland_30) & (~ocean30))
+
+    rgba = np.zeros((h5, w5, 4), dtype=np.uint8)
+    rgba[sandbar_30] = [148, 163, 184, 150]
+    rgba[water_inland_30] = [15, 98, 168, 215]
+    _write_rgba_png(rgba, DATA_TILES / "permanent_water_30m.png", (w5 // 2, h5 // 2), resample=Image.Resampling.NEAREST)
+    return {
+        "permanent_water_30m_px": int(water_inland_30.sum()),
+        "sandbar_wetland_30m_px": int(sandbar_30.sum()),
+    }
+
+
 def _sync_lsg_weights() -> None:
     results = ROOT_XU_LY / "results"
     pairs = [
         (results / "fastflood_lsg_lgbm.pkl", DATA_WEIGHTS / "webapp_lsg_depth_lgbm.pkl"),
         (results / "fastflood_duration_lgbm.pkl", DATA_WEIGHTS / "webapp_lsg_duration_lgbm.pkl"),
+        (results / "fastflood_lsg_v3_wse_12h.pkl", DATA_WEIGHTS / "webapp_lsg_v3_depth_lgbm.pkl"),
     ]
     for src, dst in pairs:
         if src.exists():
@@ -333,8 +677,12 @@ def rebuild_full_bundle() -> dict:
     if scripts_dir not in sys.path:
         sys.path.insert(0, scripts_dir)
     sim_mod = importlib.import_module("07_upgrade_5_gaps_physics_surrogate")
+    mod20 = importlib.import_module("20_fullfactors_reruns_and_audit")
 
     mesh_fine = sim_mod.build_mesh_at_pool(sim_mod.POOL_FINE)
+    mesh_fine_v2 = mod20.build_expanded_mesh_at_pool(5)
+    mesh_300 = mod20.build_expanded_mesh_at_pool(10)
+    mesh_carved_300 = _build_carved_300m_mesh_no_torch(mesh_fine_v2, mesh_300)
     H, W = mesh_fine["dem_bare"].shape
     dx = mesh_fine["dx"]
     active_fp = (
@@ -360,6 +708,9 @@ def rebuild_full_bundle() -> dict:
     mesh_corners = _utm_corners_to_lonlat(mesh_fine["mesh_xmin"], mesh_fine["mesh_ymax"], dx, H, W)
     sar_corners = render_sar_tiles()
     patch30_corners = render_nested_30m_tile() or []
+    render_permanent_water_tile(sim_mod, mesh_fine)
+    water_extras = _compute_surface_water_arrays(sim_mod, mesh_fine)
+    lsg_v3_extras = _compute_lsg_v3_and_domain_arrays(sim_mod, mod20, mesh_fine_v2, mesh_carved_300, active_fp)
 
     _atomic_save_npz(
         DATA_SPATIAL / "webapp_grid_150m.npz",
@@ -383,9 +734,12 @@ def rebuild_full_bundle() -> dict:
         mesh_corners_lonlat=np.array(mesh_corners, dtype=np.float64),
         sar_corners_lonlat=np.array(sar_corners, dtype=np.float64),
         patch30_corners_lonlat=np.array(patch30_corners, dtype=np.float64),
+        **water_extras,
+        **lsg_v3_extras,
     )
 
     _export_coarse_600m_mesh(sim_mod)
+    _export_carved_300m_mesh(mesh_carved_300)
     _sync_lsg_weights()
 
     with np.load(ROOT_XU_LY / "results" / "lhs_180_cache.npz") as cache:
@@ -458,22 +812,43 @@ def upgrade_bundle_assets() -> dict:
     if scripts_dir not in sys.path:
         sys.path.insert(0, scripts_dir)
     sim_mod = importlib.import_module("07_upgrade_5_gaps_physics_surrogate")
+    mod20 = importlib.import_module("20_fullfactors_reruns_and_audit")
 
     mesh_fine = sim_mod.build_mesh_at_pool(sim_mod.POOL_FINE)
+    mesh_fine_v2 = mod20.build_expanded_mesh_at_pool(5)
+    mesh_300 = mod20.build_expanded_mesh_at_pool(10)
+    mesh_carved_300 = _build_carved_300m_mesh_no_torch(mesh_fine_v2, mesh_300)
+
     sar_corners = render_sar_tiles()
     patch30_corners = render_nested_30m_tile() or []
+    pw_stats = render_permanent_water_tile(sim_mod, mesh_fine)
+    water_extras = _compute_surface_water_arrays(sim_mod, mesh_fine)
     _export_coarse_600m_mesh(sim_mod)
+    _export_carved_300m_mesh(mesh_carved_300)
     _sync_lsg_weights()
 
     with np.load(DATA_SPATIAL / "webapp_grid_150m.npz") as existing:
         existing_dict = {k: existing[k] for k in existing.files}
+    active_fp = existing_dict["active_fp"].astype(bool)
+    lsg_v3_extras = _compute_lsg_v3_and_domain_arrays(sim_mod, mod20, mesh_fine_v2, mesh_carved_300, active_fp)
     existing_dict["is_exp_face_x"] = mesh_fine["is_exp_face_x"].astype(bool)
+    existing_dict["ocean_mask"] = mesh_fine["ocean_mask"].astype(bool)
     existing_dict["sar_corners_lonlat"] = np.array(sar_corners, dtype=np.float64)
     existing_dict["patch30_corners_lonlat"] = np.array(patch30_corners, dtype=np.float64)
+    existing_dict.update(water_extras)
+    existing_dict.update(lsg_v3_extras)
     _atomic_save_npz(DATA_SPATIAL / "webapp_grid_150m.npz", **existing_dict)
 
     lw = sync_lightweight_assets()
-    return {**lw, "mode": "upgrade_assets", "elapsed_s": round(time.time() - t0, 2)}
+    return {
+        **lw,
+        **pw_stats,
+        "mode": "upgrade_assets",
+        "elapsed_s": round(time.time() - t0, 2),
+        "hoa_thinh_commune_cells": int(lsg_v3_extras["hoa_thinh_commune_mask"].sum()),
+        "d8_connected_w_cells": int(lsg_v3_extras["d8_connected_w_mask"].sum()),
+        "lsg_v3_weights_present": (DATA_WEIGHTS / "webapp_lsg_v3_depth_lgbm.pkl").exists(),
+    }
 
 
 if __name__ == "__main__":

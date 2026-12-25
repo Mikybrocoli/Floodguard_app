@@ -138,6 +138,9 @@ def run_2d_inertial_solver(
     dt_max: float = 24.0,
     downstream_rain_4zones_mm: Optional[Sequence[float]] = None,
     custom_barriers: Optional[Sequence[Any]] = None,
+    runoff_coeff: float = 0.72,
+    dynamic_tide: bool = False,
+    rain_rate_per_24h: bool = False,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Run vectorized 2D local-inertial shallow-water solver on a prepared mesh dictionary.
 
@@ -220,6 +223,7 @@ def run_2d_inertial_solver(
     qx = np.zeros((H, W - 1), dtype=np.float32)
     qy = np.zeros((H - 1, W), dtype=np.float32)
 
+    rain_denom_s = 86400.0 if rain_rate_per_24h else (sim_hours * 3600.0)
     rain_grid_ms: Optional[np.ndarray] = None
     if (
         downstream_rain_4zones_mm is not None
@@ -236,8 +240,8 @@ def run_2d_inertial_solver(
             ocean_mask.tobytes(),
         )
         rain_arr = np.asarray(downstream_rain_4zones_mm, dtype=np.float32)
-        rain_grid_ms = np.einsum("i,ijk->jk", rain_arr, w_idw) * np.float32(0.72 / (1000.0 * sim_hours * 3600.0))
-    rain_rate_ms = (0.72 * (rain_24h_mm / 1000.0)) / (sim_hours * 3600.0)
+        rain_grid_ms = np.einsum("i,ijk->jk", rain_arr, w_idw) * np.float32(runoff_coeff / (1000.0 * rain_denom_s))
+    rain_rate_ms = (runoff_coeff * (rain_24h_mm / 1000.0)) / rain_denom_s
     total_sec = sim_hours * 3600.0
     t = 0.0
     t_peak = 0.40 * total_sec
@@ -256,10 +260,11 @@ def run_2d_inertial_solver(
             dt = total_sec - t
         dt32 = np.float32(dt)
 
-        if t <= t_peak:
-            q_frac = 0.25 + 0.75 * (t / max(t_peak, 1.0))
+        t_eval = (t + 0.5 * dt) if dynamic_tide else t
+        if t_eval <= t_peak:
+            q_frac = 0.25 + 0.75 * (t_eval / max(t_peak, 1.0))
         else:
-            q_frac = 1.0 - 0.55 * ((t - t_peak) / max(total_sec - t_peak, 1.0))
+            q_frac = 1.0 - 0.55 * ((t_eval - t_peak) / max(total_sec - t_peak, 1.0))
 
         q_cur = q_peak_m3s * q_frac
         h[inflow_mask] += np.float32((q_cur / (n_inflow * cell_area)) * dt)
@@ -267,7 +272,12 @@ def run_2d_inertial_solver(
             h += rain_grid_ms * dt32
         else:
             h[~ocean_mask] += np.float32(rain_rate_ms * dt)
-        h[ocean_mask] = np.maximum(0.0, np.float32(tide_m) - z[ocean_mask])
+        tide_cur = (
+            max(0.2, tide_m + 0.35 * math.sin(2.0 * math.pi * t_eval / (12.42 * 3600.0)))
+            if dynamic_tide
+            else tide_m
+        )
+        h[ocean_mask] = np.maximum(0.0, np.float32(tide_cur) - z[ocean_mask])
 
         eta = z + h
 
@@ -309,7 +319,7 @@ def run_2d_inertial_solver(
         dh[:-1, :] -= qy * inv_dx * dt32
         dh[1:, :] += qy * inv_dx * dt32
         h = np.maximum(0.0, h + dh)
-        h[ocean_mask] = np.maximum(0.0, np.float32(tide_m) - z[ocean_mask])
+        h[ocean_mask] = np.maximum(0.0, np.float32(tide_cur) - z[ocean_mask])
 
         h_max = np.maximum(h_max, h)
         dur_h += np.where(h >= 0.30, np.float32(dt / 3600.0), np.float32(0.0))

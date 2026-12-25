@@ -8,6 +8,7 @@ def render_tg_map_html() -> str:
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>BaHa-FloodGuard • Bản đồ Khu vực</title>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
@@ -21,7 +22,8 @@ def render_tg_map_html() -> str:
       border: 1px solid rgba(148, 163, 184, 0.28); border-radius: 12px; padding: 10px 12px;
       box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
     }
-    .title-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .title-row { display: flex; align-items: center; justify-content: flex-start; gap: 8px; }
+    .tg-logo { flex: none; }
     .loc-name { font-size: 14px; font-weight: 700; color: #f8fafc; line-height: 1.25; }
     .badge {
       display: inline-block; font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px;
@@ -64,6 +66,49 @@ def render_tg_map_html() -> str:
 
   <div class="hud-top">
     <div class="title-row">
+      <svg class="tg-logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="24" height="24" fill="none" aria-hidden="true">
+        <defs>
+          <radialGradient id="tg-geo-amber" cx="38%" cy="35%" r="65%">
+            <stop offset="0%" stop-color="#fef08a" />
+            <stop offset="45%" stop-color="#f59e0b" />
+            <stop offset="100%" stop-color="#d97706" />
+          </radialGradient>
+          <linearGradient id="tg-geo-bot" x1="10" y1="34" x2="54" y2="56" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#0c3b5e" />
+            <stop offset="100%" stop-color="#071729" />
+          </linearGradient>
+          <linearGradient id="tg-geo-mid" x1="10" y1="22" x2="54" y2="43" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#0369a1" />
+            <stop offset="55%" stop-color="#0ea5e9" />
+            <stop offset="100%" stop-color="#22d3ee" />
+          </linearGradient>
+          <linearGradient id="tg-geo-top" x1="12" y1="10" x2="52" y2="30" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#7dd3fc" stop-opacity="0.28" />
+            <stop offset="100%" stop-color="#0284c7" stop-opacity="0.08" />
+          </linearGradient>
+          <linearGradient id="tg-geo-rim" x1="10" y1="8" x2="54" y2="32" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#7dd3fc" />
+            <stop offset="100%" stop-color="#0284c7" />
+          </linearGradient>
+          <clipPath id="tg-geo-clip">
+            <path d="M30.2 21.4 Q32 20.5 33.8 21.4 L54.2 31.6 Q56 32.5 54.2 33.4 L33.8 43.6 Q32 44.5 30.2 43.6 L9.8 33.4 Q8 32.5 9.8 31.6 Z" />
+          </clipPath>
+        </defs>
+        <path d="M30.2 33.4 Q32 32.5 33.8 33.4 L54.2 43.6 Q56 44.5 54.2 45.4 L33.8 55.6 Q32 56.5 30.2 55.6 L9.8 45.4 Q8 44.5 9.8 43.6 Z" fill="url(#tg-geo-bot)" stroke="#0ea5e9" stroke-opacity="0.7" stroke-width="1.5" />
+        <path d="M22 49.5 L42 39.5" stroke="#38bdf8" stroke-opacity="0.38" stroke-width="1.5" stroke-dasharray="3 2.5" stroke-linecap="round" />
+        <path d="M30.2 21.4 Q32 20.5 33.8 21.4 L54.2 31.6 Q56 32.5 54.2 33.4 L33.8 43.6 Q32 44.5 30.2 43.6 L9.8 33.4 Q8 32.5 9.8 31.6 Z" fill="url(#tg-geo-mid)" fill-opacity="0.95" />
+        <g clip-path="url(#tg-geo-clip)">
+          <path d="M13 36.5 C20 38 25 34.5 31 32 C37 29.5 42 32.5 51 28.5" stroke="#0369a1" stroke-opacity="0.38" stroke-width="6.2" stroke-linecap="round" fill="none" />
+          <path d="M13 36.5 C20 38 25 34.5 31 32 C37 29.5 42 32.5 51 28.5" stroke="#e0f2fe" stroke-width="3.6" stroke-linecap="round" fill="none" />
+        </g>
+        <path d="M30.2 21.4 Q32 20.5 33.8 21.4 L54.2 31.6 Q56 32.5 54.2 33.4 L33.8 43.6 Q32 44.5 30.2 43.6 L9.8 33.4 Q8 32.5 9.8 31.6 Z" fill="none" stroke="#bae6fd" stroke-opacity="0.85" stroke-width="1.5" />
+        <path d="M30.2 9.4 Q32 8.5 33.8 9.4 L54.2 19.6 Q56 20.5 54.2 21.4 L33.8 31.6 Q32 32.5 30.2 31.6 L9.8 21.4 Q8 20.5 9.8 19.6 Z" fill="url(#tg-geo-top)" stroke="url(#tg-geo-rim)" stroke-width="1.8" />
+        <path d="M21.5 15.2 L42.5 25.8 M42.5 15.2 L21.5 25.8" stroke="#7dd3fc" stroke-opacity="0.4" stroke-width="1.15" stroke-linecap="round" />
+        <path d="M32 22.5 V31.2" stroke="#fbbf24" stroke-width="1.4" stroke-dasharray="2 2" stroke-linecap="round" />
+        <circle cx="32" cy="18.5" r="6.4" fill="#f59e0b" fill-opacity="0.25" />
+        <circle cx="32" cy="18.5" r="3.4" fill="url(#tg-geo-amber)" />
+        <circle cx="31.0" cy="17.5" r="0.9" fill="#fef9c3" />
+      </svg>
       <div id="loc-name" class="loc-name">Đang xác định vị trí...</div>
     </div>
     <div id="risk-badge" class="badge badge-out">Đang kiểm tra</div>
@@ -106,6 +151,7 @@ def render_tg_map_html() -> str:
         CAUTION: "badge badge-caution",
         HIGH: "badge badge-high",
         EXTREME: "badge badge-extreme",
+        PERMANENT_WATER: "badge badge-out",
         OUT_OF_DOMAIN: "badge badge-out",
         NO_DATA: "badge badge-out",
       };

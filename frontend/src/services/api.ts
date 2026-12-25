@@ -9,6 +9,7 @@ import type {
   LiveConditionsResponse,
   LocationSearchItem,
   MetadataResponse,
+  MonitoringStationsResponse,
   OperationalBulletin,
   OpsSummary,
   PointInspectResponse,
@@ -121,9 +122,13 @@ export function getShapExplain(): Promise<ShapExplainResponse> {
 }
 
 export function getSpatialLayer(
-  name: "corridors" | "bridges_culverts" | "survey_checkpoints"
+  name: "corridors" | "bridges_culverts" | "survey_checkpoints" | "admin_boundaries"
 ): Promise<GeoJSON.FeatureCollection> {
   return fetchJson<GeoJSON.FeatureCollection>(`/api/spatial/${name}`);
+}
+
+export function getMonitoringStations(hours = 72, signal?: AbortSignal): Promise<MonitoringStationsResponse> {
+  return fetchJson<MonitoringStationsResponse>(`/api/monitoring/stations?hours=${hours}`, { signal });
 }
 
 export function predictFlood(
@@ -277,6 +282,26 @@ export function buildGeoJsonExportUrl(params: Omit<PredictFloodRequest, "cross_s
     q.set("data_version", String(dataVersion));
   }
   return `/api/export/scenario.geojson?${q.toString()}`;
+}
+
+export function buildExcelReportUrl(params: Omit<PredictFloodRequest, "cross_section_lat">, dataVersion: number): string {
+  const q = new URLSearchParams({
+    discharge_rate: String(params.discharge_rate),
+    rainfall_24h: String(params.rainfall_24h),
+    tide_level: String(params.tide_level),
+    infra_state: params.infra_state,
+    compare_baseline: params.compare_baseline,
+    engine_mode: params.engine_mode,
+    culvert_alpha: String(params.culvert_alpha),
+  });
+  if (params.retrofit_design_id) {
+    q.set("retrofit_design_id", params.retrofit_design_id);
+  }
+  appendSpatialOverrides(q, params);
+  if (Number.isInteger(dataVersion) && dataVersion >= 1) {
+    q.set("data_version", String(dataVersion));
+  }
+  return `/api/export/report.xlsx?${q.toString()}`;
 }
 
 export function getOpsSummary(): Promise<OpsSummary> {
@@ -463,10 +488,15 @@ export function postForecastEnvelope(
   payload: ForecastEnvelopeRequest,
   signal?: AbortSignal
 ): Promise<ForecastEnvelopeResponse> {
-  return fetchJson<ForecastEnvelopeResponse>("/api/paper2/forecast-envelope", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-    signal,
-  });
+  return fetchJson<ForecastEnvelopeResponse>(
+    "/api/paper2/forecast-envelope",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal,
+    },
+    PREDICT_LSG_TIMEOUT_MS,
+    { maxRetries: 2 }
+  );
 }

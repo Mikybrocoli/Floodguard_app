@@ -37,6 +37,7 @@ _TIER_BADGES = {
     "CAUTION": "🟡 CẢNH BÁO NGẬP NÔNG (0,15–0,30 m)",
     "HIGH": "🟠 NGẬP SÂU / CHIA CẮT (≥ 0,30 m)",
     "EXTREME": "🔴 NGUY HIỂM ĐẶC BIỆT (≥ 1,20 m)",
+    "PERMANENT_WATER": "🌊 MẶT SÔNG / HỒ / BIỂN THƯỜNG XUYÊN (KHÔNG TÍNH NGẬP)",
     "NO_DATA": "⚪ KHÔNG ĐỦ DỮ LIỆU THỦY LỰC",
     "OUT_OF_DOMAIN": "⚪ NGOÀI VÙNG MÔ PHỎNG HẠ DU",
 }
@@ -289,6 +290,43 @@ async def inspect_location_two_tier(
         }
 
     p_nom, p_worst = await asyncio.to_thread(_run_point_pair, lat, lon, q, r, tide, retrofit_nom)
+    if p_nom.risk_tier == "PERMANENT_WATER":
+        badge = _TIER_BADGES["PERMANENT_WATER"]
+        lines = [
+            f"🌊 <b>{esc_name}</b>",
+            f"<code>{lat:.4f}, {lon:.4f}</code>",
+            "",
+            f"<b>{badge}</b>",
+            html.escape(p_nom.advisory_vi),
+            "",
+            f"🌧️ Dự báo mưa 24h tới: <b>{fmt_vi(pt_wx['rain_next_24h_mm'], 1)} mm</b>",
+            f"\n<i>{SAFETY_DISCLAIMER_VI}</i>",
+        ]
+        return {
+            "text": "\n".join(lines),
+            "reply_markup": {"inline_keyboard": _build_location_actions_rows(lat, lon, location_name)},
+            "mode": "LIVE_OFFICIAL" if is_live else "BACKGROUND_WATCH",
+            "risk_tier": "PERMANENT_WATER",
+            "in_baha_domain": True,
+        }
+    if p_nom.risk_tier == "NO_DATA" and p_nom.surface_type in ("MIXED_WATER_BANK", "UPLAND_HIGH"):
+        label_hdr = "VEN SÔNG / HỒ HỖN HỢP" if p_nom.surface_type == "MIXED_WATER_BANK" else "ĐỊA HÌNH ĐỒI NÚI CAO"
+        lines = [
+            f"⚪ <b>{label_hdr} — {esc_name}</b>",
+            f"Tọa độ: <code>{lat:.4f}, {lon:.4f}</code>",
+            "",
+            html.escape(p_nom.advisory_vi),
+            "",
+            f"🌧️ Dự báo mưa 24h tới: <b>{fmt_vi(pt_wx['rain_next_24h_mm'], 1)} mm</b>",
+            f"\n<i>{SAFETY_DISCLAIMER_VI}</i>",
+        ]
+        return {
+            "text": "\n".join(lines),
+            "reply_markup": {"inline_keyboard": _build_location_actions_rows(lat, lon, location_name)},
+            "mode": "LIVE_OFFICIAL" if is_live else "BACKGROUND_WATCH",
+            "risk_tier": "NO_DATA",
+            "in_baha_domain": True,
+        }
     if p_nom.risk_tier in ("OUT_OF_DOMAIN", "NO_DATA"):
         text = _format_outside_domain_block(location_name, lat, lon, pt_wx, active_tel if is_live else None)
         return {
@@ -495,6 +533,32 @@ async def get_current_map_payload(lat: float, lon: float, location_name: str = "
         return p_nom, p_worst, overlay
 
     p_nom, p_worst, overlay = await asyncio.to_thread(_compute_local)
+    if p_nom.risk_tier == "PERMANENT_WATER" or (
+        p_nom.risk_tier == "NO_DATA" and p_nom.surface_type in ("MIXED_WATER_BANK", "UPLAND_HIGH")
+    ):
+        status_label = (
+            "🌊 Mặt sông / hồ / biển thường xuyên (không tính ngập)"
+            if p_nom.risk_tier == "PERMANENT_WATER"
+            else ("⚪ Ven sông / hồ hỗn hợp (tách khỏi lưới 150 m)" if p_nom.surface_type == "MIXED_WATER_BANK" else "⚪ Đồi núi cao (ngoài vùng ngập đồng bằng)")
+        )
+        return {
+            "location_name": resolved_name,
+            "lat": round(float(lat), 5),
+            "lon": round(float(lon), 5),
+            "mode": "LIVE_OFFICIAL" if is_live else "BACKGROUND_WATCH",
+            "in_baha_domain": True,
+            "risk_tier": p_nom.risk_tier,
+            "surface_type": p_nom.surface_type,
+            "status_label_vi": status_label,
+            "summary_vi": f"{p_nom.advisory_vi} • Khung khóa 6 km",
+            "depth_m": None,
+            "depth_worst_m": None,
+            "rain_last_24h_mm": float(pt_wx["rain_last_24h_mm"]),
+            "rain_next_24h_mm": float(pt_wx["rain_next_24h_mm"]),
+            "discharge_m3s": q,
+            "scenario_label": scenario_label,
+            **overlay,
+        }
     if p_nom.risk_tier in ("OUT_OF_DOMAIN", "NO_DATA"):
         dlat = 0.0275
         dlon = 0.0275 / max(0.3, math.cos(math.radians(lat)))

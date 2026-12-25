@@ -1,6 +1,6 @@
-﻿# Tự động tạo kho Private trên GitHub và đẩy mã nguồn BaHa-FloodGuard WebGIS v3.0
+# Tự động tạo kho Private trên GitHub và đẩy mã nguồn BaHa-FloodGuard WebGIS v3.0
 param(
-    [string]$RepoSlug = "quyennguyn0549-beep/baha-floodguard-webgis",
+    [string]$RepoSlug = "Mikybrocoli/Floodguard_app",
     [switch]$Public
 )
 

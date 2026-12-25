@@ -28,6 +28,14 @@
   --slider-thumb: #38bdf8;
   --slider-ring: #14161a;
   --focus-ring: #38bdf8;
+  --panel: var(--popup-bg);
+  --line: var(--popup-border);
+  --muted: #a5afbc;
+  --subtle: #1e2229;
+  --accent: #68cbef;
+  --selected: #183440;
+  --chart-base: #8dc6eb;
+  --chart-scenario: #ff8793;
   color-scheme: dark;
 }
 
@@ -50,6 +58,14 @@
   --slider-thumb: #0284c7;
   --slider-ring: #ffffff;
   --focus-ring: #036486;
+  --panel: var(--popup-bg);
+  --line: var(--popup-border);
+  --muted: #566371;
+  --subtle: #f3f6f8;
+  --accent: #036486;
+  --selected: #e1f3fa;
+  --chart-base: #15628b;
+  --chart-scenario: #be2543;
   color-scheme: light;
 }
 
@@ -122,15 +138,7 @@
 
 /* Keep the map in its own grid cell so panels never cover the study area. */
 .workspace {
-  --panel: var(--popup-bg);
-  --line: var(--popup-border);
-  --muted: #a5afbc;
-  --subtle: #1e2229;
-  --accent: #68cbef;
-  --selected: #183440;
   --sidebar: 328px;
-  --chart-base: #8dc6eb;
-  --chart-scenario: #ff8793;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto auto;
@@ -141,15 +149,6 @@
   color: var(--popup-text);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
-}
-
-[data-theme="light"] .workspace {
-  --muted: #566371;
-  --subtle: #f3f6f8;
-  --accent: #036486;
-  --selected: #e1f3fa;
-  --chart-base: #15628b;
-  --chart-scenario: #be2543;
 }
 
 .workspace :where(button:enabled, select:enabled, input[type=checkbox]) { cursor: pointer; }
@@ -206,12 +205,21 @@
   display: flex;
   align-items: center;
 }
-.brand { gap: 12px; flex: none; }
-.brand > svg { width: 28px; height: 28px; color: var(--accent); }
-.brand h1 { font-size: 16px; line-height: 22px; font-weight: 600; }
-.brand span, .model-level > span:first-child, .metric > span:first-child, .nav-meta {
+.brand { gap: 10px; flex: none; }
+.brand > svg { width: 36px; height: 36px; flex: none; }
+.brand h1 { font-size: 16px; line-height: 22px; font-weight: 700; letter-spacing: -0.015em; }
+.brand > div > span, .model-level > span:first-child, .metric > span:first-child, .nav-meta {
   color: var(--muted);
   font-size: 12px;
+}
+.brand-logo {
+  flex: none;
+  transition: filter 180ms var(--ease-unslop), transform 180ms var(--ease-unslop);
+}
+.brand:hover .brand-logo,
+.brand-logo:hover {
+  filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.42));
+  transform: translateY(-0.5px);
 }
 .summary { position: relative; margin-inline: auto; }
 .summary-row { gap: clamp(12px, 1.8vw, 32px); }
@@ -294,8 +302,8 @@
   }
   .brand { gap: 8px; }
   .brand h1 { font-size: 14px; }
-  .brand > svg { width: 22px; height: 22px; }
-  .brand span, .nav-meta, .level-label svg { display: none; }
+  .brand > svg { width: 28px; height: 28px; }
+  .brand > div > span, .nav-meta, .level-label svg { display: none; }
   .summary { grid-area: 2 / 1 / 3 / -1; margin: 0; }
   .summary-row, .core-metrics { justify-content: space-between; gap: 8px; }
   .core-metrics { flex: 1; padding-left: 12px; }
@@ -317,11 +325,14 @@
   .nav-tab svg { width: 20px; height: 20px; }
 }
 @media (max-width: 374px) {
-  .brand > svg, .core-metrics .metric:last-child { display: none; }
+  .brand > svg { width: 26px; height: 26px; }
+  .core-metrics .metric:last-child { display: none; }
   .nav-tab { font-size: 11px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .workspace *, .workspace *::before, .workspace *::after { transition-duration: 0s; animation-duration: 0s; }
+  .brand-logo { transition: none; }
+  .brand:hover .brand-logo, .brand-logo:hover { transform: none; }
 }
 
 .scenario-panel {
@@ -724,6 +735,15 @@
     color: #17191c !important;
     background-color: #fff !important;
     border-color: #d4d8df !important;
+  }
+  .print-only-sheet .brand-logo,
+  .print-only-sheet .brand-logo * {
+    background-color: transparent !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  .print-only-sheet .brand-accent {
+    color: #0369a1 !important;
   }
   .print-only-sheet {
     height: auto !important;

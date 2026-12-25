@@ -151,6 +151,26 @@ _PG_SCHEMA_STATEMENTS: List[str] = [
     "ALTER TABLE flood_incidents ADD COLUMN IF NOT EXISTS photo_url TEXT DEFAULT ''",
     "ALTER TABLE flood_incidents ADD COLUMN IF NOT EXISTS ai_triage_status TEXT NOT NULL DEFAULT 'UNCHECKED'",
     "ALTER TABLE flood_incidents ADD COLUMN IF NOT EXISTS ai_triage_reason TEXT DEFAULT ''",
+    """
+    CREATE TABLE IF NOT EXISTS scada_history (
+        id BIGSERIAL PRIMARY KEY,
+        reservoir_id TEXT NOT NULL,
+        reservoir_name TEXT NOT NULL,
+        obs_datetime_iso TEXT NOT NULL,
+        htl_m DOUBLE PRECISION,
+        hdbt_m DOUBLE PRECISION,
+        hc_m DOUBLE PRECISION,
+        qve_m3s DOUBLE PRECISION,
+        sum_qx_m3s DOUBLE PRECISION,
+        qxt_m3s DOUBLE PRECISION,
+        qxm_m3s DOUBLE PRECISION,
+        ncxs INTEGER,
+        ncxm INTEGER,
+        qc_flag TEXT NOT NULL DEFAULT 'OK',
+        recorded_at TEXT NOT NULL,
+        UNIQUE(reservoir_id, obs_datetime_iso)
+    )
+    """,
 ]
 
 
@@ -445,6 +465,25 @@ def init_db() -> None:
                         failed_count INTEGER NOT NULL,
                         summary TEXT NOT NULL
                     );
+
+                    CREATE TABLE IF NOT EXISTS scada_history (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        reservoir_id TEXT NOT NULL,
+                        reservoir_name TEXT NOT NULL,
+                        obs_datetime_iso TEXT NOT NULL,
+                        htl_m REAL,
+                        hdbt_m REAL,
+                        hc_m REAL,
+                        qve_m3s REAL,
+                        sum_qx_m3s REAL,
+                        qxt_m3s REAL,
+                        qxm_m3s REAL,
+                        ncxs INTEGER,
+                        ncxm INTEGER,
+                        qc_flag TEXT NOT NULL DEFAULT 'OK',
+                        recorded_at TEXT NOT NULL,
+                        UNIQUE(reservoir_id, obs_datetime_iso)
+                    );
                     """
                 )
                 tel_cols = {r["name"] for r in conn.execute("PRAGMA table_info(dam_telemetry)").fetchall()}
@@ -503,14 +542,20 @@ def _to_int_or_none(v: Any) -> Optional[int]:
 
 
 def _seed_field_surveys_if_empty(conn: Any) -> None:
-    count = conn.execute("SELECT COUNT(*) FROM field_surveys").fetchone()[0]
-    if count > 0:
-        return
-
     cp_path = SPATIAL_DIR / "survey_checkpoints.geojson"
     if not cp_path.exists():
         return
     cp_json = json.loads(cp_path.read_text(encoding="utf-8"))
+
+    existing_ids = {
+        str(r["checkpoint_id"]) for r in conn.execute("SELECT checkpoint_id FROM field_surveys").fetchall()
+    }
+    features = cp_json.get("features", [])
+    missing_features = [
+        f for f in features if str(f.get("properties", {}).get("checkpoint_id", "")) not in existing_ids
+    ]
+    if not missing_features:
+        return
 
     metrics_path = SPATIAL_DIR / "research_metrics.json"
     existing_records: Dict[str, dict] = {}
@@ -522,7 +567,7 @@ def _seed_field_surveys_if_empty(conn: Any) -> None:
                 existing_records[cid] = rec
 
     now = _utc_now()
-    for feat in cp_json.get("features", []):
+    for feat in missing_features:
         props = feat.get("properties", {})
         coords = feat.get("geometry", {}).get("coordinates", [0.0, 0.0])
         cid = str(props.get("checkpoint_id", ""))
@@ -542,6 +587,7 @@ def _seed_field_surveys_if_empty(conn: Any) -> None:
                 observed_delta_h_m, resident_duration_h, surveyor_name, notes,
                 survey_status, updated_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(checkpoint_id) DO NOTHING
             """,
             (
                 cid,
@@ -1303,3 +1349,132 @@ def get_telegram_ops_stats() -> Dict[str, Any]:
             "total_broadcasts": int(total_broadcasts),
             "last_broadcast": dict(last_row) if last_row else None,
         }
+
+
+# --- EVN SCADA 72h History & Sensor QC ---
+
+_SCADA_BOUNDS: Dict[str, Dict[str, float]] = {
+    "27": {"htl_min": 80.0, "htl_max": 115.0, "q_max": 25000.0},   # Song Ba Ha
+    "71": {"htl_min": 175.0, "htl_max": 220.0, "q_max": 8000.0},   # Song Hinh
+}
+
+
+def _qc_reservoir_sample(
+    res_id: str,
+    obs_iso: str,
+    htl_m: Optional[float],
+    qve_m3s: Optional[float],
+    sum_qx_m3s: Optional[float],
+    prev_ok_row: Optional[Dict[str, Any]],
+) -> str:
+    b = _SCADA_BOUNDS.get(str(res_id))
+    if b:
+        if htl_m is not None and not (b["htl_min"] <= float(htl_m) <= b["htl_max"]):
+            return "OUT_OF_RANGE"
+        for qv in (qve_m3s, sum_qx_m3s):
+            if qv is not None and not (0.0 <= float(qv) <= b["q_max"]):
+                return "OUT_OF_RANGE"
+    if prev_ok_row is not None and htl_m is not None and prev_ok_row.get("htl_m") is not None:
+        try:
+            dt_cur = datetime.fromisoformat(obs_iso.replace("Z", "+00:00"))
+            dt_prev = datetime.fromisoformat(str(prev_ok_row["obs_datetime_iso"]).replace("Z", "+00:00"))
+            if dt_cur.tzinfo is None:
+                dt_cur = dt_cur.replace(tzinfo=timezone(timedelta(hours=7)))
+            if dt_prev.tzinfo is None:
+                dt_prev = dt_prev.replace(tzinfo=timezone(timedelta(hours=7)))
+            gap_h = abs((dt_cur - dt_prev).total_seconds()) / 3600.0
+            if gap_h <= 3.0 and abs(float(htl_m) - float(prev_ok_row["htl_m"])) > 8.0:
+                return "SUSPECT_SPIKE"
+        except (TypeError, ValueError):
+            pass
+    return "OK"
+
+
+def record_scada_snapshot(evn_data: Dict[str, Any]) -> int:
+    """Persist Sông Ba Hạ (27) & Sông Hinh (71) readings with QC flags; prune rows > 14 days old."""
+    if not evn_data or not evn_data.get("available"):
+        return 0
+    recs = [evn_data.get("sbh"), evn_data.get("song_hinh")]
+    inserted = 0
+    now_iso = _utc_now()
+    cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=14)).isoformat()
+    with _WRITE_LOCK:
+        with _get_conn() as conn:
+            for rec in recs:
+                if not rec or not rec.get("obs_datetime_iso"):
+                    continue
+                res_id = str(rec.get("reservoir_id", "")).strip()
+                obs_iso = str(rec["obs_datetime_iso"]).strip()
+                if not res_id or not obs_iso:
+                    continue
+                prev = conn.execute(
+                    "SELECT obs_datetime_iso, htl_m FROM scada_history "
+                    "WHERE reservoir_id = ? AND qc_flag = 'OK' AND obs_datetime_iso < ? "
+                    "ORDER BY obs_datetime_iso DESC LIMIT 1",
+                    (res_id, obs_iso),
+                ).fetchone()
+                prev_d = dict(prev) if prev is not None else None
+                htl = _to_float_or_none(rec.get("htl_m"))
+                qve = _to_float_or_none(rec.get("qve_m3s"))
+                sum_qx = _to_float_or_none(rec.get("sum_qx_m3s"))
+                qc_flag = _qc_reservoir_sample(res_id, obs_iso, htl, qve, sum_qx, prev_d)
+                cur = conn.execute(
+                    """
+                    INSERT INTO scada_history (
+                        reservoir_id, reservoir_name, obs_datetime_iso,
+                        htl_m, hdbt_m, hc_m, qve_m3s, sum_qx_m3s, qxt_m3s, qxm_m3s,
+                        ncxs, ncxm, qc_flag, recorded_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(reservoir_id, obs_datetime_iso) DO NOTHING
+                    """,
+                    (
+                        res_id,
+                        str(rec.get("reservoir_name", res_id)),
+                        obs_iso,
+                        htl,
+                        _to_float_or_none(rec.get("hdbt_m")),
+                        _to_float_or_none(rec.get("hc_m")),
+                        qve,
+                        sum_qx,
+                        _to_float_or_none(rec.get("qxt_m3s")),
+                        _to_float_or_none(rec.get("qxm_m3s")),
+                        _to_int_or_none(rec.get("ncxs")),
+                        _to_int_or_none(rec.get("ncxm")),
+                        qc_flag,
+                        now_iso,
+                    ),
+                )
+                if cur.rowcount and cur.rowcount > 0:
+                    inserted += int(cur.rowcount)
+            conn.execute("DELETE FROM scada_history WHERE recorded_at < ?", (cutoff_iso,))
+            conn.commit()
+    return inserted
+
+
+def list_scada_history(hours: int = 72, reservoir_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    safe_h = max(1, min(336, int(hours)))
+    cutoff_utc = datetime.now(timezone.utc) - timedelta(hours=safe_h)
+    with _get_conn() as conn:
+        if reservoir_id:
+            rows = conn.execute(
+                "SELECT * FROM scada_history WHERE reservoir_id = ? ORDER BY obs_datetime_iso ASC",
+                (str(reservoir_id),),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM scada_history ORDER BY obs_datetime_iso ASC"
+            ).fetchall()
+    out: List[Dict[str, Any]] = []
+    for r in rows:
+        d = dict(r)
+        raw_ts = str(d.get("obs_datetime_iso") or "")
+        try:
+            dt = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone(timedelta(hours=7)))
+            if dt.astimezone(timezone.utc) < cutoff_utc:
+                continue
+        except ValueError:
+            continue
+        out.append(d)
+    return out

@@ -16,6 +16,7 @@ export interface CustomBarrierImpactSummary {
   barrier_count: number;
   total_length_km: number;
   rasterized_600m_cells: number;
+  coarse_grid_m?: number;
   affected_area_km2: number;
   p95_delta_h_m: number;
   max_delta_h_m: number;
@@ -95,6 +96,17 @@ export interface Hotspot30mMeta {
   center_checkpoint: string;
 }
 
+export interface PermanentWaterMeta {
+  url: string;
+  corners_lonlat: number[][];
+  inland_water_km2: number;
+  wc80_inland_km2: number;
+  osm_river_km2: number;
+  upland_water_km2: number;
+  ocean_km2: number;
+  mixed_bank_excluded_land_km2: number;
+}
+
 export interface KeyLocation {
   id: string;
   name: string;
@@ -143,10 +155,219 @@ export interface MultitemporalSarRow {
   east_ct01_0_4km_flooded_km2: number;
 }
 
+export interface CulvertZoneMetric {
+  cells?: number;
+  cells_fixed_hmax?: number;
+  p95_dh_m?: number;
+  p95_dh_cm?: number;
+  mean_dh_m?: number;
+  change_vs_p01_pct?: number;
+  hmax_p95_dh_cm?: number;
+  hmax_change_vs_p01_pct?: number;
+  peak_inst_p95_dh_cm?: number;
+  peak_inst_change_vs_p01_pct?: number;
+  nov21_overpass_p95_dh_cm?: number;
+}
+
+export interface Culvert12hRow {
+  sim_hours: number;
+  q_m3s: number;
+  rain_mm: number;
+  tide_m: number;
+  design: string;
+  alphas: number[];
+  added_span_m: number;
+  zones: Record<"west_5km" | "southern_west_strip" | "d8_connected_W" | "hoa_thinh_commune", CulvertZoneMetric>;
+}
+
+export interface Culvert125hRow {
+  design: string;
+  alphas: number[];
+  added_span_m: number;
+  nov21_csi_s2: number;
+  nov21_pod_s2: number;
+  zones: Record<"west_5km" | "southern_west_strip" | "d8_connected_W" | "hoa_thinh_commune", CulvertZoneMetric>;
+}
+
+export interface LsgV3ModelMetric {
+  n_test_scenarios: number;
+  mae_all_m: number;
+  rmse_all_m: number;
+  mae_wet_ge015_m: number;
+  nse_all: number;
+  nse_wet: number;
+  csi_015m: number;
+  total_latency_ms: number;
+  speedup_vs_150m_physics: number;
+  s2_minus_s1_west_p95_true_m?: number;
+  s2_minus_s1_west_p95_pred_m?: number;
+  s2_minus_s1_recovery_pct?: number;
+}
+
+export interface LsgV3Benchmark {
+  metadata?: {
+    sim_hours?: number;
+    coarse_grid_m?: number;
+    n_scenarios?: number;
+    n_active_cells?: number;
+    training_cell_coverage_pct?: number;
+    coarse_grid_ablation_nov2025?: {
+      legacy_600m_uncarved?: { nse: number; recovery_pct: number; s2_minus_s1_p95_m: number };
+      carved_300m_continuity?: { nse: number; recovery_pct: number; s2_minus_s1_p95_m: number };
+    };
+  };
+  regime_a_unseen36_12h?: Record<string, LsgV3ModelMetric>;
+  regime_b_discharge_ood_gt9500_12h?: Record<string, LsgV3ModelMetric>;
+  regime_c_exact_nov2025_18133_12h?: Record<string, LsgV3ModelMetric>;
+  regime_d_strict_zero_s2_ood_12h?: Record<string, LsgV3ModelMetric>;
+  lsg_v3_top15_features?: Array<{ feature: string; importance_pct: number }>;
+}
+
+export interface WorldCoverGroupMetric {
+  n_valid_px: number;
+  obs_wet_pct: number;
+  pred_wet_pct: number;
+  csi: number;
+  pod: number;
+  precision: number;
+  share_of_total_fp_pct: number;
+  support_area_km2: number;
+  csi_s1?: number;
+  csi_sbh_only?: number;
+}
+
+export interface WorldCoverAudit {
+  denominator_reconciliation?: Record<string, Record<string, number>>;
+  worldcover_aggregated_breakdown?: Record<string, WorldCoverGroupMetric>;
+  vpmc_125h_invariance_audit?: Record<string, {
+    description: string;
+    q_peak_m3s: number;
+    nov21_csi_all_valid_s2: number;
+    peak_inst_west_5km_p95_dh_cm?: number;
+    peak_inst_d8_p95_dh_cm?: number;
+  }>;
+}
+
+export interface DidValidStat {
+  point_pp: number;
+  block_se_pp: number;
+  block_p_value: number;
+  ci95_pp: number[];
+  n_blocks: number;
+}
+
+export interface CorrectedRtcAudit {
+  timeline?: Record<string, { observed_km2: number; common_km2: number; commune_observed_km2: number; commune_valid_km2: number }>;
+  shared_wet_21_and_28_km2?: number;
+  dry_season?: { net_db: number; ci95_db: number[]; corridor_n: number; control_n: number };
+  did_valid?: Array<{
+    band_label: string;
+    valid_w_e: number[];
+    placebo?: DidValidStat;
+    vs_2021?: DidValidStat;
+    vs_mean20_21?: DidValidStat;
+    vs_five?: DidValidStat;
+  }>;
+}
+
+export interface Ct01SeparationAudit {
+  linear_redundancy_ols?: Record<string, { r2_linear: number; vif: number }>;
+  nonlinear_oos_m2_predicting_ct01?: { pooled_r2: number; implied_nonlinear_vif: number; rmse: number };
+  within_2025_contrasts?: Record<string, { auc_a: number; auc_b: number; delta_auc: { point: number; p_value: number; ci95: number[] } }>;
+  sar_rtc_3zone_did?: Record<string, Record<string, unknown>>;
+  physics_2d_3zone_all_fp?: Record<string, Record<string, { mean_dh_m?: number; p95_dh_m?: number; max_dh_m?: number; wet_delta_pp?: number }>>;
+}
+
+export interface ScadaHistoryPoint {
+  reservoir_id: string;
+  reservoir_name: string;
+  obs_datetime_iso: string;
+  htl_m: number | null;
+  hdbt_m: number | null;
+  hc_m: number | null;
+  qve_m3s: number | null;
+  sum_qx_m3s: number | null;
+  qxt_m3s: number | null;
+  qxm_m3s: number | null;
+  ncxs: number | null;
+  ncxm: number | null;
+  qc_flag: "OK" | "SUSPECT_SPIKE" | "OUT_OF_RANGE" | string;
+}
+
+export interface MonitoringReservoir {
+  id: string;
+  reservoir_id: string;
+  station_type: "reservoir";
+  name: string;
+  lat: number;
+  lon: number;
+  mnc_m: number;
+  mndbt_m: number;
+  datum: string;
+  status: "ONLINE" | "OFFLINE" | "WATCH" | "ALERT" | string;
+  qc_flag: string;
+  latest: EvnReservoirRecord | null;
+  routing_method: string;
+  routed_confluence_m3s: number | null;
+  vpmc_tau_h: number | null;
+  history: ScadaHistoryPoint[];
+}
+
+export interface MonitoringRiverGauge {
+  id: string;
+  code: string;
+  station_type: "river_gauge";
+  name: string;
+  lat: number;
+  lon: number;
+  bd1_m: number;
+  bd2_m: number;
+  bd3_m: number;
+  peak_1993_m: number;
+  peak_2025_m: number;
+  datum: string;
+  status: "MODEL_PROXY" | "ONLINE" | "BD1" | "BD2" | "BD3" | string;
+  current_stage_m: number | null;
+  stage_source: string | null;
+  routed_discharge_m3s: number | null;
+  datum_note: string;
+}
+
+export interface HourlyRainPoint {
+  time_ict: string;
+  rain_mm: number;
+}
+
+export interface MonitoringRainStation extends SubzoneRainRow {
+  station_type: "rain_station";
+  status: "ONLINE" | "OFFLINE" | "ALERT" | string;
+}
+
+export type SelectedMonitoringStation =
+  | MonitoringReservoir
+  | MonitoringRiverGauge
+  | MonitoringRainStation;
+
+export interface MonitoringStationsResponse {
+  fetched_at: string;
+  source_mode: "live_open_meteo" | "offline_fallback";
+  hours: number;
+  reservoirs: MonitoringReservoir[];
+  river_gauges: MonitoringRiverGauge[];
+  rain_subzones: MonitoringRainStation[];
+  active_station_alerts: Array<{
+    station_id: string;
+    name: string;
+    severity: "INFO" | "WARNING" | "CRITICAL" | string;
+    message: string;
+  }>;
+}
+
 export interface MetadataResponse {
   presets: PresetScenario[];
   sar_overlays: SarOverlayMeta[];
   hotspot_30m_meta: Hotspot30mMeta;
+  permanent_water_meta?: PermanentWaterMeta;
   key_locations: KeyLocation[];
   mesh_corners_lonlat: number[][];
   sar_corners_lonlat: number[][];
@@ -183,8 +404,18 @@ export interface MetadataResponse {
   surrogate_benchmark: Record<string, Record<string, number>>;
   duration_benchmark: Record<string, number>;
   lsg_available?: boolean;
+  lsg_version?: string;
   field_calibration?: FieldCalibrationProfile;
   telemetry_feed_configured?: boolean;
+  corrected_rtc_audit?: CorrectedRtcAudit;
+  ct01_separation_audit?: Ct01SeparationAudit;
+  worldcover_vpmc_audit?: WorldCoverAudit;
+  culvert_12h_warmstart?: {
+    metadata?: Record<string, unknown>;
+    part1_12h_q18133?: Culvert12hRow[];
+    part2_125h_warmstart_verification?: Culvert125hRow[];
+  };
+  lsg_v3_benchmark?: LsgV3Benchmark;
 }
 
 export interface ShapFeature {
@@ -277,10 +508,23 @@ export interface PredictFloodResponse {
   max_flood_depth_m: number;
   inundated_area_km2: number;
   baseline_inundated_area_km2: number;
+  gross_active_floodplain_wet_km2?: number;
+  permanent_water_inland_km2?: number;
+  permanent_water_wc80_inland_km2?: number;
+  permanent_water_osm_river_km2?: number;
+  permanent_water_upland_km2?: number;
+  ocean_area_km2?: number;
+  riverbed_sandbar_wet_km2?: number;
+  mixed_bank_excluded_land_km2?: number;
+  area_accounting_note_vi?: string;
   backwater_delta_H_mean_m: number;
   backwater_delta_H_p95_m: number;
   backwater_delta_H_max_m: number;
   hoa_thinh_p95_delta_H_m: number;
+  southern_west_strip_p95_delta_H_m?: number;
+  d8_connected_p95_delta_H_m?: number;
+  hoa_thinh_commune_p95_delta_H_m?: number;
+  lsg_version?: string;
   stagnation_p95_hours: number;
   extra_stagnation_p95_hours: number;
   lateral_thrust_p95_kn_m: number;
@@ -316,7 +560,10 @@ export interface PointInspectResponse {
   extra_duration_hours: number;
   signed_dist_ct01_km: number;
   side_of_ct01: "WEST_UPSTREAM" | "EAST_DOWNSTREAM" | "CORRIDOR";
-  risk_tier: "SAFE" | "CAUTION" | "HIGH" | "EXTREME" | "NO_DATA" | "OUT_OF_DOMAIN";
+  risk_tier: "SAFE" | "CAUTION" | "HIGH" | "EXTREME" | "PERMANENT_WATER" | "NO_DATA" | "OUT_OF_DOMAIN";
+  surface_type?: "LAND_FLOODPLAIN" | "PERMANENT_WATER" | "MIXED_WATER_BANK" | "RIVERBED_SANDBAR" | "OCEAN_ESTUARY" | "UPLAND_HIGH" | "OUT_OF_DOMAIN";
+  permanent_water_pct?: number;
+  riverbed_sandbar_pct?: number;
   advisory_vi: string;
   nested_30m_available: boolean;
   nested_30m_delta_h_m?: number | null;
@@ -362,6 +609,9 @@ export interface EvnScadaLive {
   source_url?: string;
   fetched_at: string;
   error: string | null;
+  routing_method?: "vpmc_4reach" | "fallback_096_factor" | string;
+  vpmc_tau_sbh_h?: number | null;
+  vpmc_tau_sh_h?: number | null;
 }
 
 export interface LiveConditionsResponse {
@@ -398,6 +648,7 @@ export interface SubzoneRainRow {
   lon: number;
   rain_last_24h_mm: number;
   rain_next_24h_mm: number;
+  hourly_24h?: HourlyRainPoint[];
 }
 
 export interface Paper2PredictabilityRegime {

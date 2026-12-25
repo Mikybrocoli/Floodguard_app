@@ -1102,6 +1102,15 @@ export function OpsCenterModal({
 
           {tab === "surveys" && (
             <div className="space-y-3">
+              <div className="flex items-start gap-2 rounded-lg border border-amber-400/70 bg-amber-50 p-2.5 text-xs text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/30 dark:text-amber-200">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                <div>
+                  <span className="font-semibold">Cảnh báo hệ cao độ (Hòn Dấu ↔ EGM2008): </span>
+                  Dấu lũ HWM bắt buộc đo theo <b>chiều sâu trên mặt đất tại chỗ</b> hoặc đo cặp chênh mực nước{" "}
+                  <b>Tây − Đông</b> qua cùng một công trình. Tuyệt đối <b>không</b> lấy mực nước Hòn Dấu trừ trực tiếp
+                  vào DEM Copernicus (EGM2008) để tránh sai số hệ quy chiếu.
+                </div>
+              </div>
               {fieldCalibration && (
                 <div className="rounded-lg border border-amber-300/70 bg-amber-50/70 p-2.5 text-xs dark:border-amber-500/30 dark:bg-amber-950/20">
                   <div className="flex flex-wrap items-center justify-between gap-2 font-semibold text-amber-900 dark:text-amber-200">

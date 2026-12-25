@@ -10,7 +10,7 @@ import secrets
 from typing import List, Literal, Optional
 import urllib.parse
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse, Response
 import httpx
 
 from app.core import config as core_config
@@ -19,6 +19,7 @@ from app.core.config import (
     EXPERT_ACCESS_PASSWORD,
     HOTSPOT_30M_META,
     KEY_LOCATIONS,
+    MONITORING_STATIONS,
     OPERATOR_API_KEY,
     PRESET_SCENARIOS,
     TELEMETRY_FEED_URL,
@@ -48,7 +49,7 @@ from app.schemas.flood import (
     PublicUncertaintySummary,
     StacIngestRequest,
 )
-from app.services import live_weather, ops_db, paper2_forecast, sar_stac_ingest
+from app.services import excel_export, live_weather, ops_db, paper2_forecast, sar_stac_ingest
 
 router = APIRouter(prefix="/api", tags=["flood"])
 
@@ -78,6 +79,7 @@ def health_check():
         "active_cells": int(eng.active_fp.sum()),
         "models_loaded": True,
         "lsg_available": eng.lsg_available,
+        "lsg_version": eng.lsg_version,
         "data_version": sync_manager.data_version,
         "telegram_bot_running": telegram_bot.is_running,
     }
@@ -122,6 +124,16 @@ def get_metadata():
         "presets": PRESET_SCENARIOS,
         "sar_overlays": sar_stac_ingest.load_sar_catalog(),
         "hotspot_30m_meta": HOTSPOT_30M_META,
+        "permanent_water_meta": {
+            "url": "/static/tiles/permanent_water_30m.png",
+            "corners_lonlat": eng.mesh_corners_lonlat,
+            "inland_water_km2": eng.permanent_water_inland_km2,
+            "wc80_inland_km2": eng.permanent_water_wc80_inland_km2,
+            "osm_river_km2": eng.permanent_water_osm_river_km2,
+            "upland_water_km2": eng.permanent_water_upland_km2,
+            "ocean_km2": eng.ocean_area_km2,
+            "mixed_bank_excluded_land_km2": eng.mixed_bank_excluded_land_km2,
+        },
         "key_locations": KEY_LOCATIONS,
         "mesh_corners_lonlat": eng.mesh_corners_lonlat,
         "sar_corners_lonlat": eng.sar_corners_lonlat,
@@ -139,8 +151,15 @@ def get_metadata():
         "nov2025_era5": m["hydro_meteo"]["flood_2025_nov"],
         "verified_milestones": m["hydro_meteo"].get("verified_operational_milestones", {}),
         "lsg_available": eng.lsg_available,
+        "lsg_version": eng.lsg_version,
         "field_calibration": ops_db.compute_field_calibration_profile(),
         "telemetry_feed_configured": bool(TELEMETRY_FEED_URL),
+        "monitoring_stations": MONITORING_STATIONS,
+        "corrected_rtc_audit": m.get("corrected_rtc_audit", {}),
+        "ct01_separation_audit": m.get("ct01_separation_audit", {}),
+        "worldcover_vpmc_audit": m.get("worldcover_vpmc_audit", {}),
+        "culvert_12h_warmstart": m.get("culvert_12h_warmstart", {}),
+        "lsg_v3_benchmark": m.get("lsg_v3_benchmark", {}),
     }
 
 
@@ -419,6 +438,166 @@ async def get_public_live_status(force_refresh: bool = Query(False)):
         uncertainty_summary=unc_summary,
         baseline_prediction=base_pred,
         worst_case_prediction=worst_pred,
+    )
+
+
+@router.get("/monitoring/stations")
+async def get_monitoring_stations(hours: int = Query(72, ge=1, le=336)):
+    live = await live_weather.get_live_conditions(force_refresh=False)
+    history = ops_db.list_scada_history(hours=hours)
+    active_tel = ops_db.get_active_dam_telemetry()
+    evn = live.get("evn_scada") or {}
+
+    hist_by_res: dict[str, list[dict]] = {"27": [], "71": []}
+    for row in history:
+        rid = str(row.get("reservoir_id", ""))
+        if rid in hist_by_res:
+            hist_by_res[rid].append(row)
+
+    active_alerts: list[dict] = []
+    reservoirs = []
+    for meta in MONITORING_STATIONS["reservoirs"]:
+        rid = str(meta["reservoir_id"])
+        latest = evn.get("sbh") if rid == "27" else evn.get("song_hinh")
+        res_hist = hist_by_res.get(rid, [])
+        ok_hist = [h for h in res_hist if h.get("qc_flag", "OK") == "OK"]
+        latest_ok_htl = latest.get("htl_m") if (latest and latest.get("htl_m") is not None) else (ok_hist[-1]["htl_m"] if ok_hist else None)
+        status = "OFFLINE"
+        qc_flag = "OK"
+        if latest:
+            status = "ONLINE"
+            mndbt = float(meta["mndbt_m"])  # type: ignore[arg-type]
+            mnc = float(meta["mnc_m"])  # type: ignore[arg-type]
+            if ok_hist and ok_hist[-1].get("obs_datetime_iso") == latest.get("obs_datetime_iso"):
+                qc_flag = "OK"
+            elif res_hist and res_hist[-1].get("obs_datetime_iso") == latest.get("obs_datetime_iso"):
+                qc_flag = str(res_hist[-1].get("qc_flag", "OK"))
+            if qc_flag == "OK" and latest_ok_htl is not None:
+                if float(latest_ok_htl) >= mndbt:
+                    status = "ALERT"
+                    active_alerts.append({
+                        "station_id": meta["id"],
+                        "name": meta["name"],
+                        "severity": "WARNING",
+                        "message": f"Mực nước {float(latest_ok_htl):.2f} m chạm/vượt MNDBT ({mndbt:.2f} m)",
+                    })
+                elif float(latest_ok_htl) <= mnc + 0.3:
+                    status = "WATCH"
+        reservoirs.append({
+            **meta,
+            "station_type": "reservoir",
+            "status": status,
+            "qc_flag": qc_flag,
+            "latest": latest,
+            "routing_method": evn.get("routing_method", "fallback_096_factor"),
+            "routed_confluence_m3s": evn.get("routed_confluence_m3s"),
+            "vpmc_tau_h": evn.get("vpmc_tau_sbh_h") if rid == "27" else evn.get("vpmc_tau_sh_h"),
+            "history": res_hist,
+        })
+
+    river_gauges = []
+    eff_q = live.get("effective_discharge_m3s") or live.get("glofas_cung_son_m3s")
+    for meta in MONITORING_STATIONS["river_gauges"]:
+        stage_m = None
+        stage_source = None
+        status = "MODEL_PROXY"
+        if meta["id"] == "cung_son_gauge" and active_tel and active_tel.get("cung_son_level_m") is not None:
+            stage_m = float(active_tel["cung_son_level_m"])
+            stage_source = active_tel["source_ref"]
+            if stage_m >= float(meta["bd3_m"]):  # type: ignore[arg-type]
+                status = "BD3"
+                active_alerts.append({"station_id": meta["id"], "name": meta["name"], "severity": "CRITICAL", "message": f"Mực nước {stage_m:.2f} m vượt BĐ3 ({meta['bd3_m']} m)"})
+            elif stage_m >= float(meta["bd2_m"]):  # type: ignore[arg-type]
+                status = "BD2"
+                active_alerts.append({"station_id": meta["id"], "name": meta["name"], "severity": "WARNING", "message": f"Mực nước {stage_m:.2f} m vượt BĐ2 ({meta['bd2_m']} m)"})
+            elif stage_m >= float(meta["bd1_m"]):  # type: ignore[arg-type]
+                status = "BD1"
+                active_alerts.append({"station_id": meta["id"], "name": meta["name"], "severity": "INFO", "message": f"Mực nước {stage_m:.2f} m vượt BĐ1 ({meta['bd1_m']} m)"})
+            else:
+                status = "ONLINE"
+        river_gauges.append({
+            **meta,
+            "station_type": "river_gauge",
+            "status": status,
+            "current_stage_m": stage_m,
+            "stage_source": stage_source,
+            "routed_discharge_m3s": eff_q,
+            "datum_note": "Cao độ trạm theo hệ chuẩn quốc gia Hòn Dấu; không trừ trực tiếp vào Copernicus DEM (EGM2008).",
+        })
+
+    rain_subzones = sorted(
+        [
+            {
+                **sz,
+                "station_type": "rain_station",
+                "status": "ALERT" if float(sz.get("rain_last_24h_mm", 0.0)) >= 100.0 else ("ONLINE" if live.get("source_mode") == "live_open_meteo" else "OFFLINE"),
+            }
+            for sz in (live.get("subzones_8") or [])
+        ],
+        key=lambda x: float(x.get("rain_last_24h_mm", 0.0)),
+        reverse=True,
+    )
+    for sz in rain_subzones:
+        if float(sz.get("rain_last_24h_mm", 0.0)) >= 100.0:
+            active_alerts.append({
+                "station_id": sz["id"],
+                "name": sz["name"],
+                "severity": "WARNING",
+                "message": f"Mưa 24h qua đạt {float(sz['rain_last_24h_mm']):.1f} mm",
+            })
+
+    return {
+        "fetched_at": live.get("fetched_at"),
+        "source_mode": live.get("source_mode"),
+        "hours": hours,
+        "reservoirs": reservoirs,
+        "river_gauges": river_gauges,
+        "rain_subzones": rain_subzones,
+        "active_station_alerts": active_alerts,
+    }
+
+
+@router.get("/export/report.xlsx", dependencies=[Depends(_prediction_slot)])
+async def export_report_xlsx(
+    discharge_rate: float = Query(18133.43, ge=0.0, le=20000.0),
+    rainfall_24h: float = Query(260.0, ge=0.0, le=600.0),
+    tide_level: float = Query(1.9, ge=0.0, le=3.0),
+    infra_state: Literal["S0", "S1", "S2"] = Query("S2"),
+    compare_baseline: Literal["S0", "S1", "S2"] = Query("S1"),
+    engine_mode: Literal["fast_lgbm", "lsg_hybrid"] = Query("fast_lgbm"),
+    culvert_alpha: float = Query(0.06, ge=0.01, le=0.40),
+    retrofit_design_id: Optional[str] = Query(None),
+    data_version: Optional[int] = Query(None, ge=1),
+    downstream_rain_4zones_json: Optional[str] = Query(None, max_length=256),
+    custom_barriers_json: Optional[str] = Query(None, max_length=4096),
+):
+    version = sync_manager.data_version
+    if data_version is not None and data_version != version:
+        raise HTTPException(409, "Research data changed; run the scenario again before exporting")
+    rain4, barriers = _parse_optional_spatial_overrides(downstream_rain_4zones_json, custom_barriers_json)
+    eng = get_engine()
+    req = PredictFloodRequest(
+        discharge_rate=discharge_rate,
+        rainfall_24h=rainfall_24h,
+        tide_level=tide_level,
+        infra_state=infra_state,  # type: ignore[arg-type]
+        compare_baseline=compare_baseline,  # type: ignore[arg-type]
+        engine_mode=engine_mode,  # type: ignore[arg-type]
+        culvert_alpha=culvert_alpha,
+        retrofit_design_id=retrofit_design_id,
+        downstream_rain_4zones_mm=rain4,
+        custom_barriers=barriers,
+    )
+    pred = await asyncio.to_thread(eng.predict_scenario, req)
+    pred.data_version = version
+    live = await live_weather.get_live_conditions(force_refresh=False)
+    surveys = ops_db.list_field_surveys()
+    scada_hist = ops_db.list_scada_history(hours=72)
+    xlsx_bytes = excel_export.build_operational_report_xlsx(pred, req.model_dump(), live, surveys, scada_hist)
+    return Response(
+        content=xlsx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="baha_floodguard_report.xlsx"'},
     )
 
 

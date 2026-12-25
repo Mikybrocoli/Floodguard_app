@@ -67,6 +67,9 @@ interface Props {
   showCulverts: boolean;
   showRoadStatus: boolean;
   showIncidents: boolean;
+  showStations?: boolean;
+  showAdminBoundary?: boolean;
+  showPermanentWater?: boolean;
   onClose: () => void;
   onOpenHistory: () => void;
   onSelectPreset: (p: PresetScenario) => void;
@@ -95,6 +98,9 @@ interface Props {
   onToggleCulverts: () => void;
   onToggleRoadStatus: () => void;
   onToggleIncidents: () => void;
+  onToggleStations?: () => void;
+  onToggleAdminBoundary?: () => void;
+  onTogglePermanentWater?: () => void;
 }
 
 const GROUP_ICONS: Record<FloatingControlGroup, typeof Waves> = {
@@ -137,6 +143,9 @@ export function ScenarioControlPanel({
   showCulverts,
   showRoadStatus,
   showIncidents,
+  showStations = true,
+  showAdminBoundary = true,
+  showPermanentWater = true,
   onClose,
   onOpenHistory,
   onSelectPreset,
@@ -156,6 +165,9 @@ export function ScenarioControlPanel({
   onToggleCulverts,
   onToggleRoadStatus,
   onToggleIncidents,
+  onToggleStations,
+  onToggleAdminBoundary,
+  onTogglePermanentWater,
 }: Props) {
   const [selectedWeatherStationId, setSelectedWeatherStationId] = useState("Hoa_Thinh");
   const [draftCrestRiseM, setDraftCrestRiseM] = useState<number>(2.5);
@@ -170,10 +182,10 @@ export function ScenarioControlPanel({
   const HeaderIcon = GROUP_ICONS[activeGroup];
   const paretoQuick = [
     { id: null, label: t.paretoCurrent },
-    { id: "P-02", label: "P-02" },
-    { id: "P-03", label: t.paretoP03 },
-    { id: "P-04", label: "P-04" },
+    { id: "P-02", label: t.paretoP03 },
+    { id: "P-04", label: t.paretoP04 },
     { id: "P-07", label: "P-07" },
+    { id: "P-08", label: "P-08" },
   ];
 
   return (
@@ -366,26 +378,70 @@ export function ScenarioControlPanel({
                         ) : null
                       )}
                     </div>
-                    <div className="mt-1 flex flex-wrap justify-between gap-1 text-[10px] text-[var(--muted)]">
-                      <span>{t.evnRoutedLabel}</span>
+                    <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-[10px] text-[var(--muted)]">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span>{t.evnRoutedLabel}</span>
+                        <span
+                          className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                            liveConditions.evn_scada.routing_method === "vpmc_4reach"
+                              ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200"
+                              : "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200"
+                          }`}
+                        >
+                          {liveConditions.evn_scada.routing_method === "vpmc_4reach"
+                            ? uiLang === "vi" ? "VPMC 4 đoạn" : "4-Reach VPMC"
+                            : uiLang === "vi" ? "0,96× dự phòng" : "0.96× fallback"}
+                        </span>
+                      </span>
                       {liveConditions.evn_scada.sync_info && <span>{liveConditions.evn_scada.sync_info}</span>}
                     </div>
                   </div>
                 )}
 
-                <div className="mt-2 space-y-1 text-xs text-zinc-700 dark:text-[#a1a5b0]">
-                  {liveConditions.stations.map((station) => (
-                    <div
-                      key={station.id}
-                      className="flex items-center justify-between gap-2 rounded bg-white/80 px-2 py-1 dark:bg-[#14161a]/80"
-                    >
-                      <span>{station.name}</span>
-                      <span className="shrink-0 text-right font-mono tabular-nums">
-                        {t.rainPastNext(station.rain_last_24h_mm, station.rain_next_24h_mm)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
+                {liveConditions.subzones_8 && liveConditions.subzones_8.length > 0 ? (
+                  <div className="mt-2 space-y-2 text-xs text-zinc-700 dark:text-[#a1a5b0]">
+                    {(["upstream", "downstream"] as const).map((grp) => {
+                      const items = liveConditions.subzones_8!.filter((z) => z.zone_group === grp);
+                      if (items.length === 0) return null;
+                      return (
+                        <div key={grp}>
+                          <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--muted)]">
+                            {grp === "upstream"
+                              ? uiLang === "vi" ? "4 tiểu vùng Thượng nguồn" : "4 Upstream Subzones"
+                              : uiLang === "vi" ? "4 tiểu vùng Hạ du" : "4 Downstream Subzones"}
+                          </div>
+                          <div className="space-y-1">
+                            {items.map((sz) => (
+                              <div
+                                key={sz.id}
+                                className="flex items-center justify-between gap-2 rounded bg-white/80 px-2 py-1 dark:bg-[#14161a]/80"
+                              >
+                                <span>{sz.name}</span>
+                                <span className="shrink-0 text-right font-mono tabular-nums">
+                                  {t.rainPastNext(sz.rain_last_24h_mm, sz.rain_next_24h_mm)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="mt-2 space-y-1 text-xs text-zinc-700 dark:text-[#a1a5b0]">
+                    {liveConditions.stations.map((station) => (
+                      <div
+                        key={station.id}
+                        className="flex items-center justify-between gap-2 rounded bg-white/80 px-2 py-1 dark:bg-[#14161a]/80"
+                      >
+                        <span>{station.name}</span>
+                        <span className="shrink-0 text-right font-mono tabular-nums">
+                          {t.rainPastNext(station.rain_last_24h_mm, station.rain_next_24h_mm)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
 
                 <div className="mt-2 text-xs text-zinc-700 dark:text-[#a1a5b0]">
                   {t.suggestedQ}{" "}
@@ -973,6 +1029,40 @@ export function ScenarioControlPanel({
                   />
                   {t.layerIncidents}
                 </label>
+                {onToggleStations && (
+                  <label className="flex cursor-pointer items-center gap-1.5 text-zinc-700 dark:text-[#a1a5b0]">
+                    <input
+                      type="checkbox"
+                      checked={showStations}
+                      onChange={onToggleStations}
+                      className="accent-sky-600 dark:accent-sky-400"
+                    />
+                    {t.layerStations}
+                  </label>
+                )}
+                {onToggleAdminBoundary && (
+                  <label className="flex cursor-pointer items-center gap-1.5 text-zinc-700 dark:text-[#a1a5b0]">
+                    <input
+                      type="checkbox"
+                      checked={showAdminBoundary}
+                      onChange={onToggleAdminBoundary}
+                      className="accent-teal-600 dark:accent-teal-400"
+                    />
+                    {t.layerAdminBoundary}
+                  </label>
+                )}
+                {onTogglePermanentWater && (
+                  <label className="col-span-2 flex cursor-pointer items-center gap-1.5 text-zinc-700 dark:text-[#a1a5b0]">
+                    <input
+                      type="checkbox"
+                      checked={showPermanentWater}
+                      onChange={onTogglePermanentWater}
+                      className="accent-sky-700 dark:accent-sky-500"
+                    />
+                    <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm bg-[#0f62a8]" />
+                    {t.layerPermanentWater}
+                  </label>
+                )}
               </div>
             </div>
 

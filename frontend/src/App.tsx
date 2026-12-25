@@ -1,9 +1,11 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BarChart3, Layers, Loader2, Waves, Wrench, X } from "lucide-react";
 import { AnalyticsDrawer } from "./components/AnalyticsDrawer";
+import { CitizenView } from "./components/CitizenView";
 import { KpiHeaderBar } from "./components/KpiHeaderBar";
 import { MapView } from "./components/MapView";
 import { ScenarioControlPanel, type FloatingControlGroup } from "./components/ScenarioControlPanel";
+import { StationChartModal } from "./components/StationChartModal";
 import { UI_TEXT, readInitialLang, type UiLang } from "./i18n";
 import {
   getBulletins,
@@ -11,6 +13,7 @@ import {
   getIncidents,
   getLiveConditions,
   getMetadata,
+  getMonitoringStations,
   getOpsSummary,
   getShapExplain,
   getSpatialLayer,
@@ -33,12 +36,14 @@ import type {
   KeyLocation,
   LiveConditionsResponse,
   MetadataResponse,
+  MonitoringStationsResponse,
   OperationalBulletin,
   OpsSummary,
   OverlayMode,
   PointInspectResponse,
   PredictFloodResponse,
   PresetScenario,
+  SelectedMonitoringStation,
   ShapExplainResponse,
   SyncStatus,
   UiTheme,
@@ -104,6 +109,7 @@ interface DssWorkspaceProps {
   onChangeTheme: (theme: UiTheme) => void;
   onChangeLang: (lang: UiLang) => void;
   onChangeBasemap: (mode: BasemapMode) => void;
+  onSwitchToCitizen: () => void;
 }
 
 function DssWorkspace({
@@ -113,6 +119,7 @@ function DssWorkspace({
   onChangeTheme,
   onChangeLang,
   onChangeBasemap,
+  onSwitchToCitizen,
 }: DssWorkspaceProps) {
   const initRef = useRef(parseInitialParams());
   const init = initRef.current;
@@ -123,8 +130,11 @@ function DssWorkspace({
   const [metadata, setMetadata] = useState<MetadataResponse | null>(null);
   const [shap, setShap] = useState<ShapExplainResponse | null>(null);
   const [corridors, setCorridors] = useState<GeoJSON.FeatureCollection | null>(null);
+  const [adminBoundaries, setAdminBoundaries] = useState<GeoJSON.FeatureCollection | null>(null);
   const [bridgesCulverts, setBridgesCulverts] = useState<GeoJSON.FeatureCollection | null>(null);
   const [checkpoints, setCheckpoints] = useState<GeoJSON.FeatureCollection | null>(null);
+  const [monitoringStations, setMonitoringStations] = useState<MonitoringStationsResponse | null>(null);
+  const [selectedStation, setSelectedStation] = useState<SelectedMonitoringStation | null>(null);
   const [predictionSnapshot, setPredictionSnapshot] = useState<{ key: string; data: PredictFloodResponse } | null>(null);
 
   const [activePresetId, setActivePresetId] = useState<string | null>(null);
@@ -159,6 +169,9 @@ function DssWorkspace({
   const [showCulverts, setShowCulverts] = useState<boolean>(false);
   const [showRoadStatus, setShowRoadStatus] = useState<boolean>(true);
   const [showIncidents, setShowIncidents] = useState<boolean>(true);
+  const [showStations, setShowStations] = useState<boolean>(true);
+  const [showAdminBoundary, setShowAdminBoundary] = useState<boolean>(true);
+  const [showPermanentWater, setShowPermanentWater] = useState<boolean>(true);
 
   const [loading, setLoading] = useState<boolean>(false);
   const [pendingRun, setPendingRun] = useState<{
@@ -251,13 +264,15 @@ function DssWorkspace({
       getSpatialLayer("corridors"),
       getSpatialLayer("bridges_culverts"),
       getSpatialLayer("survey_checkpoints"),
+      getSpatialLayer("admin_boundaries"),
     ])
-      .then(([m, s, c, bc, cp]) => {
+      .then(([m, s, c, bc, cp, adm]) => {
         setMetadata(m);
         setShap(s);
         setCorridors(c);
         setBridgesCulverts(bc);
         setCheckpoints(cp);
+        setAdminBoundaries(adm);
       })
       .catch((err: Error) => setErrorMsg(`Không thể kết nối Backend FastAPI: ${err.message}`));
   }, []);
@@ -276,8 +291,11 @@ function DssWorkspace({
   }, []);
 
   const refreshLive = useCallback((force = false) => {
-    return getLiveConditions(force)
-      .then((res) => setLiveConditions(res))
+    return Promise.all([getLiveConditions(force), getMonitoringStations(72)])
+      .then(([res, mon]) => {
+        setLiveConditions(res);
+        setMonitoringStations(mon);
+      })
       .catch((err: Error) => {
         setErrorMsg((prev) => prev ?? `Không thể cập nhật khí tượng thực tế (giữ số liệu gần nhất): ${err.message}`);
       });
@@ -518,11 +536,11 @@ function DssWorkspace({
     }
   }, [autoLiveMode, liveConditions, opsSummary, metadata]);
 
-  // Keep / clean while in Auto-Live mode so F5 keeps auto-updating; write query params in Manual mode
+  // Keep /dss clean while in Auto-Live mode so F5 keeps auto-updating; write query params in Manual mode
   useEffect(() => {
     if (autoLiveMode) {
-      if (window.location.search) {
-        window.history.replaceState(null, "", "/");
+      if (window.location.search || window.location.pathname !== "/dss") {
+        window.history.replaceState(null, "", "/dss");
       }
       return;
     }
@@ -537,7 +555,7 @@ function DssWorkspace({
       lat: String(crossSectionLat),
     });
     if (retrofitDesignId) q.set("p", retrofitDesignId);
-    window.history.replaceState(null, "", `/?${q.toString()}`);
+    window.history.replaceState(null, "", `/dss?${q.toString()}`);
   }, [autoLiveMode, dischargeRate, rainfall24h, tideLevel, infraState, compareBaseline, engineMode, culvertAlpha, retrofitDesignId, crossSectionLat]);
 
   const handleManualSync = () => {
@@ -719,7 +737,7 @@ function DssWorkspace({
       lat: String(crossSectionLat),
     });
     if (retrofitDesignId) q.set("p", retrofitDesignId);
-    const shareUrl = `${window.location.origin}/?${q.toString()}`;
+    const shareUrl = `${window.location.origin}/dss?${q.toString()}`;
     navigator.clipboard
       ?.writeText(shareUrl)
       .then(() => {
@@ -919,8 +937,10 @@ function DssWorkspace({
           metadata={metadata}
           prediction={prediction}
           corridors={corridors}
+          adminBoundaries={adminBoundaries}
           bridgesCulverts={bridgesCulverts}
           checkpoints={checkpoints}
+          monitoringStations={monitoringStations}
           fieldSurveys={fieldSurveys}
           incidents={incidents}
           overlayMode={overlayMode}
@@ -931,6 +951,9 @@ function DssWorkspace({
           showCulverts={showCulverts}
           showRoadStatus={showRoadStatus}
           showIncidents={showIncidents}
+          showAdminBoundary={showAdminBoundary}
+          showStations={showStations}
+          showPermanentWater={showPermanentWater}
           flyToTarget={flyToTarget}
           inspectedPoint={inspectedPoint}
           inspectLoading={inspectLoading}
@@ -942,6 +965,7 @@ function DssWorkspace({
           onInspectPoint={handleInspectPoint}
           onClearInspectedPoint={handleClearInspectedPoint}
           onReportIncidentAtPoint={handleReportIncidentAtPoint}
+          onSelectStation={(st) => setSelectedStation(st)}
           onBarrierMapClick={handleBarrierMapClick}
         />
       </main>
@@ -953,6 +977,7 @@ function DssWorkspace({
         syncing={syncing}
         opsSummary={opsSummary}
         liveConditions={liveConditions}
+        monitoringStations={monitoringStations}
         autoLiveMode={autoLiveMode}
         copiedToast={copiedToast}
         uiTheme={uiTheme}
@@ -970,6 +995,7 @@ function DssWorkspace({
         onOpenReport={() => setReportOpen(true)}
         onCopyShareLink={handleCopyShareLink}
         onRefreshLive={() => refreshLive(true)}
+        onSwitchToCitizen={onSwitchToCitizen}
         onDismissIncident={(id) => setDismissedIncidentId(id)}
         onFlyToIncident={(inc) => {
           setShowIncidents(true);
@@ -1081,6 +1107,9 @@ function DssWorkspace({
         showCulverts={showCulverts}
         showRoadStatus={showRoadStatus}
         showIncidents={showIncidents}
+        showStations={showStations}
+        showAdminBoundary={showAdminBoundary}
+        showPermanentWater={showPermanentWater}
         onClose={() => setActivePanel(null)}
         onOpenHistory={() => setHistoryOpen(true)}
         onSelectPreset={handleSelectPreset}
@@ -1102,6 +1131,9 @@ function DssWorkspace({
         onToggleCulverts={() => setShowCulverts((v) => !v)}
         onToggleRoadStatus={() => setShowRoadStatus((v) => !v)}
         onToggleIncidents={() => setShowIncidents((v) => !v)}
+        onToggleStations={() => setShowStations((v) => !v)}
+        onToggleAdminBoundary={() => setShowAdminBoundary((v) => !v)}
+        onTogglePermanentWater={() => setShowPermanentWater((v) => !v)}
       />
 
       <AnalyticsDrawer
@@ -1110,8 +1142,21 @@ function DssWorkspace({
         prediction={prediction}
         metadata={metadata}
         shap={shap}
+        liveConditions={liveConditions}
+        dischargeRate={dischargeRate}
+        rainfall24h={rainfall24h}
+        tideLevel={tideLevel}
+        infraState={infraState}
+        culvertAlpha={culvertAlpha}
         activeRetrofitDesign={retrofitDesignId}
         onApplyParetoDesign={handleApplyParetoDesign}
+        onApplyForecastQ={(qBal) => {
+          setAutoLiveMode(false);
+          setActivePresetId(null);
+          setDischargeRate(Math.round(qBal));
+          setInfraState("S2");
+          setOverlayMode("depth");
+        }}
         onClose={() => setActivePanel(null)}
       />
 
@@ -1209,15 +1254,46 @@ function DssWorkspace({
           />
         )}
       </Suspense>
+
+      <StationChartModal
+        uiLang={uiLang}
+        station={selectedStation}
+        allRainSubzones={monitoringStations?.rain_subzones ?? []}
+        onClose={() => setSelectedStation(null)}
+      />
     </div>
   );
 }
 
+type AppRoute = "citizen" | "dss";
+
+function readInitialRoute(): AppRoute {
+  if (typeof window === "undefined") return "citizen";
+  if (window.location.pathname.startsWith("/dss")) return "dss";
+  if (window.location.search.length > 0) return "dss";
+  return "citizen";
+}
+
 export function App() {
+  const [route, setRoute] = useState<AppRoute>(readInitialRoute);
   const [uiTheme, setUiTheme] = useState<UiTheme>(readInitialTheme);
   const [uiLang, setUiLang] = useState<UiLang>(readInitialLang);
   const [basemapMode, setBasemapMode] = useState<BasemapMode>(() => (uiTheme === "light" ? "topo" : "dark"));
   const basemapManualRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    const onPopState = () => setRoute(readInitialRoute());
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  const navigate = useCallback((next: AppRoute) => {
+    const target = next === "dss" ? "/dss" : "/";
+    if (window.location.pathname !== target || (next === "citizen" && window.location.search)) {
+      window.history.pushState(null, "", target);
+    }
+    setRoute(next);
+  }, []);
 
   useEffect(() => {
     document.documentElement.dataset.theme = uiTheme;
@@ -1252,6 +1328,20 @@ export function App() {
     [basemapMode]
   );
 
+  if (route === "citizen") {
+    return (
+      <CitizenView
+        uiTheme={uiTheme}
+        uiLang={uiLang}
+        basemapMode={basemapMode}
+        onChangeTheme={handleChangeTheme}
+        onChangeLang={setUiLang}
+        onChangeBasemap={handleChangeBasemap}
+        onSwitchToDss={() => navigate("dss")}
+      />
+    );
+  }
+
   return (
     <DssWorkspace
       uiTheme={uiTheme}
@@ -1260,6 +1350,7 @@ export function App() {
       onChangeTheme={handleChangeTheme}
       onChangeLang={setUiLang}
       onChangeBasemap={handleChangeBasemap}
+      onSwitchToCitizen={() => navigate("citizen")}
     />
   );
 }
