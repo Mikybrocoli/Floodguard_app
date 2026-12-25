@@ -25,7 +25,7 @@ from app.core.config import (
     TELEMETRY_FEED_URL,
 )
 from app.models.auto_sync import sync_manager
-from app.bot import flood_formatter, telegram_bot
+from app.bot import flood_formatter, telegram_bot, zalo_bot
 from app.bot.gemini_fallback import classify_incident_spam_with_gemini
 from app.core.request_limits import limits
 from app.models.surrogate_engine import get_engine
@@ -82,6 +82,7 @@ def health_check():
         "lsg_version": eng.lsg_version,
         "data_version": sync_manager.data_version,
         "telegram_bot_running": telegram_bot.is_running,
+        "zalo_bot_running": zalo_bot.is_running,
     }
 
 
@@ -664,6 +665,24 @@ def get_telegram_status():
     return telegram_bot.get_status()
 
 
+@router.get("/ops/zalo/status")
+def get_zalo_status():
+    return zalo_bot.get_status()
+
+
+@router.post("/bot/zalo/webhook")
+async def zalo_webhook(
+    request: Request,
+    x_bot_api_secret_token: Optional[str] = Header(default=None, alias="X-Bot-Api-Secret-Token"),
+):
+    secret = core_config.ZALO_WEBHOOK_SECRET
+    if secret and (not x_bot_api_secret_token or not secrets.compare_digest(x_bot_api_secret_token, secret)):
+        raise HTTPException(status_code=401, detail="Invalid or missing X-Bot-Api-Secret-Token")
+    payload = await request.json()
+    await zalo_bot.handle_update(payload)
+    return {"ok": True}
+
+
 @router.get("/bot/current-map", dependencies=[Depends(_prediction_slot)])
 async def get_bot_current_map(
     lat: float = Query(..., ge=-90.0, le=90.0),
@@ -832,6 +851,7 @@ def create_bulletin(
     _require_operator_key(x_api_key)
     saved = ops_db.create_bulletin(payload.model_dump())
     telegram_bot.schedule_bulletin_alert(saved)
+    zalo_bot.schedule_bulletin_alert(saved)
     return saved
 
 
@@ -851,6 +871,7 @@ def record_dam_telemetry(
     _require_operator_key(x_api_key)
     saved = ops_db.record_dam_telemetry(payload.model_dump(), actor=_operator_ref())
     telegram_bot.schedule_telemetry_alert(saved)
+    zalo_bot.schedule_telemetry_alert(saved)
     return saved
 
 

@@ -22,6 +22,7 @@ import {
   createIncident,
   getDamTelemetry,
   getTelegramBotStatus,
+  getZaloBotStatus,
   ingestSentinel1Stac,
   recordDamTelemetry,
   runIncidentAiFilter,
@@ -39,6 +40,7 @@ import type {
   PredictFloodResponse,
   StacSceneCandidate,
   TelegramBotStatus,
+  ZaloBotStatus,
 } from "../types/flood";
 
 interface Props {
@@ -104,6 +106,7 @@ export function OpsCenterModal({
   const [activeTelemetry, setActiveTelemetry] = useState<DamTelemetryRecord | null>(null);
   const [telemetryHistory, setTelemetryHistory] = useState<DamTelemetryRecord[]>([]);
   const [tgStatus, setTgStatus] = useState<TelegramBotStatus | null>(null);
+  const [zaloStatus, setZaloStatus] = useState<ZaloBotStatus | null>(null);
 
   // Tier-3 STAC SAR search/ingest state
   const [stacScenes, setStacScenes] = useState<StacSceneCandidate[]>([]);
@@ -152,6 +155,11 @@ export function OpsCenterModal({
   const loadTelegramStatus = () => {
     getTelegramBotStatus()
       .then((res) => setTgStatus(res))
+      .catch(() => {
+        // Non-blocking status strip
+      });
+    getZaloBotStatus()
+      .then((res) => setZaloStatus(res))
       .catch(() => {
         // Non-blocking status strip
       });
@@ -540,6 +548,54 @@ export function OpsCenterModal({
               {tgStatus.last_broadcast ? (
                 <span className="text-slate-500 dark:text-slate-400">
                   Phát gần nhất: <b>{tgStatus.last_broadcast.sent_count}</b> tin ({tgStatus.last_broadcast.summary})
+                </span>
+              ) : (
+                <span className="text-slate-500 dark:text-slate-400">Chưa phát cảnh báo tự động</span>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Compact Zalo Bot status strip */}
+        {zaloStatus && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/70 px-4 py-1.5 text-xs text-slate-700 dark:border-[var(--line)] dark:bg-[var(--subtle)] dark:text-slate-300">
+            <div className="flex flex-wrap items-center gap-2">
+              <Send className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+              <span
+                className={`inline-block h-2 w-2 rounded-full ${
+                  zaloStatus.running
+                    ? "bg-emerald-500"
+                    : zaloStatus.configured
+                      ? "bg-amber-500"
+                      : "bg-slate-400"
+                }`}
+              />
+              <span className="font-semibold">
+                Zalo Bot:{" "}
+                {zaloStatus.running
+                  ? `Online${zaloStatus.bot_name || zaloStatus.bot_username ? ` (${zaloStatus.bot_name || zaloStatus.bot_username})` : ""}`
+                  : zaloStatus.configured
+                    ? "Đang tắt / Chờ kết nối"
+                    : "Chưa cấu hình token"}
+              </span>
+              {zaloStatus.gemini_fallback_enabled && (
+                <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-xs font-semibold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
+                  Gemini AI
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-3 tabular-nums">
+              <span>
+                Đăng ký: <b>{zaloStatus.active_subscribers}</b> hộ
+                {zaloStatus.top_areas.length > 0 && (
+                  <span className="text-slate-500 dark:text-slate-400">
+                    {" "}({zaloStatus.top_areas.slice(0, 2).map((a) => `${a.location_name}: ${a.count}`).join(", ")})
+                  </span>
+                )}
+              </span>
+              {zaloStatus.last_broadcast ? (
+                <span className="text-slate-500 dark:text-slate-400">
+                  Phát gần nhất: <b>{zaloStatus.last_broadcast.sent_count}</b> tin ({zaloStatus.last_broadcast.summary})
                 </span>
               ) : (
                 <span className="text-slate-500 dark:text-slate-400">Chưa phát cảnh báo tự động</span>

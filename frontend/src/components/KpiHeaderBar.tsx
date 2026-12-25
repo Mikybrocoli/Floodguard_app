@@ -187,14 +187,6 @@ export function KpiHeaderBar({
     : "";
 
   const alertItems: Array<{ id: string; severity: string; title: string; detail: string }> = [];
-  if (prediction && (alertLevel === "LEVEL_3_WARNING" || alertLevel === "LEVEL_4_EMERGENCY")) {
-    alertItems.push({
-      id: `sim-${alertLevel}`,
-      severity: alertLevel === "LEVEL_4_EMERGENCY" ? "CRITICAL" : "WARNING",
-      title: UI_TEXT[uiLang].alertLevel[alertLevel],
-      detail: alertLabel,
-    });
-  }
   if (opsSummary?.active_telemetry) {
     alertItems.push({
       id: `tel-${opsSummary.active_telemetry.id}`,
@@ -306,7 +298,11 @@ export function KpiHeaderBar({
                 {waitHint && <span className="font-mono tabular-nums opacity-80">· {waitHint}</span>}
               </span>
             ) : (
-              <span>—</span>
+              <span className="text-xs text-[var(--muted)]">
+                {autoLiveMode
+                  ? (uiLang === "vi" ? "Chờ số liệu mới" : "Waiting for live data")
+                  : (uiLang === "vi" ? "Chưa chạy kịch bản" : "Scenario not run")}
+              </span>
             )}
           </div>
           <div className="core-metrics">

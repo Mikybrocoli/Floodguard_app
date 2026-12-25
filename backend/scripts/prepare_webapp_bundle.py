@@ -24,6 +24,7 @@ import pandas as pd
 from PIL import Image
 import pyproj
 import rasterio
+from scipy import ndimage
 from scipy.stats import qmc
 
 APP_BACKEND = Path(__file__).resolve().parents[1]
@@ -642,10 +643,33 @@ def render_permanent_water_tile(sim_mod, mesh_fine: dict) -> dict[str, Any]:
     water_inland_30 = ((wc_sl == 80) | (dr_sl == 0)) & (~ocean30)
     sandbar_30 = ((((wc_sl == 60) & (dr_sl <= 300.0) & (hand_sl <= 2.0)) | (wc_sl == 90)) & (~water_inland_30) & (~ocean30))
 
+    w_smooth = ndimage.gaussian_filter(water_inland_30.astype(np.float32), sigma=0.75, mode="nearest")
+    s_smooth = ndimage.gaussian_filter(sandbar_30.astype(np.float32), sigma=0.75, mode="nearest")
+    w_cov = np.clip((w_smooth - 0.15) / 0.70, 0.0, 1.0)
+    w_cov = w_cov * w_cov * (3.0 - 2.0 * w_cov)
+    s_cov = np.clip((s_smooth - 0.15) / 0.70, 0.0, 1.0)
+    s_cov = s_cov * s_cov * (3.0 - 2.0 * s_cov) * (1.0 - w_cov)
+
+    # Composite water [15, 98, 168, 215] over sandbar [148, 163, 184, 150] without dark fringes
+    a_w = w_cov * (215.0 / 255.0)
+    a_s = s_cov * (150.0 / 255.0)
+    a_out = a_w + a_s * (1.0 - a_w)
+    safe_a = np.maximum(a_out, 1e-6)
+    r = (15.0 * a_w + 148.0 * a_s * (1.0 - a_w)) / safe_a
+    g = (98.0 * a_w + 163.0 * a_s * (1.0 - a_w)) / safe_a
+    b = (168.0 * a_w + 184.0 * a_s * (1.0 - a_w)) / safe_a
+
+    vis = a_out > (1.0 / 255.0)
     rgba = np.zeros((h5, w5, 4), dtype=np.uint8)
-    rgba[sandbar_30] = [148, 163, 184, 150]
-    rgba[water_inland_30] = [15, 98, 168, 215]
-    _write_rgba_png(rgba, DATA_TILES / "permanent_water_30m.png", (w5 // 2, h5 // 2), resample=Image.Resampling.NEAREST)
+    # Fill RGB cleanly on transparent edge neighbors to avoid linear-filtering dark halos
+    rgba[~vis, 0] = 15
+    rgba[~vis, 1] = 98
+    rgba[~vis, 2] = 168
+    rgba[vis, 0] = np.clip(r[vis], 0.0, 255.0).astype(np.uint8)
+    rgba[vis, 1] = np.clip(g[vis], 0.0, 255.0).astype(np.uint8)
+    rgba[vis, 2] = np.clip(b[vis], 0.0, 255.0).astype(np.uint8)
+    rgba[vis, 3] = np.clip(a_out[vis] * 255.0, 0.0, 255.0).astype(np.uint8)
+    _write_rgba_png(rgba, DATA_TILES / "permanent_water_30m.png", (w5, h5), resample=Image.Resampling.BILINEAR)
     return {
         "permanent_water_30m_px": int(water_inland_30.sum()),
         "sandbar_wetland_30m_px": int(sandbar_30.sum()),

@@ -105,9 +105,11 @@ def _compute_wse_features_v3(
     return wse_mat, hc_bilin[active_fp].astype(np.float32)
 
 
-def _encode_rgba_data_url(rgba: np.ndarray) -> str:
+def _encode_rgba_data_url(rgba: np.ndarray, upscale: bool = True) -> str:
     h, w, _ = rgba.shape
-    img = Image.fromarray(rgba, mode="RGBA").resize((w * 2, h * 2), resample=Image.Resampling.BILINEAR)
+    img = Image.fromarray(rgba, mode="RGBA")
+    if upscale:
+        img = img.resize((w * 2, h * 2), resample=Image.Resampling.BILINEAR)
     buf = io.BytesIO()
     img.save(buf, format="PNG", optimize=False)
     b64 = base64.b64encode(buf.getvalue()).decode("ascii")
@@ -116,18 +118,28 @@ def _encode_rgba_data_url(rgba: np.ndarray) -> str:
 
 def _colorize_depth(h_grid: np.ndarray) -> str:
     h, w = h_grid.shape
-    rgba = np.zeros((h, w, 4), dtype=np.uint8)
-    wet = h_grid >= 0.12
-    t = np.clip((h_grid - 0.12) / 3.5, 0.0, 1.0)
+    h_src = np.maximum(np.asarray(h_grid, dtype=np.float32), 0.0)
+    h_up = np.asarray(
+        Image.fromarray(h_src, mode="F").resize((w * 2, h * 2), resample=Image.Resampling.BILINEAR),
+        dtype=np.float32,
+    )
+    t = np.clip((h_up - 0.12) / 3.5, 0.0, 1.0)
     r = np.where(t < 0.5, 56 - 54 * (t / 0.5), 2 + 122 * ((t - 0.5) / 0.5))
     g = np.where(t < 0.5, 189 - 90 * (t / 0.5), 99 - 41 * ((t - 0.5) / 0.5))
     b = np.where(t < 0.5, 248 - 30 * (t / 0.5), 218 + 19 * ((t - 0.5) / 0.5))
-    alpha = np.clip(125 + 115 * t, 0, 240)
-    rgba[wet, 0] = r[wet].astype(np.uint8)
-    rgba[wet, 1] = g[wet].astype(np.uint8)
-    rgba[wet, 2] = b[wet].astype(np.uint8)
-    rgba[wet, 3] = alpha[wet].astype(np.uint8)
-    return _encode_rgba_data_url(rgba)
+    edge = np.clip((h_up - 0.06) / 0.10, 0.0, 1.0)
+    edge = edge * edge * (3.0 - 2.0 * edge)
+    alpha = np.clip((125.0 + 115.0 * t) * edge, 0.0, 240.0)
+    vis = alpha >= 1.0
+    rgba = np.zeros((h * 2, w * 2, 4), dtype=np.uint8)
+    rgba[~vis, 0] = 56
+    rgba[~vis, 1] = 189
+    rgba[~vis, 2] = 248
+    rgba[vis, 0] = r[vis].astype(np.uint8)
+    rgba[vis, 1] = g[vis].astype(np.uint8)
+    rgba[vis, 2] = b[vis].astype(np.uint8)
+    rgba[vis, 3] = alpha[vis].astype(np.uint8)
+    return _encode_rgba_data_url(rgba, upscale=False)
 
 
 def _colorize_delta_h(dh_grid: np.ndarray, valid_mask: np.ndarray) -> str:

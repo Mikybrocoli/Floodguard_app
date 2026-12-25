@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.routes import router as flood_router
-from app.bot import telegram_bot
+from app.bot import telegram_bot, zalo_bot
 from app.bot.tg_map_view import render_tg_map_html
 from app.core.config import (
     APP_TITLE,
@@ -33,6 +33,7 @@ async def lifespan(_app: FastAPI):
     ops_db.init_db()
     get_engine()
     await telegram_bot.start()
+    await zalo_bot.start()
     stop_event = asyncio.Event()
     watcher_task = asyncio.create_task(watch_research_files_loop(stop_event, interval_s=3.0))
     live_refresh_task = asyncio.create_task(
@@ -44,6 +45,7 @@ async def lifespan(_app: FastAPI):
         stop_event.set()
         await asyncio.gather(watcher_task, live_refresh_task, return_exceptions=True)
         await telegram_bot.stop()
+        await zalo_bot.stop()
 
 
 app = FastAPI(title=APP_TITLE, version=APP_VERSION, lifespan=lifespan)

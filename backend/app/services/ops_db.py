@@ -20,6 +20,7 @@ _PG_RETURNING_ID_TABLES = (
     "operational_bulletins",
     "dam_telemetry",
     "telegram_alert_log",
+    "zalo_alert_log",
 )
 _INSERT_TABLE_RE = re.compile(r"^\s*INSERT\s+INTO\s+([a-zA-Z_][a-zA-Z0-9_]*)\b", re.IGNORECASE)
 _RETURNING_OR_CONFLICT_RE = re.compile(r"\b(RETURNING|ON\s+CONFLICT)\b", re.IGNORECASE)
@@ -137,6 +138,35 @@ _PG_SCHEMA_STATEMENTS: List[str] = [
     """,
     """
     CREATE TABLE IF NOT EXISTS telegram_alert_log (
+        id BIGSERIAL PRIMARY KEY,
+        sent_at TEXT NOT NULL,
+        trigger_type TEXT NOT NULL,
+        trigger_ref TEXT NOT NULL,
+        recipient_count INTEGER NOT NULL,
+        sent_count INTEGER NOT NULL,
+        failed_count INTEGER NOT NULL,
+        summary TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS zalo_subscriptions (
+        chat_id TEXT PRIMARY KEY,
+        display_name TEXT DEFAULT '',
+        location_name TEXT NOT NULL,
+        latitude_deg DOUBLE PRECISION NOT NULL,
+        longitude_deg DOUBLE PRECISION NOT NULL,
+        in_baha_domain INTEGER NOT NULL DEFAULT 1,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        last_alert_at TEXT,
+        last_alert_kind TEXT DEFAULT '',
+        last_alert_tier TEXT DEFAULT '',
+        last_alert_ref_id TEXT DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS zalo_alert_log (
         id BIGSERIAL PRIMARY KEY,
         sent_at TEXT NOT NULL,
         trigger_type TEXT NOT NULL,
@@ -456,6 +486,33 @@ def init_db() -> None:
                     );
 
                     CREATE TABLE IF NOT EXISTS telegram_alert_log (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        sent_at TEXT NOT NULL,
+                        trigger_type TEXT NOT NULL,
+                        trigger_ref TEXT NOT NULL,
+                        recipient_count INTEGER NOT NULL,
+                        sent_count INTEGER NOT NULL,
+                        failed_count INTEGER NOT NULL,
+                        summary TEXT NOT NULL
+                    );
+
+                    CREATE TABLE IF NOT EXISTS zalo_subscriptions (
+                        chat_id TEXT PRIMARY KEY,
+                        display_name TEXT DEFAULT '',
+                        location_name TEXT NOT NULL,
+                        latitude_deg REAL NOT NULL,
+                        longitude_deg REAL NOT NULL,
+                        in_baha_domain INTEGER NOT NULL DEFAULT 1,
+                        is_active INTEGER NOT NULL DEFAULT 1,
+                        last_alert_at TEXT,
+                        last_alert_kind TEXT DEFAULT '',
+                        last_alert_tier TEXT DEFAULT '',
+                        last_alert_ref_id TEXT DEFAULT '',
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    );
+
+                    CREATE TABLE IF NOT EXISTS zalo_alert_log (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
                         sent_at TEXT NOT NULL,
                         trigger_type TEXT NOT NULL,
@@ -1340,6 +1397,187 @@ def get_telegram_ops_stats() -> Dict[str, Any]:
         last_row = conn.execute(
             "SELECT id, sent_at, trigger_type, trigger_ref, recipient_count, sent_count, failed_count, summary "
             "FROM telegram_alert_log ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        return {
+            "active_subscribers": int(active_subs),
+            "in_domain_subscribers": int(in_domain_subs),
+            "top_areas": [{"location_name": str(r["location_name"]), "count": int(r["cnt"])} for r in area_rows],
+            "total_alerts_sent": int(total_alerts_sent),
+            "total_broadcasts": int(total_broadcasts),
+            "last_broadcast": dict(last_row) if last_row else None,
+        }
+
+
+# --- Zalo Bot Subscriptions & Alert Log ---
+
+
+def _format_zalo_sub_row(row: Any) -> Dict[str, Any]:
+    d = dict(row)
+    d["chat_id"] = str(d.get("chat_id", ""))
+    d["in_baha_domain"] = bool(d.get("in_baha_domain", 0))
+    d["is_active"] = bool(d.get("is_active", 0))
+    return d
+
+
+def upsert_zalo_subscription(
+    chat_id: str,
+    location_name: str,
+    latitude_deg: float,
+    longitude_deg: float,
+    in_baha_domain: bool,
+    display_name: str = "",
+) -> Dict[str, Any]:
+    cid = str(chat_id).strip()
+    with _WRITE_LOCK:
+        with _get_conn() as conn:
+            now = _utc_now()
+            conn.execute(
+                """
+                INSERT INTO zalo_subscriptions (
+                    chat_id, display_name, location_name,
+                    latitude_deg, longitude_deg, in_baha_domain, is_active,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
+                ON CONFLICT(chat_id) DO UPDATE SET
+                    display_name = excluded.display_name,
+                    location_name = excluded.location_name,
+                    latitude_deg = excluded.latitude_deg,
+                    longitude_deg = excluded.longitude_deg,
+                    in_baha_domain = excluded.in_baha_domain,
+                    is_active = 1,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    cid,
+                    str(display_name or "").strip()[:120],
+                    str(location_name or "Vị trí đã lưu").strip()[:160],
+                    round(float(latitude_deg), 5),
+                    round(float(longitude_deg), 5),
+                    1 if in_baha_domain else 0,
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM zalo_subscriptions WHERE chat_id = ?", (cid,)
+            ).fetchone()
+            return _format_zalo_sub_row(row)
+
+
+def get_zalo_subscription(chat_id: str) -> Optional[Dict[str, Any]]:
+    cid = str(chat_id).strip()
+    with _get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM zalo_subscriptions WHERE chat_id = ?", (cid,)
+        ).fetchone()
+        return _format_zalo_sub_row(row) if row is not None else None
+
+
+def deactivate_zalo_subscription(chat_id: str) -> bool:
+    cid = str(chat_id).strip()
+    with _WRITE_LOCK:
+        with _get_conn() as conn:
+            cur = conn.execute(
+                "UPDATE zalo_subscriptions SET is_active = 0, updated_at = ? WHERE chat_id = ? AND is_active = 1",
+                (_utc_now(), cid),
+            )
+            conn.commit()
+            return int(cur.rowcount or 0) > 0
+
+
+def list_active_zalo_subscriptions() -> List[Dict[str, Any]]:
+    with _get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM zalo_subscriptions WHERE is_active = 1 ORDER BY updated_at DESC"
+        ).fetchall()
+        return [_format_zalo_sub_row(r) for r in rows]
+
+
+def mark_zalo_alert_sent(
+    chat_id: str,
+    kind: str,
+    tier: str,
+    ref_id: str,
+    sent_at: Optional[str] = None,
+) -> None:
+    ts = sent_at or _utc_now()
+    cid = str(chat_id).strip()
+    with _WRITE_LOCK:
+        with _get_conn() as conn:
+            conn.execute(
+                """
+                UPDATE zalo_subscriptions
+                SET last_alert_at = ?, last_alert_kind = ?, last_alert_tier = ?,
+                    last_alert_ref_id = ?, updated_at = ?
+                WHERE chat_id = ?
+                """,
+                (ts, str(kind), str(tier), str(ref_id), ts, cid),
+            )
+            conn.commit()
+
+
+def log_zalo_broadcast(
+    trigger_type: str,
+    trigger_ref: str,
+    recipient_count: int,
+    sent_count: int,
+    failed_count: int,
+    summary: str,
+) -> Dict[str, Any]:
+    with _WRITE_LOCK:
+        with _get_conn() as conn:
+            now = _utc_now()
+            cur = conn.execute(
+                """
+                INSERT INTO zalo_alert_log (
+                    sent_at, trigger_type, trigger_ref, recipient_count,
+                    sent_count, failed_count, summary
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    now,
+                    str(trigger_type)[:64],
+                    str(trigger_ref)[:120],
+                    int(recipient_count),
+                    int(sent_count),
+                    int(failed_count),
+                    str(summary)[:500],
+                ),
+            )
+            conn.commit()
+            row = conn.execute("SELECT * FROM zalo_alert_log WHERE id = ?", (cur.lastrowid,)).fetchone()
+            return dict(row)
+
+
+def get_zalo_ops_stats() -> Dict[str, Any]:
+    """Return aggregate non-PII Zalo subscription and alert statistics."""
+    with _get_conn() as conn:
+        active_subs = conn.execute(
+            "SELECT COUNT(*) FROM zalo_subscriptions WHERE is_active = 1"
+        ).fetchone()[0]
+        in_domain_subs = conn.execute(
+            "SELECT COUNT(*) FROM zalo_subscriptions WHERE is_active = 1 AND in_baha_domain = 1"
+        ).fetchone()[0]
+        area_rows = conn.execute(
+            """
+            SELECT location_name, COUNT(*) AS cnt
+            FROM zalo_subscriptions
+            WHERE is_active = 1
+            GROUP BY location_name
+            ORDER BY cnt DESC, location_name ASC
+            LIMIT 5
+            """
+        ).fetchall()
+        total_alerts_sent = conn.execute(
+            "SELECT COALESCE(SUM(sent_count), 0) FROM zalo_alert_log"
+        ).fetchone()[0]
+        total_broadcasts = conn.execute(
+            "SELECT COUNT(*) FROM zalo_alert_log"
+        ).fetchone()[0]
+        last_row = conn.execute(
+            "SELECT id, sent_at, trigger_type, trigger_ref, recipient_count, sent_count, failed_count, summary "
+            "FROM zalo_alert_log ORDER BY id DESC LIMIT 1"
         ).fetchone()
         return {
             "active_subscribers": int(active_subs),

@@ -75,6 +75,9 @@ interface Props {
   onSelectPreset: (p: PresetScenario) => void;
   onApplyLiveConditions: (stationId: string) => void;
   onToggleAutoLive: () => void;
+  onRunModel: () => void;
+  effectiveMode: EngineMode;
+  running: boolean;
   onRefreshLive?: () => void;
   onJumpLocation: (loc: KeyLocation) => void;
   onToggle4ZoneRain: () => void;
@@ -151,6 +154,9 @@ export function ScenarioControlPanel({
   onSelectPreset,
   onApplyLiveConditions,
   onToggleAutoLive,
+  onRunModel,
+  effectiveMode,
+  running,
   onRefreshLive,
   onJumpLocation,
   onToggle4ZoneRain,
@@ -193,6 +199,13 @@ export function ScenarioControlPanel({
       <div className="panel-heading">
         <HeaderIcon aria-hidden="true" />
         <h2>{t.groups[activeGroup]}</h2>
+        {!autoLiveMode && activeGroup !== "layers" && (
+          <button type="button" disabled={running} onClick={onRunModel}
+            className="rounded bg-sky-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-sky-600 disabled:opacity-50">
+            {running ? (uiLang === "vi" ? "Đang chạy…" : "Running…") :
+              (uiLang === "vi" ? "Chạy " : "Run ") + (effectiveMode === "lsg_hybrid" ? "LSG-LightGBM" : "LightGBM")}
+          </button>
+        )}
         <button type="button" onClick={onClose} title={t.closeTitle} aria-label={t.closeAria} className="tool-btn">
           <X />
         </button>

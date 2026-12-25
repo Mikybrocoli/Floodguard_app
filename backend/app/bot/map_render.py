@@ -344,6 +344,16 @@ def _resample_smooth_depth(
     return h_img, valid_px, fp_img, bounds, metres_per_pixel
 
 
+@lru_cache(maxsize=1)
+def _permanent_water_30m_image() -> Optional[Image.Image]:
+    path = config.TILES_DIR / "permanent_water_30m.png"
+    try:
+        with Image.open(path) as img:
+            return img.convert("RGBA").copy()
+    except OSError:
+        return None
+
+
 def _resample_permanent_water_rgba(
     eng,
     lat: float,
@@ -351,17 +361,43 @@ def _resample_permanent_water_rgba(
     width_m: int,
     target_size: Tuple[int, int],
 ) -> np.ndarray:
-    """Resample permanent inland water mask (WC 80 + OSM river >= 50%, non-ocean) into steel-blue RGBA."""
+    """Resample permanent inland water cleanly from 30 m tile (or feathered 150 m fallback)."""
     wc80 = getattr(eng, "wc80_frac", None)
     osm_r = getattr(eng, "osm_river_frac", None)
     ocean = getattr(eng, "ocean_mask", None)
     target_w, target_h = target_size
     if wc80 is None or osm_r is None or ocean is None:
         return np.zeros((target_h, target_w, 4), dtype=np.uint8)
-    pw_mask = (((wc80 + osm_r) >= 0.5) & (~ocean)).astype(np.float32)
+
     metres_per_pixel = width_m / target_w
-    cells_per_pixel = metres_per_pixel / eng.dx
     x_utm, y_utm = eng._wgs_to_utm.transform(float(lon), float(lat))
+
+    pw_tile = _permanent_water_30m_image()
+    grid_h, grid_w = eng.active_fp.shape
+    if pw_tile is not None and pw_tile.size[0] >= grid_w * 2 and pw_tile.size[1] >= grid_h * 2:
+        tile_w, tile_h = pw_tile.size
+        px_per_m_x = tile_w / (grid_w * eng.dx)
+        px_per_m_y = tile_h / (grid_h * eng.dx)
+        col_pw = (x_utm - eng.mesh_xmin) * px_per_m_x
+        row_pw = (eng.mesh_ymax - y_utm) * px_per_m_y
+        step_x = metres_per_pixel * px_per_m_x
+        step_y = metres_per_pixel * px_per_m_y
+        affine_pw = (
+            step_x, 0.0, col_pw - target_w * step_x / 2.0,
+            0.0, step_y, row_pw - target_h * step_y / 2.0,
+        )
+        sampled = np.asarray(
+            pw_tile.transform(
+                (target_w, target_h), Image.Transform.AFFINE, affine_pw,
+                resample=Image.Resampling.BILINEAR, fillcolor=(15, 98, 168, 0),
+            ),
+            dtype=np.uint8,
+        ).copy()
+        sampled[..., 3] = np.clip(sampled[..., 3].astype(np.float32) * (185.0 / 215.0), 0.0, 185.0).astype(np.uint8)
+        return sampled
+
+    pw_mask = (((wc80 + osm_r) >= 0.5) & (~ocean)).astype(np.float32)
+    cells_per_pixel = metres_per_pixel / eng.dx
     col = (x_utm - eng.mesh_xmin) / eng.dx
     row = (eng.mesh_ymax - y_utm) / eng.dx
     left = col - target_w * cells_per_pixel / 2
@@ -374,9 +410,14 @@ def _resample_permanent_water_rgba(
         ),
         dtype=np.float32,
     )
+    feathered = np.clip((pw_img - 0.30) / 0.30, 0.0, 1.0)
+    feathered = feathered * feathered * (3.0 - 2.0 * feathered)
     rgba = np.zeros((target_h, target_w, 4), dtype=np.uint8)
-    hit = pw_img >= 0.45
-    rgba[hit] = [15, 98, 168, 185]
+    vis = feathered > 0.01
+    rgba[vis, 0] = 15
+    rgba[vis, 1] = 98
+    rgba[vis, 2] = 168
+    rgba[vis, 3] = np.clip(feathered[vis] * 185.0, 0.0, 185.0).astype(np.uint8)
     return rgba
 
 

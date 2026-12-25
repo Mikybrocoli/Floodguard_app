@@ -25,6 +25,7 @@ import type {
   StacSceneCandidate,
   SyncStatus,
   TelegramBotStatus,
+  ZaloBotStatus,
 } from "../types/flood";
 
 const DEFAULT_FETCH_TIMEOUT_MS = 25_000;
@@ -310,6 +311,10 @@ export function getOpsSummary(): Promise<OpsSummary> {
 
 export function getTelegramBotStatus(): Promise<TelegramBotStatus> {
   return fetchJson<TelegramBotStatus>("/api/ops/telegram/status");
+}
+
+export function getZaloBotStatus(): Promise<ZaloBotStatus> {
+  return fetchJson<ZaloBotStatus>("/api/ops/zalo/status");
 }
 
 export function getFieldSurveys(): Promise<{ items: FieldSurveyRecord[] }> {

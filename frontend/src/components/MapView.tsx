@@ -235,7 +235,7 @@ export function MapView({
         id: "permanent-water-layer",
         type: "raster",
         source: "permanent-water",
-        paint: { "raster-opacity": 0.82, "raster-resampling": "nearest" },
+        paint: { "raster-opacity": 0.82, "raster-resampling": "linear" },
       });
 
       map.addSource("admin-boundaries", { type: "geojson", data: { type: "FeatureCollection", features: [] } });

@@ -929,3 +929,8 @@ export interface TelegramBotStatus {
   total_broadcasts: number;
   last_broadcast: TelegramBroadcastLog | null;
 }
+
+export interface ZaloBotStatus extends TelegramBotStatus {
+  bot_id?: string | null;
+  bot_name?: string | null;
+}
