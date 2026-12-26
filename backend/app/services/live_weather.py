@@ -43,6 +43,9 @@ SUBZONES_8 = [
     {"id": "O_Loan", "name": "Ven biển Ô Loan", "zone_group": "downstream", "lat": 13.28670, "lon": 109.27097},
 ]
 _EXTRA_SUBZONES = [sz for sz in SUBZONES_8 if sz["id"] not in {s["id"] for s in STATIONS}]
+_ALL_WEATHER_POINTS = list(STATIONS) + list(_EXTRA_SUBZONES)
+_MET_NORWAY_URL = "https://api.met.no/weatherapi/locationforecast/2.0/compact"
+_MET_NORWAY_HEADERS = {"User-Agent": "BaHaFloodGuard/3.1 (https://mikyfloodguardapp.vercel.app)"}
 
 _CACHE_LOCK = asyncio.Lock()
 _CACHE_DATA: Optional[Dict[str, Any]] = None
@@ -227,6 +230,105 @@ def _extract_glofas_discharge(item: Optional[Dict[str, Any]], local_day: str) ->
     return None
 
 
+def _exc_reason(exc: Exception) -> str:
+    if isinstance(exc, httpx.HTTPStatusError) and exc.response is not None:
+        return f"HTTP {exc.response.status_code}"
+    return type(exc).__name__
+
+
+def _parse_met_norway_series(payload: Dict[str, Any], anchor: datetime) -> Dict[str, Any]:
+    series = ((payload.get("properties") or {}).get("timeseries")) or []
+    if not isinstance(series, list) or not series:
+        raise ValueError("Empty MET Norway timeseries")
+
+    tz_ict = timezone(timedelta(hours=7))
+    end_dt = anchor + timedelta(hours=24)
+    nearest_entry: Optional[Dict[str, Any]] = None
+    nearest_dist = 10**12
+    rain_next_24 = 0.0
+    wind_max_kmh = 0.0
+    hourly_24h: List[Dict[str, Any]] = []
+    matched_count = 0
+
+    for entry in series:
+        raw_time = entry.get("time")
+        if not raw_time:
+            continue
+        try:
+            dt = datetime.fromisoformat(str(raw_time).replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+        dist = abs((dt - anchor).total_seconds())
+        if dist < nearest_dist:
+            nearest_dist = dist
+            nearest_entry = entry
+
+        if anchor <= dt < end_dt:
+            matched_count += 1
+            data = entry.get("data") or {}
+            inst = (data.get("instant") or {}).get("details") or {}
+            w_ms = inst.get("wind_speed")
+            if w_ms is not None and math.isfinite(float(w_ms)):
+                wind_max_kmh = max(wind_max_kmh, float(w_ms) * 3.6)
+
+            n1 = (data.get("next_1_hours") or {}).get("details") or {}
+            n6 = (data.get("next_6_hours") or {}).get("details") or {}
+            p_raw = n1.get("precipitation_amount")
+            if p_raw is not None and math.isfinite(float(p_raw)):
+                p_val = float(p_raw)
+            elif n6.get("precipitation_amount") is not None and math.isfinite(float(n6["precipitation_amount"])):
+                p_val = float(n6["precipitation_amount"]) / 6.0
+            else:
+                p_val = 0.0
+            rain_next_24 += p_val
+            hourly_24h.append({
+                "time_ict": dt.astimezone(tz_ict).strftime("%H:%M"),
+                "rain_mm": round(p_val, 1),
+            })
+
+    if matched_count == 0 or nearest_entry is None:
+        raise ValueError("No MET Norway forecast points in next 24h")
+
+    n_data = nearest_entry.get("data") or {}
+    n_inst = (n_data.get("instant") or {}).get("details") or {}
+    n_n1 = (n_data.get("next_1_hours") or {}).get("details") or {}
+    temp_c = n_inst.get("air_temperature")
+    hum_pct = n_inst.get("relative_humidity")
+    cur_precip = n_n1.get("precipitation_amount")
+
+    return {
+        "rain_last_24h_mm": 0.0,
+        "rain_next_24h_mm": round(rain_next_24, 1),
+        "wind_max_kmh": round(wind_max_kmh, 1),
+        "temperature_c": round(float(temp_c), 1) if temp_c is not None and math.isfinite(float(temp_c)) else None,
+        "humidity_pct": round(float(hum_pct), 0) if hum_pct is not None and math.isfinite(float(hum_pct)) else None,
+        "current_precip_mm": (
+            round(float(cur_precip), 1)
+            if cur_precip is not None and math.isfinite(float(cur_precip))
+            else None
+        ),
+        "hourly_24h": hourly_24h,
+    }
+
+
+async def _fetch_met_norway_point(
+    client: httpx.AsyncClient, lat: float, lon: float, anchor: datetime
+) -> Optional[Dict[str, Any]]:
+    try:
+        resp = await client.get(
+            _MET_NORWAY_URL,
+            params={"lat": f"{lat:.4f}", "lon": f"{lon:.4f}"},
+            headers=_MET_NORWAY_HEADERS,
+            timeout=8.0,
+        )
+        resp.raise_for_status()
+        return _parse_met_norway_series(resp.json(), anchor)
+    except Exception:
+        return None
+
+
 async def _fetch_from_open_meteo() -> Dict[str, Any]:
     now = datetime.now(timezone.utc)
     anchor = now.replace(minute=0, second=0, microsecond=0)
@@ -250,11 +352,10 @@ async def _fetch_from_open_meteo() -> Dict[str, Any]:
         "&hourly=sea_level_height_msl"
         "&past_days=1&forecast_days=1&timeformat=unixtime&timezone=GMT"
     )
-
-    extra_weather_url = (
+    batch_weather_url = (
         "https://api.open-meteo.com/v1/forecast"
-        f"?latitude={','.join(str(s['lat']) for s in _EXTRA_SUBZONES)}"
-        f"&longitude={','.join(str(s['lon']) for s in _EXTRA_SUBZONES)}"
+        f"?latitude={','.join(str(s['lat']) for s in _ALL_WEATHER_POINTS)}"
+        f"&longitude={','.join(str(s['lon']) for s in _ALL_WEATHER_POINTS)}"
         "&hourly=precipitation,wind_speed_10m"
         "&past_days=2&forecast_days=2&timeformat=unixtime&timezone=GMT"
     )
@@ -275,50 +376,117 @@ async def _fetch_from_open_meteo() -> Dict[str, Any]:
         except Exception:
             return None
 
-    async def _safe_get_extra_subzones(client: httpx.AsyncClient) -> Optional[List[Dict[str, Any]]]:
-        try:
-            resp = await client.get(extra_weather_url)
-            resp.raise_for_status()
-            raw = resp.json()
-            return raw if isinstance(raw, list) else [raw]
-        except Exception:
-            return None
-
-    async with httpx.AsyncClient(timeout=6.0) as client:
+    async with httpx.AsyncClient(timeout=10.0) as client:
         async def fetch_station_weather(station: Dict[str, Any]) -> Dict[str, Any]:
             resp = await client.get(station_weather_url(station))
             resp.raise_for_status()
             return resp.json()
 
-        weather_results, f_json, marine_json, extra_subzone_json, evn_data = await asyncio.gather(
-            asyncio.gather(*(fetch_station_weather(st) for st in STATIONS), return_exceptions=True),
+        async def fetch_open_meteo_weather() -> tuple[Optional[List[Dict[str, Any]]], Optional[List[Dict[str, Any]]], Optional[Exception]]:
+            try:
+                resp = await client.get(batch_weather_url)
+                resp.raise_for_status()
+                raw = resp.json()
+                if isinstance(raw, list) and len(raw) == len(_ALL_WEATHER_POINTS):
+                    return raw[: len(STATIONS)], raw[len(STATIONS) :], None
+                # Compatibility path for legacy per-station mocks returning only extra subzones.
+                station_items = await asyncio.gather(*(fetch_station_weather(st) for st in STATIONS))
+                extra_items = raw if isinstance(raw, list) else [raw]
+                return list(station_items), extra_items, None
+            except Exception as exc:
+                return None, None, exc
+
+        (om_stations, extra_subzone_json, om_err), f_json, marine_json, evn_data = await asyncio.gather(
+            fetch_open_meteo_weather(),
             _safe_get_flood(client),
             _safe_get_marine(client),
-            _safe_get_extra_subzones(client),
             evn_scada.fetch_latest_evn_scada_safe(client),
         )
 
-    station_rows: List[Dict[str, Any]] = []
-    for st, item in zip(STATIONS, weather_results):
-        if isinstance(item, Exception):
-            raise item
-        hourly = item.get("hourly", {})
-        rain_past_24, rain_next_24, wind_max = _rain_windows(hourly, anchor)
-        station_rows.append({
-            "id": st["id"],
-            "name": st["name"],
-            "lat": st["lat"],
-            "lon": st["lon"],
-            "rain_last_24h_mm": round(rain_past_24, 1),
-            "rain_next_24h_mm": round(rain_next_24, 1),
-            "wind_max_kmh": round(wind_max, 1),
-            "hourly_24h": _rain_hourly_series(hourly, anchor),
-        })
+        f_list = f_json if isinstance(f_json, list) else ([f_json] if isinstance(f_json, dict) else [])
+        local_day = now.astimezone(timezone(timedelta(hours=7))).date().isoformat()
+        q_cs_raw = _extract_glofas_discharge(f_list[0], local_day) if len(f_list) >= 1 else None
+        q_th_raw = _extract_glofas_discharge(f_list[1], local_day) if len(f_list) >= 2 else None
 
-    f_list = f_json if isinstance(f_json, list) else ([f_json] if isinstance(f_json, dict) else [])
-    local_day = now.astimezone(timezone(timedelta(hours=7))).date().isoformat()
-    q_cs_raw = _extract_glofas_discharge(f_list[0], local_day) if len(f_list) >= 1 else None
-    q_th_raw = _extract_glofas_discharge(f_list[1], local_day) if len(f_list) >= 2 else None
+        station_rows: List[Dict[str, Any]] = []
+        extra_by_id: Dict[str, Dict[str, Any]] = {}
+        weather_source = "unavailable"
+
+        if om_stations is not None and om_err is None:
+            try:
+                for st, item in zip(STATIONS, om_stations):
+                    hourly = item.get("hourly", {})
+                    rain_past_24, rain_next_24, wind_max = _rain_windows(hourly, anchor)
+                    station_rows.append({
+                        "id": st["id"],
+                        "name": st["name"],
+                        "lat": st["lat"],
+                        "lon": st["lon"],
+                        "rain_last_24h_mm": round(rain_past_24, 1),
+                        "rain_next_24h_mm": round(rain_next_24, 1),
+                        "wind_max_kmh": round(wind_max, 1),
+                        "hourly_24h": _rain_hourly_series(hourly, anchor),
+                    })
+                if isinstance(extra_subzone_json, list) and len(extra_subzone_json) == len(_EXTRA_SUBZONES):
+                    for sz, item in zip(_EXTRA_SUBZONES, extra_subzone_json):
+                        try:
+                            p24, n24, _ = _rain_windows(item.get("hourly", {}), anchor)
+                            extra_by_id[sz["id"]] = {
+                                "rain_last_24h_mm": round(p24, 1),
+                                "rain_next_24h_mm": round(n24, 1),
+                                "hourly_24h": _rain_hourly_series(item.get("hourly", {}), anchor),
+                            }
+                        except Exception:
+                            pass
+                weather_source = "open_meteo"
+            except Exception as parse_exc:
+                om_err = parse_exc
+                station_rows = []
+                extra_by_id = {}
+
+        if not station_rows:
+            met_stations = await asyncio.gather(
+                *(_fetch_met_norway_point(client, st["lat"], st["lon"], anchor) for st in STATIONS)
+            )
+            if all(m is not None for m in met_stations):
+                for st, m in zip(STATIONS, met_stations):
+                    assert m is not None
+                    station_rows.append({
+                        "id": st["id"],
+                        "name": st["name"],
+                        "lat": st["lat"],
+                        "lon": st["lon"],
+                        "rain_last_24h_mm": m["rain_last_24h_mm"],
+                        "rain_next_24h_mm": m["rain_next_24h_mm"],
+                        "wind_max_kmh": m["wind_max_kmh"],
+                        "hourly_24h": m["hourly_24h"],
+                    })
+                met_extras = await asyncio.gather(
+                    *(_fetch_met_norway_point(client, sz["lat"], sz["lon"], anchor) for sz in _EXTRA_SUBZONES)
+                )
+                for sz, m in zip(_EXTRA_SUBZONES, met_extras):
+                    if m is not None:
+                        extra_by_id[sz["id"]] = {
+                            "rain_last_24h_mm": m["rain_last_24h_mm"],
+                            "rain_next_24h_mm": m["rain_next_24h_mm"],
+                            "hourly_24h": m["hourly_24h"],
+                        }
+                weather_source = "met_norway"
+            elif not evn_data.get("available") and q_cs_raw is None:
+                raise (om_err or ValueError("All live weather and discharge sources unavailable"))
+            else:
+                for st in STATIONS:
+                    station_rows.append({
+                        "id": st["id"],
+                        "name": st["name"],
+                        "lat": st["lat"],
+                        "lon": st["lon"],
+                        "rain_last_24h_mm": 0.0,
+                        "rain_next_24h_mm": 0.0,
+                        "wind_max_kmh": 0.0,
+                        "hourly_24h": [],
+                    })
+                weather_source = "unavailable"
 
     if evn_data.get("available"):
         try:
@@ -337,12 +505,14 @@ async def _fetch_from_open_meteo() -> Dict[str, Any]:
         discharge_source = "evn_scada"
         effective_q = float(evn_data["routed_confluence_m3s"])
         q_cs = q_cs_raw if q_cs_raw is not None else effective_q
-    else:
-        if q_cs_raw is None:
-            raise ValueError("Both EVN SCADA and GloFAS Cung Son unavailable")
+    elif q_cs_raw is not None:
         discharge_source = "glofas"
         q_cs = q_cs_raw
         effective_q = q_cs_raw
+    else:
+        discharge_source = "offline_fallback"
+        q_cs = 0.0
+        effective_q = 0.0
     q_th = q_th_raw if q_th_raw is not None else round(q_cs * 1.12, 1)
 
     hoa_thinh_rain_next = station_rows[2]["rain_next_24h_mm"]
@@ -378,19 +548,6 @@ async def _fetch_from_open_meteo() -> Dict[str, Any]:
             tide_source = "open_meteo_marine"
 
     station_by_id = {r["id"]: r for r in station_rows}
-    extra_by_id: Dict[str, Dict[str, Any]] = {}
-    if isinstance(extra_subzone_json, list) and len(extra_subzone_json) == len(_EXTRA_SUBZONES):
-        for sz, item in zip(_EXTRA_SUBZONES, extra_subzone_json):
-            try:
-                p24, n24, _ = _rain_windows(item.get("hourly", {}), anchor)
-                extra_by_id[sz["id"]] = {
-                    "rain_last_24h_mm": round(p24, 1),
-                    "rain_next_24h_mm": round(n24, 1),
-                    "hourly_24h": _rain_hourly_series(item.get("hourly", {}), anchor),
-                }
-            except Exception:
-                pass
-
     subzones_8: List[Dict[str, Any]] = []
     for sz in SUBZONES_8:
         src = station_by_id.get(sz["id"]) or extra_by_id.get(sz["id"])
@@ -410,6 +567,21 @@ async def _fetch_from_open_meteo() -> Dict[str, Any]:
     downstream_4 = [sub_next["Cung_Son"], sub_next["Tuy_Hoa"], sub_next["Hoa_Thinh"], sub_next["O_Loan"]]
     downstream_4_last = [sub_last["Cung_Son"], sub_last["Tuy_Hoa"], sub_last["Hoa_Thinh"], sub_last["O_Loan"]]
 
+    if weather_source == "met_norway":
+        wx_provider = "MET Norway (dự phòng)"
+        wx_note = "thời tiết từ MET Norway (dự phòng khi Open-Meteo bị giới hạn IP; mưa 24h qua giữ 0 mm)"
+    elif weather_source == "unavailable":
+        err_label = _exc_reason(om_err) if om_err is not None else "unavailable"
+        wx_provider = "chưa cập nhật mưa"
+        wx_note = f"thời tiết tạm gián đoạn ({err_label}; giữ mưa dự phòng 0 mm)"
+    else:
+        wx_provider = "Open-Meteo Forecast + Marine"
+        wx_note = (
+            "mực triều cập nhật từ Open-Meteo Marine (Tuy Hòa)."
+            if tide_source == "open_meteo_marine"
+            else "giữ triều tham chiếu 1,4 m."
+        )
+
     if discharge_source == "evn_scada":
         route_label = (
             "VPMC 4 đoạn"
@@ -420,24 +592,28 @@ async def _fetch_from_open_meteo() -> Dict[str, Any]:
             f"Lưu lượng xả đập thực tế từ EVN SCADA ({route_label} = "
             f"{effective_q:.1f} m³/s; {evn_data.get('sync_info') or 'vừa đồng bộ'})"
         )
-        provider = "EVN SCADA + Open-Meteo Forecast + Marine + GloFAS"
-    else:
+        provider = (
+            "EVN SCADA + Open-Meteo Forecast + Marine + GloFAS"
+            if weather_source == "open_meteo"
+            else f"EVN SCADA + {wx_provider}"
+        )
+    elif discharge_source == "glofas":
         q_note = "EVN SCADA tạm gián đoạn — đang dùng tạm lưu lượng sông mô phỏng ngày GloFAS"
-        provider = "Open-Meteo Forecast + Marine + GloFAS Hydrological API"
+        provider = (
+            "Open-Meteo Forecast + Marine + GloFAS Hydrological API"
+            if weather_source == "open_meteo"
+            else f"{wx_provider} + GloFAS Hydrological API"
+        )
+    else:
+        q_note = "EVN SCADA & GloFAS tạm gián đoạn — chưa có số đo xả đập"
+        provider = wx_provider
 
     return {
         "source_mode": "live_open_meteo",
         "fetched_at": datetime.now(timezone.utc).isoformat(),
         "valid_at": anchor.isoformat(),
         "is_stale": False,
-        "source_note": (
-            f"{q_note}; "
-            + (
-                "mực triều cập nhật từ Open-Meteo Marine (Tuy Hòa)."
-                if tide_source == "open_meteo_marine"
-                else "giữ triều tham chiếu 1,4 m."
-            )
-        ),
+        "source_note": f"{q_note}; {wx_note}",
         "provider": provider,
         "glofas_cung_son_m3s": round(q_cs, 1),
         "glofas_tuy_hoa_m3s": round(q_th, 1),
@@ -493,7 +669,7 @@ async def get_live_conditions(force_refresh: bool = False) -> Dict[str, Any]:
         try:
             data = await _fetch_from_open_meteo()
         except Exception as exc:
-            data = _build_offline_fallback(f"{type(exc).__name__}")
+            data = _build_offline_fallback(_exc_reason(exc))
         _CACHE_DATA = data
         _CACHE_TS = time.monotonic()
         return data
@@ -1037,7 +1213,7 @@ async def _attach_measured_rain(
         res["rain_measured_24h_mm"] = None
         res["rain_measured_source"] = "unavailable"
         res["rain_measured_station"] = None
-        if res.get("source_mode") == "live_open_meteo":
+        if res.get("source_mode") == "live_open_meteo" and "MET Norway" not in str(res.get("provider") or ""):
             res["source_note"] = (
                 f"Chưa kết nối trạm đo mưa thực tế tại {display_name} "
                 f"({lat:.4f}°N, {lon:.4f}°E); dự báo 24h tới, nhiệt độ & triều từ mô hình Open-Meteo."
@@ -1099,20 +1275,26 @@ async def get_live_weather_at(
             return None
 
     try:
-        async with httpx.AsyncClient(timeout=6.0) as client:
-            w_json, m_json, f_json = await asyncio.gather(
-                client.get(weather_url),
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            async def _safe_get_weather() -> tuple[Optional[Dict[str, Any]], Optional[Exception]]:
+                try:
+                    r = await client.get(weather_url)
+                    r.raise_for_status()
+                    return r.json(), None
+                except Exception as exc:
+                    return None, exc
+
+            (w_data, w_err), m_json, f_json = await asyncio.gather(
+                _safe_get_weather(),
                 _safe_get(client, marine_url),
                 _safe_get(client, flood_url),
             )
-            w_json.raise_for_status()
-            w_data = w_json.json()
 
-        rain_past_24, rain_next_24, wind_max = _rain_windows(w_data.get("hourly", {}), anchor)
-        cur = w_data.get("current") or {}
-        temp_c = cur.get("temperature_2m")
-        hum_pct = cur.get("relative_humidity_2m")
-        cur_rain = cur.get("precipitation")
+            met_data: Optional[Dict[str, Any]] = None
+            if w_data is None:
+                met_data = await _fetch_met_norway_point(client, lat, lon, anchor)
+                if met_data is None:
+                    raise (w_err or ValueError("Weather providers unavailable"))
 
         tide_msl_m: Optional[float] = None
         tide_level_m: Optional[float] = None
@@ -1146,26 +1328,57 @@ async def get_live_weather_at(
                 if val is not None and math.isfinite(float(val)):
                     q_glofas = round(float(val), 1)
 
-        payload: Dict[str, Any] = {
-            "location_name": display_name,
-            "lat": round(float(lat), 4),
-            "lon": round(float(lon), 4),
-            "in_baha_domain": in_domain,
-            "source_mode": "live_open_meteo",
-            "fetched_at": now.isoformat(),
-            "provider": "Open-Meteo Forecast + Marine + GloFAS (Theo tọa độ riêng)",
-            "temperature_c": round(float(temp_c), 1) if temp_c is not None else None,
-            "humidity_pct": round(float(hum_pct), 0) if hum_pct is not None else None,
-            "current_precip_mm": round(float(cur_rain), 1) if cur_rain is not None else None,
-            "rain_last_24h_mm": round(rain_past_24, 1),
-            "rain_next_24h_mm": round(rain_next_24, 1),
-            "wind_max_kmh": round(wind_max, 1),
-            "tide_msl_m": tide_msl_m,
-            "tide_level_m": tide_level_m,
-            "glofas_discharge_m3s": q_glofas,
-            "source_note": f"Dữ liệu thời tiết thực tế lấy riêng tại {display_name} ({lat:.4f}°N, {lon:.4f}°E).",
-        }
+        if w_data is not None:
+            rain_past_24, rain_next_24, wind_max = _rain_windows(w_data.get("hourly", {}), anchor)
+            cur = w_data.get("current") or {}
+            temp_c = cur.get("temperature_2m")
+            hum_pct = cur.get("relative_humidity_2m")
+            cur_rain = cur.get("precipitation")
+            payload: Dict[str, Any] = {
+                "location_name": display_name,
+                "lat": round(float(lat), 4),
+                "lon": round(float(lon), 4),
+                "in_baha_domain": in_domain,
+                "source_mode": "live_open_meteo",
+                "fetched_at": now.isoformat(),
+                "provider": "Open-Meteo Forecast + Marine + GloFAS (Theo tọa độ riêng)",
+                "temperature_c": round(float(temp_c), 1) if temp_c is not None else None,
+                "humidity_pct": round(float(hum_pct), 0) if hum_pct is not None else None,
+                "current_precip_mm": round(float(cur_rain), 1) if cur_rain is not None else None,
+                "rain_last_24h_mm": round(rain_past_24, 1),
+                "rain_next_24h_mm": round(rain_next_24, 1),
+                "wind_max_kmh": round(wind_max, 1),
+                "tide_msl_m": tide_msl_m,
+                "tide_level_m": tide_level_m,
+                "glofas_discharge_m3s": q_glofas,
+                "source_note": f"Dữ liệu thời tiết thực tế lấy riêng tại {display_name} ({lat:.4f}°N, {lon:.4f}°E).",
+            }
+        else:
+            assert met_data is not None
+            payload = {
+                "location_name": display_name,
+                "lat": round(float(lat), 4),
+                "lon": round(float(lon), 4),
+                "in_baha_domain": in_domain,
+                "source_mode": "live_open_meteo",
+                "fetched_at": now.isoformat(),
+                "provider": "MET Norway Forecast (Dự phòng Open-Meteo)",
+                "temperature_c": met_data["temperature_c"],
+                "humidity_pct": met_data["humidity_pct"],
+                "current_precip_mm": met_data["current_precip_mm"],
+                "rain_last_24h_mm": 0.0,
+                "rain_next_24h_mm": met_data["rain_next_24h_mm"],
+                "wind_max_kmh": met_data["wind_max_kmh"],
+                "tide_msl_m": tide_msl_m,
+                "tide_level_m": tide_level_m,
+                "glofas_discharge_m3s": q_glofas,
+                "source_note": (
+                    f"Open-Meteo tạm giới hạn ({_exc_reason(w_err) if w_err else 'N/A'}); "
+                    f"đang dùng dự báo MET Norway tại {display_name} ({lat:.4f}°N, {lon:.4f}°E); mưa 24h qua giữ 0 mm."
+                ),
+            }
     except Exception as exc:
+        reason = _exc_reason(exc)
         payload = {
             "location_name": display_name,
             "lat": round(float(lat), 4),
@@ -1173,7 +1386,7 @@ async def get_live_weather_at(
             "in_baha_domain": in_domain,
             "source_mode": "offline_fallback",
             "fetched_at": now.isoformat(),
-            "provider": f"Local Fallback ({type(exc).__name__})",
+            "provider": f"Local Fallback ({reason})",
             "temperature_c": None,
             "humidity_pct": None,
             "current_precip_mm": None,
@@ -1183,7 +1396,7 @@ async def get_live_weather_at(
             "tide_msl_m": None,
             "tide_level_m": None,
             "glofas_discharge_m3s": None,
-            "source_note": f"Không thể kết nối Open-Meteo tại {display_name}; giữ giá trị dự phòng 0 mm.",
+            "source_note": f"Không thể kết nối Open-Meteo/MET Norway tại {display_name} ({reason}); giữ giá trị dự phòng 0 mm.",
         }
 
     async with _POINT_WEATHER_LOCK:

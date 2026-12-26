@@ -240,12 +240,14 @@ async def fetch_latest_evn_scada_safe(client: Optional[httpx.AsyncClient] = None
         return _empty_result("disabled")
     try:
         if client is not None:
-            resp = await client.get(LATEST_URL, headers=HEADERS, timeout=6.0)
+            resp = await client.get(LATEST_URL, headers=HEADERS, timeout=12.0)
             resp.raise_for_status()
             return parse_evn_scada_html(resp.text)
-        async with httpx.AsyncClient(timeout=6.0) as local_client:
+        async with httpx.AsyncClient(timeout=12.0) as local_client:
             resp = await local_client.get(LATEST_URL, headers=HEADERS)
             resp.raise_for_status()
             return parse_evn_scada_html(resp.text)
     except Exception as exc:
+        if isinstance(exc, httpx.HTTPStatusError) and exc.response is not None:
+            return _empty_result(f"HTTP {exc.response.status_code}")
         return _empty_result(type(exc).__name__)

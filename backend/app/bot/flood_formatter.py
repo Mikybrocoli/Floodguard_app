@@ -349,6 +349,8 @@ async def inspect_location_two_tier(
     kb_rows = _build_location_actions_rows(lat, lon, location_name)
 
     if not is_live:
+        evn = live.get("evn_scada") or {}
+        has_evn = bool(evn.get("available")) and live.get("effective_discharge_m3s") is not None
         rain_next = float(pt_wx["rain_next_24h_mm"])
         rain_warn = (
             f"\n⚠️ <b>Cảnh báo mưa lớn:</b> Dự báo vượt ngưỡng {fmt_vi(config.TELEGRAM_EARLY_RAIN_MM, 0)} mm/24h!"
@@ -365,10 +367,32 @@ async def inspect_location_two_tier(
         lines = [
             f"⏳ <b>THEO DÕI NỀN — {esc_name}</b>",
             "<i>Hiện chưa có Công điện xả đập chính thức từ Thủy điện Sông Ba Hạ.</i>",
+        ]
+        if has_evn:
+            sbh = evn.get("sbh") or {}
+            sh = evn.get("song_hinh") or {}
+            eff_q = float(live["effective_discharge_m3s"])
+            sbh_qx = float(sbh.get("sum_qx_m3s") or 0.0)
+            sh_qx = float(sh.get("sum_qx_m3s") or 0.0)
+            sbh_qve = sbh.get("qve_m3s")
+            sh_qve = sh.get("qve_m3s")
+            route_lbl = "VPMC 4 đoạn" if evn.get("routing_method") == "vpmc_4reach" else "0,96×"
+            sync_note = f" ({html.escape(str(evn['sync_info']))})" if evn.get("sync_info") else ""
+            scada_line = (
+                f"📡 <b>EVN SCADA trực tuyến:</b> Hợp lưu <b>{fmt_vi(eff_q, 1)} m³/s</b> ({route_lbl}) "
+                f"• SBH xả <b>{fmt_vi(sbh_qx, 1)}</b>, Sông Hinh xả <b>{fmt_vi(sh_qx, 1)} m³/s</b>{sync_note}"
+            )
+            if sbh_qve is not None or sh_qve is not None:
+                scada_line += (
+                    f" • Lưu lượng về hồ: SBH {fmt_vi(float(sbh_qve or 0.0), 1)}, "
+                    f"SH {fmt_vi(float(sh_qve or 0.0), 1)} m³/s"
+                )
+            lines.append(scada_line)
+        lines.extend([
             "",
             flood_status_line,
             f"Vị trí: {html.escape(side_text)}",
-        ]
+        ])
         if not is_dry_now:
             lines.extend([
                 f"🌊 Độ sâu ngập ước tính hiện tại: <b>{fmt_vi(p_nom.flood_depth_m, 2)} m → {fmt_vi(p_worst.flood_depth_m, 2)} m</b>",
@@ -380,7 +404,7 @@ async def inspect_location_two_tier(
             f"🌧️ Dự báo mưa 24h tới: <b>{fmt_vi(rain_next, 1)} mm</b>{rain_warn}",
             f"🌧️ Mưa 24h qua: <b>{fmt_vi(pt_wx['rain_last_24h_mm'], 1)} mm</b> • Gió tối đa: <b>{fmt_vi(pt_wx['wind_max_kmh'], 1)} km/h</b>",
         ])
-        if glofas_q is not None:
+        if not has_evn and glofas_q is not None:
             lines.append(
                 f"🌊 Lưu lượng sông mô phỏng GloFAS: <b>{fmt_vi(float(glofas_q), 0)} m³/s</b> "
                 "<i>(mô phỏng ngày, chưa phải số đo xả đập)</i>"
@@ -630,10 +654,17 @@ async def build_basin_overview_reply() -> Dict[str, Any]:
             f"(còn hiệu lực {active_tel['remaining_minutes']} phút)"
         )
     elif (live.get("evn_scada") or {}).get("available") and live.get("effective_discharge_m3s") is not None:
+        evn = live.get("evn_scada") or {}
+        route_lbl = (
+            "VPMC 4 đoạn"
+            if evn.get("routing_method") == "vpmc_4reach"
+            else "0,96 × [SBH + Sông Hinh]"
+        )
+        sync_note = f" ({html.escape(str(evn['sync_info']))})" if evn.get("sync_info") else ""
         mode_line = (
             f"📡 <b>LIVE TỰ ĐỘNG (EVN SCADA)</b> — Hợp lưu định tuyến: "
             f"<b>{fmt_vi(float(live['effective_discharge_m3s']), 1)} m³/s</b> "
-            f"(0,96 × [SBH + Sông Hinh])"
+            f"({route_lbl}){sync_note}"
         )
     else:
         mode_line = (

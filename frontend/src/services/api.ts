@@ -1,3 +1,4 @@
+import { enrichLiveConditionsFromBrowser, enrichPointWeatherFromBrowser } from "./browserWeatherFallback";
 import type {
   CrossSectionResponse,
   DailyHistoryResponse,
@@ -226,8 +227,9 @@ export function inspectPoint(
   });
 }
 
-export function getLiveConditions(forceRefresh = false): Promise<LiveConditionsResponse> {
-  return fetchJson<LiveConditionsResponse>(`/api/live-conditions?force_refresh=${forceRefresh}`);
+export async function getLiveConditions(forceRefresh = false): Promise<LiveConditionsResponse> {
+  const res = await fetchJson<LiveConditionsResponse>(`/api/live-conditions?force_refresh=${forceRefresh}`);
+  return enrichLiveConditionsFromBrowser(res);
 }
 
 export function getDailyHistory(
@@ -242,8 +244,11 @@ export function getDailyHistory(
   return fetchJson<DailyHistoryResponse>(`/api/daily-history${suffix}`, { signal });
 }
 
-export function getPublicLiveStatus(forceRefresh = false): Promise<PublicLiveStatusResponse> {
-  return fetchJson<PublicLiveStatusResponse>(`/api/public/live-status?force_refresh=${forceRefresh}`);
+export async function getPublicLiveStatus(forceRefresh = false): Promise<PublicLiveStatusResponse> {
+  const res = await fetchJson<PublicLiveStatusResponse>(`/api/public/live-status?force_refresh=${forceRefresh}`);
+  if (!res.live_conditions) return res;
+  const enriched = await enrichLiveConditionsFromBrowser(res.live_conditions);
+  return enriched === res.live_conditions ? res : { ...res, live_conditions: enriched };
 }
 
 export function getDamTelemetry(limit = 20): Promise<{ active: DamTelemetryRecord | null; items: DamTelemetryRecord[] }> {
@@ -465,7 +470,7 @@ export function verifyExpertPassword(password: string): Promise<{ authorized: bo
   });
 }
 
-export function getLiveWeatherAt(
+export async function getLiveWeatherAt(
   lat: number,
   lon: number,
   name = "",
@@ -473,7 +478,8 @@ export function getLiveWeatherAt(
 ): Promise<PointLiveWeather> {
   const q = new URLSearchParams({ lat: String(lat), lon: String(lon) });
   if (name) q.set("name", name);
-  return fetchJson<PointLiveWeather>(`/api/live-weather-at?${q.toString()}`, { signal });
+  const res = await fetchJson<PointLiveWeather>(`/api/live-weather-at?${q.toString()}`, { signal });
+  return enrichPointWeatherFromBrowser(res, signal);
 }
 
 export function searchLocationsNlp(
