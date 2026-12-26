@@ -166,7 +166,7 @@ def _colorize_duration(dur_grid: np.ndarray) -> str:
     h, w = dur_grid.shape
     rgba = np.zeros((h, w, 4), dtype=np.uint8)
     wet = dur_grid >= 0.25
-    t = np.clip((dur_grid - 0.25) / 7.5, 0.0, 1.0)
+    t = np.clip((dur_grid - 0.25) / 11.5, 0.0, 1.0)
     rgba[wet, 0] = (250 - 97 * t[wet]).astype(np.uint8)
     rgba[wet, 1] = (204 - 177 * t[wet]).astype(np.uint8)
     rgba[wet, 2] = (21 + 6 * t[wet]).astype(np.uint8)
@@ -311,8 +311,23 @@ class SurrogateEngine:
             "Quốc lộ 1A (Hành lang Bắc – Nam)": self.active_fp & (self.ql1a_mask == 1),
         }
 
-        self.depth_model = joblib.load(WEIGHTS_DIR / "webapp_depth_3state_lgbm.pkl")["model"]
-        self.dur_model = joblib.load(WEIGHTS_DIR / "webapp_duration_3state_lgbm.pkl")["model"]
+        depth_bundle = joblib.load(WEIGHTS_DIR / "webapp_depth_3state_lgbm.pkl")
+        dur_bundle = joblib.load(WEIGHTS_DIR / "webapp_duration_3state_lgbm.pkl")
+        self.depth_model = depth_bundle["model"]
+        self.dur_model = dur_bundle["model"]
+        self.depth_schema = str(depth_bundle.get("schema", "pure_legacy_8h"))
+        self.dur_schema = str(dur_bundle.get("schema", "pure_legacy_8h"))
+        self.low_flow_power = int(depth_bundle.get("low_flow_power", 2))
+        for _tag, _mdl, _schema in (
+            ("depth", self.depth_model, self.depth_schema),
+            ("dur", self.dur_model, self.dur_schema),
+        ):
+            if _schema == "pure_geom_12h":
+                if self.static_feats_v3 is None or len(self.barrier_geom_by_state) != 3:
+                    raise RuntimeError(f"Model '{_tag}' uses pure_geom_12h but webapp_grid_150m.npz lacks static_feats_v3 or 3 barrier_geom states")
+                _nf = getattr(_mdl, "n_features_in_", 25)
+                if _nf != 25:
+                    raise RuntimeError(f"Model '{_tag}' pure_geom_12h expected 25 features, got {_nf}")
 
         lsg_d_path = WEIGHTS_DIR / "webapp_lsg_depth_lgbm.pkl"
         lsg_t_path = WEIGHTS_DIR / "webapp_lsg_duration_lgbm.pkl"
@@ -340,6 +355,8 @@ class SurrogateEngine:
         self.lsg_version = "lsg_v3_carved_300m_12h" if self.lsg_v3_available else "lsg_v1_600m_8h"
 
         self.research_metrics = json.loads((SPATIAL_DIR / "research_metrics.json").read_text(encoding="utf-8"))
+        _v3_cpu_ms = self.research_metrics.get("lsg_v3_benchmark", {}).get("metadata", {}).get("cpu_mean_fine_150m_ms")
+        self.physics_mean_ms = float(_v3_cpu_ms) if isinstance(_v3_cpu_ms, (int, float)) and _v3_cpu_ms > 0 else PHYSICS_MEAN_MS
         self.retrofit_designs: Dict[str, List[float]] = {}
         pareto_all = self.research_metrics.get("five_gaps_physics_surrogate", {}).get(
             "gap_E_pareto_retrofitting_Q16100", {}
@@ -364,9 +381,23 @@ class SurrogateEngine:
         self._cache_lock = threading.Lock()
         self._state_cache: OrderedDict[tuple, Tuple[np.ndarray, np.ndarray, float]] = OrderedDict()
 
-        # Warm up LightGBM thread pool once at startup
-        _ = self.depth_model.predict(_build_pure_features(self.static_feats[:32], 5000.0, 200.0, 1.6, 2))
-        _ = self.dur_model.predict(_build_pure_features(self.static_feats[:32], 5000.0, 200.0, 1.6, 2))
+        # Warm up LightGBM thread pool once at startup (per-model feature schema)
+        _wd = (
+            self._build_pure_geom_12h_features(5000.0, 200.0, 1.6, "S2", row_slice=slice(0, 32))
+            if self.depth_schema == "pure_geom_12h"
+            else _build_pure_features(self.static_feats[:32], 5000.0, 200.0, 1.6, 2)
+        )
+        _wt = (
+            _wd
+            if self.dur_schema == self.depth_schema
+            else (
+                self._build_pure_geom_12h_features(5000.0, 200.0, 1.6, "S2", row_slice=slice(0, 32))
+                if self.dur_schema == "pure_geom_12h"
+                else _build_pure_features(self.static_feats[:32], 5000.0, 200.0, 1.6, 2)
+            )
+        )
+        _ = self.depth_model.predict(_wd)
+        _ = self.dur_model.predict(_wt)
         if self.lsg_v3_available and self.lsg_v3_depth_model is not None and self.static_feats_v3 is not None:
             w_dyn = np.broadcast_to(np.array([200.0, 1.6, 0.72], dtype=np.float32), (32, 3))
             w_bg = self.barrier_geom_by_state["S2"][:32]
@@ -376,6 +407,21 @@ class SurrogateEngine:
             _ = self.lsg_depth_model.predict(
                 _build_lsg_features(self.static_feats[:32], 5000.0, 200.0, 1.6, 2, np.zeros(32, dtype=np.float32))
             )
+
+    def _build_pure_geom_12h_features(
+        self,
+        q: float,
+        r: float,
+        tide: float,
+        state: str,
+        row_slice: Optional[slice] = None,
+        cr: float = 0.72,
+    ) -> np.ndarray:
+        assert self.static_feats_v3 is not None
+        sf = self.static_feats_v3[row_slice] if row_slice is not None else self.static_feats_v3
+        bg = self.barrier_geom_by_state[state][row_slice] if row_slice is not None else self.barrier_geom_by_state[state]
+        dyn = np.broadcast_to(np.array([q, r, tide, cr], dtype=np.float32), (sf.shape[0], 4))
+        return np.hstack([dyn, sf, bg]).astype(np.float32)
 
     def _resolve_engineering_params(
         self,
@@ -550,18 +596,34 @@ class SurrogateEngine:
                 h_v = np.zeros(self.static_feats.shape[0], dtype=np.float32)
                 d_v = np.zeros(self.static_feats.shape[0], dtype=np.float32)
                 inf_ms = (time.perf_counter() - t0) * 1000.0
-            elif q < 1000.0 and r < 50.0:
-                X = _build_pure_features(self.static_feats, q, r, tide, state_id)
-                scale = float(np.clip(max(q / 1000.0, r / 50.0), 0.0, 1.0) ** 2)
-                h_v = (np.clip(self.depth_model.predict(X), 0.0, None) * scale).astype(np.float32)
-                inf_ms = (time.perf_counter() - t0) * 1000.0
-                d_raw = np.clip(self.dur_model.predict(X), 0.0, 12.0) * scale
-                d_v = np.where(h_v < 0.05, 0.0, d_raw).astype(np.float32)
             else:
-                X = _build_pure_features(self.static_feats, q, r, tide, state_id)
-                h_v = np.clip(self.depth_model.predict(X), 0.0, None).astype(np.float32)
-                inf_ms = (time.perf_counter() - t0) * 1000.0
-                d_v = np.clip(self.dur_model.predict(X), 0.0, 12.0).astype(np.float32)
+                depth_schema = getattr(self, "depth_schema", "pure_legacy_8h")
+                dur_schema = getattr(self, "dur_schema", "pure_legacy_8h")
+                low_pow = int(getattr(self, "low_flow_power", 2))
+                X_d = (
+                    self._build_pure_geom_12h_features(q, r, tide, state)
+                    if depth_schema == "pure_geom_12h"
+                    else _build_pure_features(self.static_feats, q, r, tide, state_id)
+                )
+                X_t = (
+                    X_d
+                    if dur_schema == depth_schema
+                    else (
+                        self._build_pure_geom_12h_features(q, r, tide, state)
+                        if dur_schema == "pure_geom_12h"
+                        else _build_pure_features(self.static_feats, q, r, tide, state_id)
+                    )
+                )
+                if q < 1000.0 and r < 50.0:
+                    scale = float(np.clip(max(q / 1000.0, r / 50.0), 0.0, 1.0) ** low_pow)
+                    h_v = (np.clip(self.depth_model.predict(X_d), 0.0, None) * scale).astype(np.float32)
+                    inf_ms = (time.perf_counter() - t0) * 1000.0
+                    d_raw = np.clip(self.dur_model.predict(X_t), 0.0, 12.0) * scale
+                    d_v = np.where(h_v < 0.05, 0.0, d_raw).astype(np.float32)
+                else:
+                    h_v = np.clip(self.depth_model.predict(X_d), 0.0, None).astype(np.float32)
+                    inf_ms = (time.perf_counter() - t0) * 1000.0
+                    d_v = np.clip(self.dur_model.predict(X_t), 0.0, 12.0).astype(np.float32)
 
         entry = (h_v, d_v, inf_ms)
         with self._cache_lock:
@@ -838,9 +900,10 @@ class SurrogateEngine:
             if req.downstream_rain_4zones_mm is not None and len(req.downstream_rain_4zones_mm) == 4
             else "uniform"
         )
+        phys_ms = float(getattr(self, "physics_mean_ms", PHYSICS_MEAN_MS))
         return PredictFloodResponse(
             inference_time_ms=round(inf_ms, 2),
-            speedup_vs_physics=round(PHYSICS_MEAN_MS / max(inf_ms, 1.0), 1),
+            speedup_vs_physics=round(phys_ms / max(inf_ms, 1.0), 1),
             engine_mode_used=mode_used,
             effective_culvert_alpha=eff_alpha,
             active_retrofit_design=active_design,
@@ -865,7 +928,11 @@ class SurrogateEngine:
             southern_west_strip_p95_delta_H_m=sws_p95,
             d8_connected_p95_delta_H_m=d8_p95,
             hoa_thinh_commune_p95_delta_H_m=ht_comm_p95,
-            lsg_version=self.lsg_version if mode_used == "lsg_hybrid" else "fast_lgbm_8h",
+            lsg_version=(
+                self.lsg_version
+                if mode_used == "lsg_hybrid"
+                else ("fast_lgbm_12h" if getattr(self, "depth_schema", "pure_legacy_8h") == "pure_geom_12h" else "fast_lgbm_8h")
+            ),
             stagnation_p95_hours=round(float(np.percentile(d_act[w_wet], 95)), 2) if w_wet.any() else 0.0,
             extra_stagnation_p95_hours=round(float(np.percentile(dt_w, 95)), 2) if len(dt_w) else 0.0,
             lateral_thrust_p95_kn_m=round(thrust_p95, 2),

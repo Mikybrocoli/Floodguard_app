@@ -32,7 +32,7 @@ from app.bot.flood_formatter import (
 )
 from app.bot.gemini_fallback import ask_gemini_fallback
 from app.core import config
-from app.services import live_weather, ops_db
+from app.services import live_weather, ops_db, photo_storage
 
 logger = logging.getLogger(__name__)
 
@@ -1234,10 +1234,7 @@ class TelegramBotService:
             payload = dict(draft["payload"])
             img_bytes = draft.get("image_bytes")
             if isinstance(img_bytes, (bytes, bytearray)) and len(img_bytes) > 0:
-                config.INCIDENT_PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
-                fname = f"{secrets.token_hex(12)}.jpg"
-                (config.INCIDENT_PHOTOS_DIR / fname).write_bytes(bytes(img_bytes))
-                payload["photo_url"] = f"/api/ops/incidents/photos/{fname}"
+                payload["photo_url"] = await photo_storage.save_incident_photo(bytes(img_bytes), ext="jpg")
             saved = ops_db.create_incident(payload)
             await self._send_message(cid, format_report_submitted_reply(saved))
             return

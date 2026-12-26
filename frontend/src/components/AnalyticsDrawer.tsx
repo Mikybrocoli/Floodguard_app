@@ -657,9 +657,9 @@ function ForecastEnvelopeView({
             <table className="w-full text-left">
               <thead className="border-b border-[var(--line)] text-[var(--muted)]">
                 <tr>
-                  <th className="py-0.5">Vùng</th>
-                  <th className="text-right">24h qua</th>
-                  <th className="text-right">24h tới</th>
+                  <th className="py-0.5">{uiLang === "vi" ? "Vùng" : "Subzone"}</th>
+                  <th className="text-right">{uiLang === "vi" ? "24h qua" : "Past 24h"}</th>
+                  <th className="text-right">{uiLang === "vi" ? "24h tới" : "Next 24h"}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--line)]">
@@ -667,7 +667,9 @@ function ForecastEnvelopeView({
                   <tr key={sz.id}>
                     <td className="py-0.5">
                       {sz.name}{" "}
-                      <span className="text-[10px] text-[var(--muted)]">({sz.zone_group === "upstream" ? "TN" : "HD"})</span>
+                      <span className="text-[10px] text-[var(--muted)]">
+                        ({sz.zone_group === "upstream" ? (uiLang === "vi" ? "TN" : "US") : (uiLang === "vi" ? "HD" : "DS")})
+                      </span>
                     </td>
                     <td className="text-right font-mono tabular-nums">{sz.rain_last_24h_mm.toFixed(1)}</td>
                     <td className="text-right font-mono tabular-nums">{sz.rain_next_24h_mm.toFixed(1)}</td>
@@ -727,10 +729,10 @@ function ParetoDesignTable({
               <tr>
                 <th className="py-1 pr-1.5 font-medium">{t.paretoColDesign}</th>
                 <th className="py-1 pr-1.5 text-right font-medium">+m</th>
-                <th className="py-1 pr-1.5 text-right font-medium">Tây 5km</th>
-                <th className="py-1 pr-1.5 text-right font-medium">Dải Nam</th>
-                <th className="py-1 pr-1.5 text-right font-medium">D8 Tây</th>
-                <th className="py-1 pr-1.5 text-right font-medium">Xã HT</th>
+                <th className="py-1 pr-1.5 text-right font-medium">{uiLang === "vi" ? "Tây 5km" : "West 5km"}</th>
+                <th className="py-1 pr-1.5 text-right font-medium">{uiLang === "vi" ? "Dải Nam" : "South Strip"}</th>
+                <th className="py-1 pr-1.5 text-right font-medium">{uiLang === "vi" ? "D8 Tây" : "D8 West"}</th>
+                <th className="py-1 pr-1.5 text-right font-medium">{uiLang === "vi" ? "Xã HT" : "HT Comm."}</th>
                 <th className="py-1 text-right font-medium">{t.paretoColAction}</th>
               </tr>
             </thead>
@@ -752,7 +754,9 @@ function ParetoDesignTable({
                         <span className="ml-1 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">· ~2×</span>
                       )}
                       {p.design === "P-04" && (
-                        <span className="ml-1 text-[10px] font-semibold text-sky-700 dark:text-sky-300">· Nam</span>
+                        <span className="ml-1 text-[10px] font-semibold text-sky-700 dark:text-sky-300">
+                          {uiLang === "vi" ? "· Nam" : "· South"}
+                        </span>
                       )}
                     </td>
                     <td className="py-1 pr-1.5 text-right font-mono tabular-nums text-[var(--muted)]">
@@ -832,7 +836,7 @@ function ParetoDesignTable({
                     <span className="font-mono">{p.design_id}</span>
                     {p.design_id === "P-03" ? (
                       <span className="ml-1.5 text-xs font-normal text-sky-700 dark:text-sky-300">
-                        · Hòa Thịnh
+                        {uiLang === "vi" ? "· Dải Tây Nam" : "· South Strip"}
                       </span>
                     ) : isPareto ? (
                       <span className="ml-1.5 text-xs font-normal text-zinc-500 dark:text-[#a5afbc]">
@@ -894,7 +898,7 @@ function ShapAndDidView({
 
   const rtcDid = metadata.corrected_rtc_audit?.did_valid ?? [];
   const sep = metadata.ct01_separation_audit;
-  const olsM2 = sep?.linear_redundancy_ols?.m2_terrain_plus_pre_infra;
+  const olsM2 = sep?.linear_redundancy_ols?.m2_terrain_plus_pre_infra_12;
   const m3MinusM2 = sep?.within_2025_contrasts?.M3_minus_M2;
   const physZ = sep?.physics_2d_3zone_all_fp;
 
@@ -936,11 +940,21 @@ function ShapAndDidView({
         </div>
         {sep && (
           <div className="mt-2.5 rounded border border-amber-300/70 bg-amber-50/70 p-2 text-[11px] text-amber-950 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
-            <b>Kiểm toán tách biệt CT.01 vs QL.1A (Bài 1):</b>{" "}
-            {olsM2 ? `R²=${(olsM2.r2_linear * 100).toFixed(1)}% (VIF=${olsM2.vif.toFixed(2)}) trùng địa hình/hạ tầng cũ; ` : ""}
-            {m3MinusM2?.delta_auc ? `trong năm 2025 ΔAUC=+${m3MinusM2.delta_auc.point.toFixed(4)} (p=${m3MinusM2.delta_auc.p_value.toFixed(3)}). ` : ""}
+            <b>{uiLang === "vi" ? "Kiểm toán tách biệt CT.01 vs QL.1A (Bài 1):" : "CT.01 vs QL.1A Separability Audit (Paper 1):"}</b>{" "}
+            {olsM2
+              ? uiLang === "vi"
+                ? `R²=${(olsM2.r2_linear * 100).toFixed(1)}% (VIF=${olsM2.vif.toFixed(2)}) trùng địa hình/hạ tầng cũ; `
+                : `R²=${(olsM2.r2_linear * 100).toFixed(1)}% (VIF=${olsM2.vif.toFixed(2)}) collinear with terrain/pre-infra; `
+              : ""}
+            {m3MinusM2?.delta_auc
+              ? uiLang === "vi"
+                ? `trong năm 2025 ΔAUC=+${m3MinusM2.delta_auc.point.toFixed(4)} (p=${m3MinusM2.delta_auc.p_value.toFixed(3)}). `
+                : `within 2025 ΔAUC=+${m3MinusM2.delta_auc.point.toFixed(4)} (p=${m3MinusM2.delta_auc.p_value.toFixed(3)}). `
+              : ""}
             {physZ?.Zone_M?.ql1a_S1_minus_S0_12h && physZ?.Zone_W?.ct01_S2_minus_S1_12h
-              ? `Vật lý 2D 12h: Zone M QL.1A p95=+${physZ.Zone_M.ql1a_S1_minus_S0_12h.p95_dh_m?.toFixed(3)} m · Zone W CT.01 p95=+${physZ.Zone_W.ct01_S2_minus_S1_12h.p95_dh_m?.toFixed(3)} m.`
+              ? uiLang === "vi"
+                ? `Vật lý 2D 12h: Zone M QL.1A p95=+${physZ.Zone_M.ql1a_S1_minus_S0_12h.p95_dh_m?.toFixed(3)} m · Zone W CT.01 p95=+${physZ.Zone_W.ct01_S2_minus_S1_12h.p95_dh_m?.toFixed(3)} m.`
+                : `2D Physics 12h: Zone M QL.1A p95=+${physZ.Zone_M.ql1a_S1_minus_S0_12h.p95_dh_m?.toFixed(3)} m · Zone W CT.01 p95=+${physZ.Zone_W.ct01_S2_minus_S1_12h.p95_dh_m?.toFixed(3)} m.`
               : ""}
           </div>
         )}
@@ -949,7 +963,9 @@ function ShapAndDidView({
       <div className="rounded border border-slate-200 bg-slate-50/70 p-2.5 dark:border-[#1E293B] dark:bg-[#070D19]/70">
         <div className="mb-2 flex items-center justify-between text-xs">
           <span className="font-semibold text-slate-800 dark:text-slate-200">
-            {rtcDid.length > 0 ? "Kiểm toán DiD RTC (có giả dược 2021−2020)" : t.didTitle}
+            {rtcDid.length > 0
+              ? uiLang === "vi" ? "Kiểm toán DiD RTC (có giả dược 2021−2020)" : "RTC DiD Audit (incl. 2021−2020 Placebo)"
+              : t.didTitle}
           </span>
           <span className="font-mono text-xs font-semibold text-emerald-700 dark:text-emerald-300">
             CT.01: +{(metadata.corrected_rtc_audit?.dry_season?.net_db ?? metadata.ct01_radar_construction.net_embankment_backscatter_shift_db).toFixed(2)} dB
@@ -960,9 +976,9 @@ function ShapAndDidView({
             <thead className="border-b border-slate-200 text-slate-500 dark:border-[#1E293B] dark:text-slate-400">
               <tr>
                 <th className="py-1">{t.didColBand}</th>
-                <th className="text-right">Giả dược 21−20</th>
+                <th className="text-right">{uiLang === "vi" ? "Giả dược 21−20" : "Placebo 21−20"}</th>
                 <th className="text-right">2025 vs 2021</th>
-                <th className="text-right">2025 vs 5 trận</th>
+                <th className="text-right">{uiLang === "vi" ? "2025 vs 5 trận" : "2025 vs 5 events"}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200/80 dark:divide-[#1E293B]/70">
@@ -1109,13 +1125,15 @@ function ValidationAndGapsView({
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
       <div className="rounded border border-slate-200 bg-slate-50/70 p-2.5 dark:border-[#1E293B] dark:bg-[#070D19]/70">
         <div className="mb-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
-          {lsgV3?.regime_a_unseen36_12h ? "LSG-v3 (300 m nạo vét, 12h) — Regime A–D" : t.valBenchTitle}
+          {lsgV3?.regime_a_unseen36_12h
+            ? uiLang === "vi" ? "LSG-v3 (300 m nạo vét, 12h) — Regime A–D" : "LSG-v3 (carved 300 m, 12h) — Regimes A–D"
+            : t.valBenchTitle}
         </div>
         {lsgV3?.regime_d_strict_zero_s2_ood_12h ? (
           <table className="w-full text-left text-xs">
             <thead className="border-b border-slate-200 text-slate-500 dark:border-[#1E293B] dark:text-slate-400">
               <tr>
-                <th className="py-1">Chế độ / Mô hình</th>
+                <th className="py-1">{uiLang === "vi" ? "Chế độ / Mô hình" : "Regime / Model"}</th>
                 <th className="text-right">NSE</th>
                 <th className="text-right">CSI</th>
                 <th className="text-right">ΔH%</th>
@@ -1169,33 +1187,37 @@ function ValidationAndGapsView({
         )}
         {lsgV3?.metadata?.coarse_grid_ablation_nov2025 && (
           <div className="mt-2 rounded border border-violet-300 bg-violet-50 p-1.5 text-[11px] text-violet-900 dark:border-violet-500/30 dark:bg-violet-500/10 dark:text-violet-200">
-            600 m cũ: NSE={lsgV3.metadata.coarse_grid_ablation_nov2025.legacy_600m_uncarved?.nse} (ΔH {lsgV3.metadata.coarse_grid_ablation_nov2025.legacy_600m_uncarved?.recovery_pct}%) →{" "}
-            <b>300 m nạo vét: NSE={lsgV3.metadata.coarse_grid_ablation_nov2025.carved_300m_continuity?.nse} ({lsgV3.metadata.coarse_grid_ablation_nov2025.carved_300m_continuity?.recovery_pct}%)</b>
+            {uiLang === "vi" ? "600 m cũ" : "Legacy 600 m"}: NSE={lsgV3.metadata.coarse_grid_ablation_nov2025.legacy_600m_uncarved?.nse} (ΔH {lsgV3.metadata.coarse_grid_ablation_nov2025.legacy_600m_uncarved?.recovery_pct}%) →{" "}
+            <b>
+              {uiLang === "vi" ? "300 m nạo vét" : "Carved 300 m"}: NSE={lsgV3.metadata.coarse_grid_ablation_nov2025.carved_300m_continuity?.nse} ({lsgV3.metadata.coarse_grid_ablation_nov2025.carved_300m_continuity?.recovery_pct}%)
+            </b>
           </div>
         )}
       </div>
 
       <div className="rounded border border-slate-200 bg-slate-50/70 p-2.5 dark:border-[#1E293B] dark:bg-[#070D19]/70">
         <div className="mb-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
-          {wcAgg ? "Phân tầng CSI theo lớp phủ WorldCover" : t.valGapATitle}
+          {wcAgg
+            ? uiLang === "vi" ? "Phân tầng CSI theo lớp phủ WorldCover" : "CSI Stratified by WorldCover Class"
+            : t.valGapATitle}
         </div>
         {wcAgg ? (
           <>
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 text-slate-500 dark:border-[#1E293B] dark:text-slate-400">
                 <tr>
-                  <th className="py-1">Lớp phủ</th>
+                  <th className="py-1">{uiLang === "vi" ? "Lớp phủ" : "Land Cover"}</th>
                   <th className="text-right">CSI</th>
                   <th className="text-right">POD</th>
-                  <th className="text-right">Tỷ trọng FP</th>
+                  <th className="text-right">{uiLang === "vi" ? "Tỷ trọng FP" : "FP Share"}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200/80 dark:divide-[#1E293B]/70">
                 {[
-                  ["All_Valid_RTC", "Toàn miền RTC"],
+                  ["All_Valid_RTC", uiLang === "vi" ? "Toàn miền RTC" : "All Valid RTC"],
                   ["Open_SAR_30_40_60", "Open-SAR (30/40/60)"],
-                  ["Cropland_Only_40", "Đất trồng (40)"],
-                  ["Occluded_Canopy_Urban_10_50", "Che khuất (10+50)"],
+                  ["Cropland_Only_40", uiLang === "vi" ? "Đất trồng (40)" : "Cropland (40)"],
+                  ["Occluded_Canopy_Urban_10_50", uiLang === "vi" ? "Che khuất (10+50)" : "Occluded (10+50)"],
                 ].map(([k, lbl]) => {
                   const row = wcAgg[k];
                   return row ? (
@@ -1210,7 +1232,15 @@ function ValidationAndGapsView({
               </tbody>
             </table>
             <div className="mt-2 rounded border border-sky-300/70 bg-sky-50/70 p-1.5 text-[11px] text-sky-900 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-200">
-              Vùng tán cây & đô thị che khuất radar tạo ra <b>44,74%</b> báo động giả; trên đất trống <b>Open-SAR</b> CSI tăng lên <b>0,4132</b>.
+              {uiLang === "vi" ? (
+                <>
+                  Vùng tán cây &amp; đô thị che khuất radar tạo ra <b>{(wcAgg.Occluded_Canopy_Urban_10_50?.share_of_total_fp_pct ?? 44.74).toFixed(2).replace(".", ",")}%</b> báo động giả; trên đất trống <b>Open-SAR</b> CSI tăng lên <b>{(wcAgg.Open_SAR_30_40_60?.csi ?? 0.4132).toFixed(4).replace(".", ",")}</b>.
+                </>
+              ) : (
+                <>
+                  Canopy &amp; urban radar occlusion accounts for <b>{(wcAgg.Occluded_Canopy_Urban_10_50?.share_of_total_fp_pct ?? 44.74).toFixed(2)}%</b> of false positives; on open <b>Open-SAR</b> surfaces CSI rises to <b>{(wcAgg.Open_SAR_30_40_60?.csi ?? 0.4132).toFixed(4)}</b>.
+                </>
+              )}
             </div>
           </>
         ) : (
@@ -1239,15 +1269,17 @@ function ValidationAndGapsView({
 
       <div className="rounded border border-slate-200 bg-slate-50/70 p-2.5 dark:border-[#1E293B] dark:bg-[#070D19]/70">
         <div className="mb-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
-          {rtcTimeline ? "Chuỗi Sentinel-1 RTC hiệu chuẩn 11/2025" : t.valSarTitle}
+          {rtcTimeline
+            ? uiLang === "vi" ? "Chuỗi Sentinel-1 RTC hiệu chuẩn 11/2025" : "Calibrated Nov 2025 Sentinel-1 RTC Series"
+            : t.valSarTitle}
         </div>
         {rtcTimeline ? (
           <table className="w-full text-left text-xs">
             <thead className="border-b border-slate-200 text-slate-500 dark:border-[#1E293B] dark:text-slate-400">
               <tr>
-                <th className="py-1">Ngày</th>
-                <th className="text-right">Toàn cảnh RTC</th>
-                <th className="text-right">Xã Hòa Thịnh</th>
+                <th className="py-1">{uiLang === "vi" ? "Ngày" : "Date"}</th>
+                <th className="text-right">{uiLang === "vi" ? "Toàn cảnh RTC" : "Full RTC"}</th>
+                <th className="text-right">{uiLang === "vi" ? "Xã Hòa Thịnh" : "Hoa Thinh Comm."}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200/80 dark:divide-[#1E293B]/70">
@@ -1282,7 +1314,9 @@ function ValidationAndGapsView({
         )}
         <div className="mt-2 rounded border border-orange-300 bg-orange-50 p-1.5 text-[11px] text-orange-900 dark:border-orange-500/30 dark:bg-orange-500/10 dark:text-orange-200">
           {metadata.corrected_rtc_audit?.shared_wet_21_and_28_km2 != null
-            ? `Ngập chung cả 21/11 & 28/11: ${metadata.corrected_rtc_audit.shared_wet_21_and_28_km2.toFixed(2)} km² · `
+            ? uiLang === "vi"
+              ? `Ngập chung cả 21/11 & 28/11: ${metadata.corrected_rtc_audit.shared_wet_21_and_28_km2.toFixed(2)} km² · `
+              : `Persistent wet on both 21 & 28 Nov: ${metadata.corrected_rtc_audit.shared_wet_21_and_28_km2.toFixed(2)} km² · `
             : ""}
           {t.val30mNote} max = <b className="font-mono">+{metadata.gap_c_nested_30m.max_delta_H_CT01_30m_m}m</b>
         </div>

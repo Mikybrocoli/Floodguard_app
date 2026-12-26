@@ -188,10 +188,10 @@ export function ScenarioControlPanel({
   const HeaderIcon = GROUP_ICONS[activeGroup];
   const paretoQuick = [
     { id: null, label: t.paretoCurrent },
-    { id: "P-02", label: t.paretoP03 },
+    { id: "P-02", label: t.paretoP02 },
     { id: "P-04", label: t.paretoP04 },
     { id: "P-07", label: "P-07" },
-    { id: "P-08", label: "P-08" },
+    { id: "P-12", label: "P-12" },
   ];
 
   return (
@@ -328,6 +328,11 @@ export function ScenarioControlPanel({
                 maxHint={t.tideMaxHint}
                 onChange={(v) => onChangeParams({ tideLevel: v })}
               />
+              {engineMode === "fast_lgbm" && dischargeRate > 9500 && lsgAvailable && (
+                <p className="mt-1.5 text-[11px] leading-snug text-amber-700 dark:text-amber-300">
+                  {t.fastOodHint}
+                </p>
+              )}
             </div>
 
             {/* Accordion 1: Live Hydro-Meteo Forecast & EVN SCADA */}
@@ -924,7 +929,7 @@ export function ScenarioControlPanel({
                     {t.barrierImpactTitle(customBarrierSummary.barrier_count, customBarrierSummary.total_length_km.toFixed(2))}
                   </div>
                   <div className="mt-1 grid grid-cols-2 gap-1 font-mono text-xs text-zinc-700 dark:text-zinc-300">
-                    <span>{t.barrierCells} {customBarrierSummary.rasterized_600m_cells}</span>
+                    <span>{t.barrierCells(customBarrierSummary.coarse_grid_m ?? 300)} {customBarrierSummary.rasterized_600m_cells}</span>
                     <span>{t.barrierArea} {customBarrierSummary.affected_area_km2.toFixed(2)} km²</span>
                     <span>P95 ΔH: +{customBarrierSummary.p95_delta_h_m.toFixed(2)} m</span>
                     <span className="font-semibold text-rose-700 dark:text-rose-300">

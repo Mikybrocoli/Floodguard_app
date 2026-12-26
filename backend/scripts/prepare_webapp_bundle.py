@@ -1,10 +1,10 @@
 """
-Production WebApp Data & Model Bundle Builder (v3.0).
+Production WebApp Data & Model Bundle Builder (v3.1.0).
 Supports:
 - Standalone operation when external research folders are absent (e.g., inside Docker/prod servers).
 - Fast lightweight sync for JSON/GeoJSON/CSV edits with strict RFC-8259 JSON sanitization (no NaN/Inf).
-- Upgrade/rebuild of 150m grid, 600m coarse physics mesh, nested 30m hotspot patch, 6 Sentinel-1 SAR tiles,
-  and 3-state Pure + LSG-Physics-Guided LightGBM weights.
+- Upgrade/rebuild of 150m grid, carved 300m physics mesh (plus 600m fallback), nested 30m hotspot patch,
+  6 Sentinel-1 RTC SAR tiles, and 3-state fast 12h + LSG-v3 LightGBM weights.
 """
 
 import importlib
@@ -588,43 +588,26 @@ def _compute_lsg_v3_and_domain_arrays(sim_mod, mod20, mesh_fine_v2: dict, mesh_c
 
 
 def _compute_surface_water_arrays(sim_mod, mesh_fine: dict) -> dict[str, np.ndarray]:
-    """Compute 30 m -> 150 m sub-grid water/sandbar/land fractions and surface_class."""
-    sl = (slice(sim_mod.R0, sim_mod.R1), slice(sim_mod.C0, sim_mod.C1))
-    wc_sl = sim_mod.load_tif("worldcover_30m_utm49n.tif")[0][sl]
-    dr_sl = sim_mod.load_tif("dist_to_river_m.tif")[0][sl]
-    hand_sl = sim_mod.load_tif("hand_m.tif")[0][sl]
-    H, W = mesh_fine["dem_bare"].shape
-    h5, w5 = H * 5, W * 5
-    wc_sl = wc_sl[:h5, :w5]
-    dr_sl = dr_sl[:h5, :w5]
-    hand_sl = hand_sl[:h5, :w5]
-
-    wc80_frac = (wc_sl == 80).reshape(H, 5, W, 5).mean(axis=(1, 3)).astype(np.float32)
-    osm_river_frac = ((dr_sl == 0) & (wc_sl != 80)).reshape(H, 5, W, 5).mean(axis=(1, 3)).astype(np.float32)
-    sandbar_frac = ((wc_sl == 60) & (dr_sl <= 300.0) & (hand_sl <= 2.0)).reshape(H, 5, W, 5).mean(axis=(1, 3)).astype(np.float32)
-    wetland_frac = (wc_sl == 90).reshape(H, 5, W, 5).mean(axis=(1, 3)).astype(np.float32)
-    land_frac = np.clip(1.0 - wc80_frac - osm_river_frac - sandbar_frac - wetland_frac, 0.0, 1.0).astype(np.float32)
-
-    dem_bare = mesh_fine["dem_bare"]
-    ocean = mesh_fine["ocean_mask"].astype(bool)
-    inland_fp = (~ocean) & (dem_bare > 0.35) & (dem_bare < 22.0)
-    active_fp = inland_fp & (mesh_fine["perm_water"] == 0)
-
-    surface_class = np.zeros((H, W), dtype=np.uint8)
-    surface_class[active_fp & ((land_frac < 0.5) | (osm_river_frac >= 0.36))] = 3
-    surface_class[inland_fp & (wc80_frac > 0.0) & (wc80_frac < 0.5)] = 2
-    surface_class[(~ocean) & (dem_bare >= 22.0)] = 5
-    surface_class[(~ocean) & ((wc80_frac >= 0.5) | ((wc80_frac + osm_river_frac) >= 0.5))] = 1
-    surface_class[ocean] = 4
-
-    return {
-        "wc80_frac": wc80_frac,
-        "osm_river_frac": osm_river_frac,
-        "sandbar_frac": sandbar_frac,
-        "wetland_frac": wetland_frac,
-        "land_frac": land_frac,
-        "surface_class": surface_class,
-    }
+    """Compute 30 m -> 150 m sub-grid water/sandbar/land fractions and surface_class via hydraulic_common."""
+    scripts_dir = str(ROOT_XU_LY / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    hydro = importlib.import_module("hydraulic_common")
+    wc30 = sim_mod.load_tif("worldcover_30m_utm49n.tif")[0]
+    dr30 = sim_mod.load_tif("dist_to_river_m.tif")[0]
+    hand30 = sim_mod.load_tif("hand_m.tif")[0]
+    return hydro.compute_surface_water_arrays(
+        wc30,
+        dr30,
+        hand30,
+        mesh_fine["dem_bare"],
+        mesh_fine["ocean_mask"].astype(bool),
+        mesh_fine["perm_water"],
+        r0=sim_mod.R0,
+        r1=sim_mod.R1,
+        c0=sim_mod.C0,
+        c1=sim_mod.C1,
+    )
 
 
 def render_permanent_water_tile(sim_mod, mesh_fine: dict) -> dict[str, Any]:
@@ -682,6 +665,8 @@ def _sync_lsg_weights() -> None:
         (results / "fastflood_lsg_lgbm.pkl", DATA_WEIGHTS / "webapp_lsg_depth_lgbm.pkl"),
         (results / "fastflood_duration_lgbm.pkl", DATA_WEIGHTS / "webapp_lsg_duration_lgbm.pkl"),
         (results / "fastflood_lsg_v3_wse_12h.pkl", DATA_WEIGHTS / "webapp_lsg_v3_depth_lgbm.pkl"),
+        (results / "fastflood_webapp_depth_12h_geom.pkl", DATA_WEIGHTS / "webapp_depth_3state_lgbm.pkl"),
+        (results / "fastflood_webapp_duration_12h_geom.pkl", DATA_WEIGHTS / "webapp_duration_3state_lgbm.pkl"),
     ]
     for src, dst in pairs:
         if src.exists():
@@ -766,56 +751,68 @@ def rebuild_full_bundle() -> dict:
     _export_carved_300m_mesh(mesh_carved_300)
     _sync_lsg_weights()
 
-    with np.load(ROOT_XU_LY / "results" / "lhs_180_cache.npz") as cache:
-        depth_matrix = cache["depth_matrix"]
-        dur_matrix = cache["dur_matrix"]
+    results = ROOT_XU_LY / "results"
+    fast12_d = results / "fastflood_webapp_depth_12h_geom.pkl"
+    fast12_t = results / "fastflood_webapp_duration_12h_geom.pkl"
+    cache_12h = results / "lhs_180_cache_12h_v3_carved300.npz"
 
-    sampler = qmc.LatinHypercube(d=3, seed=42)
-    u = sampler.random(n=60)
-    Q_vals = 1000.0 + u[:, 0] * 19000.0
-    R_vals = 50.0 + u[:, 1] * 450.0
-    T_vals = 0.5 + u[:, 2] * 1.7
+    if fast12_d.exists() and fast12_t.exists():
+        pass
+    elif cache_12h.exists():
+        trainer_12h = importlib.import_module("37_train_fast_lgbm_12h_webapp")
+        trainer_12h.main()
+        _sync_lsg_weights()
+    else:
+        with np.load(results / "lhs_180_cache.npz") as cache:
+            depth_matrix = cache["depth_matrix"]
+            dur_matrix = cache["dur_matrix"]
 
-    rng = np.random.default_rng(42)
-    corr_mask_act = np.abs(mesh_fine["signed_exp"][active_fp]) <= 5000.0
-    corr_idx = np.where(corr_mask_act)[0]
-    other_idx = np.where(~corr_mask_act)[0]
-    sub_idx = np.concatenate([
-        rng.choice(corr_idx, size=min(2400, len(corr_idx)), replace=False),
-        rng.choice(other_idx, size=1600, replace=False),
-    ])
-    sf_sub = static_feats[sub_idx]
+        sampler = qmc.LatinHypercube(d=3, seed=42)
+        u = sampler.random(n=60)
+        Q_vals = 1000.0 + u[:, 0] * 19000.0
+        R_vals = 50.0 + u[:, 1] * 450.0
+        T_vals = 0.5 + u[:, 2] * 1.7
 
-    X_list, yh_list, yd_list = [], [], []
-    for i in range(60):
-        q_i, r_i, t_i = float(Q_vals[i]), float(R_vals[i]), float(T_vals[i])
-        for infra_id in (0, 1, 2):
-            idx = 3 * i + infra_id
-            X_list.append(_build_features(sf_sub, q_i, r_i, t_i, infra_id))
-            yh_list.append(depth_matrix[idx, sub_idx])
-            yd_list.append(dur_matrix[idx, sub_idx])
+        rng = np.random.default_rng(42)
+        corr_mask_act = np.abs(mesh_fine["signed_exp"][active_fp]) <= 5000.0
+        corr_idx = np.where(corr_mask_act)[0]
+        other_idx = np.where(~corr_mask_act)[0]
+        sub_idx = np.concatenate([
+            rng.choice(corr_idx, size=min(2400, len(corr_idx)), replace=False),
+            rng.choice(other_idx, size=1600, replace=False),
+        ])
+        sf_sub = static_feats[sub_idx]
 
-    X_tr = np.vstack(X_list)
-    depth_model = lgb.LGBMRegressor(
-        n_estimators=420, num_leaves=63, max_depth=9, learning_rate=0.055,
-        subsample=0.85, colsample_bytree=0.85, random_state=42, n_jobs=-1, verbose=-1
-    )
-    dur_model = lgb.LGBMRegressor(
-        n_estimators=360, num_leaves=63, max_depth=9, learning_rate=0.055,
-        subsample=0.85, colsample_bytree=0.85, random_state=42, n_jobs=-1, verbose=-1
-    )
-    depth_model.fit(X_tr, np.concatenate(yh_list))
-    dur_model.fit(X_tr, np.concatenate(yd_list))
+        X_list, yh_list, yd_list = [], [], []
+        for i in range(60):
+            q_i, r_i, t_i = float(Q_vals[i]), float(R_vals[i]), float(T_vals[i])
+            for infra_id in (0, 1, 2):
+                idx = 3 * i + infra_id
+                X_list.append(_build_features(sf_sub, q_i, r_i, t_i, infra_id))
+                yh_list.append(depth_matrix[idx, sub_idx])
+                yd_list.append(dur_matrix[idx, sub_idx])
 
-    d_tmp = DATA_WEIGHTS / "webapp_depth_3state_lgbm.tmp.pkl"
-    d_dst = DATA_WEIGHTS / "webapp_depth_3state_lgbm.pkl"
-    joblib.dump({"model": depth_model, "n_features": X_tr.shape[1]}, d_tmp)
-    os.replace(d_tmp, d_dst)
+        X_tr = np.vstack(X_list)
+        depth_model = lgb.LGBMRegressor(
+            n_estimators=420, num_leaves=63, max_depth=9, learning_rate=0.055,
+            subsample=0.85, colsample_bytree=0.85, random_state=42, n_jobs=-1, verbose=-1
+        )
+        dur_model = lgb.LGBMRegressor(
+            n_estimators=360, num_leaves=63, max_depth=9, learning_rate=0.055,
+            subsample=0.85, colsample_bytree=0.85, random_state=42, n_jobs=-1, verbose=-1
+        )
+        depth_model.fit(X_tr, np.concatenate(yh_list))
+        dur_model.fit(X_tr, np.concatenate(yd_list))
 
-    t_tmp = DATA_WEIGHTS / "webapp_duration_3state_lgbm.tmp.pkl"
-    t_dst = DATA_WEIGHTS / "webapp_duration_3state_lgbm.pkl"
-    joblib.dump({"model": dur_model, "n_features": X_tr.shape[1]}, t_tmp)
-    os.replace(t_tmp, t_dst)
+        d_tmp = DATA_WEIGHTS / "webapp_depth_3state_lgbm.tmp.pkl"
+        d_dst = DATA_WEIGHTS / "webapp_depth_3state_lgbm.pkl"
+        joblib.dump({"model": depth_model, "n_features": X_tr.shape[1]}, d_tmp)
+        os.replace(d_tmp, d_dst)
+
+        t_tmp = DATA_WEIGHTS / "webapp_duration_3state_lgbm.tmp.pkl"
+        t_dst = DATA_WEIGHTS / "webapp_duration_3state_lgbm.pkl"
+        joblib.dump({"model": dur_model, "n_features": X_tr.shape[1]}, t_tmp)
+        os.replace(t_tmp, t_dst)
 
     lw = sync_lightweight_assets()
     elapsed = round(time.time() - t0, 2)

@@ -9,17 +9,18 @@ Sao chép `.env.example` thành `.env` và đặt `BAHA_OPERATOR_API_KEY` riêng
 - `BAHA_ENV`: `production` hoặc `development`.
 - `BAHA_OPERATOR_API_KEY`: khóa xác thực header `X-API-Key` khi sửa/xác minh khảo sát, xem lịch sử khảo sát, phát hành bản tin, xác minh/đóng sự cố và **mọi** lần gọi `reload-research-data`. Docker Compose đọc `.env`, không đọc `.env.example`. Trên UI, nhập khóa trong Trung tâm Điều hành; khóa chỉ giữ trong bộ nhớ của tab.
 - `BAHA_CORS_ORIGINS`: danh sách origin hợp lệ phân tách bằng dấu phẩy.
-- `BAHA_LIVE_METEO_TTL_SECONDS`: chu kỳ cache API Open-Meteo / GloFAS (mặc định `900` giây = `15 phút`).
+- `BAHA_LIVE_METEO_TTL_SECONDS`: chu kỳ cache API Open-Meteo / GloFAS / EVN SCADA (mặc định `600` giây = `10 phút`).
 - `BAHA_ENABLE_AUTO_SYNC`: `true` khi chạy cạnh thư mục nghiên cứu `02_Xu_ly/`, đặt `false` trong container độc lập.
+- `BAHA_TELEGRAM_BOT_TOKEN`, `BAHA_ZALO_BOT_TOKEN`, `BAHA_ZALO_WEBHOOK_SECRET`, `BAHA_GEMINI_API_KEY`: cấu hình tùy chọn cho bot cảnh báo Telegram/Zalo và lọc tin rác sự cố bằng Gemini.
 
 ## 3. Quy trình Build & Kiểm thử trước khi Go-Live
 ```powershell
 .\build_prod.ps1
 ```
 Lệnh này thực hiện tuần tự:
-1. Đồng bộ gói dữ liệu không gian (`150m`, `600m`, `30m`), `6` lớp SAR, và trọng số `LightGBM` + `LSG`.
+1. Đồng bộ gói dữ liệu không gian (`150m`, `300m` nạo vét + `600m` dự phòng, `30m`), `6` lớp Sentinel-1 RTC, lớp `permanent_water_30m`, và trọng số `fast_lgbm_12h` + `lsg_v3_carved_300m_12h`.
 2. Biên dịch TypeScript + Vite thành tệp tĩnh tại `frontend/dist/`.
-3. Chạy `backend/tests/test_security_regressions.py` và `backend/tests/test_api.py` (bảo mật, tính nhất quán dữ liệu, tính đơn điệu vật lý, SQLite WAL, Live Weather, SPA). Tests dùng database tạm, khóa ngẫu nhiên, tắt auto-sync và không tái tạo dữ liệu nghiên cứu.
+3. Chạy `backend/tests/test_security_regressions.py`, `backend/tests/test_api.py`, `backend/tests/test_zalo_bot.py` và `backend/tests/test_telegram_bot.py` (bảo mật, nhất quán dữ liệu, đơn điệu vật lý, SQLite WAL, VPMC 4 đoạn, Live Weather, XLSX export, Telegram/Zalo bot, SPA). Tests dùng database tạm, khóa ngẫu nhiên, tắt auto-sync và không tái tạo dữ liệu nghiên cứu.
 
 Kiểm tra hồi quy trình duyệt sau khi build frontend:
 ```powershell
@@ -42,7 +43,7 @@ Test dùng Chrome/Edge headless với profile tạm và API giả trên localhos
 - Lưu số đo luôn đưa khảo sát về `PENDING`. Duyệt riêng qua nút **Xác minh số đo đã lưu**, cần tên người đo, chênh lệch HWM và tên người duyệt. Lịch sử trước/sau và dấu vết khóa được lưu trong `field_survey_audit`; API `GET /api/ops/field-surveys/{id}/history` cần khóa. Đây vẫn là khóa dùng chung, chưa phải tài khoản và phân quyền cá nhân.
 - Khi khởi động bản mới, các khảo sát `VERIFIED` cũ không có lịch sử duyệt được chuyển về `PENDING`, giữ nguyên số đo và ghi `REVIEW_REQUIRED`. Bản tin tham chiếu khẩn cấp do bản cũ tự tạo được vô hiệu hóa bằng đối chiếu chính xác nội dung; bản ghi vẫn được giữ. Database mới không tự tạo sự cố/bản tin minh họa. Sao lưu trước lần khởi động nâng cấp.
 - Reload: một tác vụ tại một thời điểm, tối đa một lần/phút. Dự báo/tra cứu/xuất GIS: tối đa hai tác vụ đồng thời và 120 yêu cầu/phút/IP. Gửi sự cố: 10 lần/phút/IP. Giới hạn trong RAM áp dụng cho **mỗi process**; khi chạy nhiều worker/replica cần giới hạn dùng chung tại reverse proxy. Làm mới khí tượng được gộp trong ít nhất 30 giây.
-- Ngoài miền mô phỏng trả `OUT_OF_DOMAIN`; ô không thuộc vùng tính toán trả `NO_DATA`. Không suy diễn độ sâu bằng 0 trong các ô này là an toàn. Tham chiếu 30m chỉ hiện trong tra cứu khi khớp kịch bản Q=16.100, R=260, triều=1,9, S2−S1, α=6%; lớp raster 30m có nhãn tham chiếu cố định.
+- Ngoài miền mô phỏng trả `OUT_OF_DOMAIN`; ô không thuộc vùng tính toán trả `NO_DATA`. Không suy diễn độ sâu bằng 0 trong các ô này là an toàn. Tham chiếu 30m (cận số học tối đa `+1,655 m`, chưa kiểm chứng thực địa) chỉ hiện trong tra cứu khi khớp kịch bản `Q_routed=18.133,43` (hoặc `16.100`), `R=260`, `triều=1,9`, `S2−S1`, `α=6%`; lớp raster 30m có nhãn tham chiếu cố định.
 - Báo cáo chỉ dùng kết quả khớp đầu vào và phiên bản dữ liệu đang biết. Khi dữ liệu thay đổi, GeoJSON có phiên bản cũ bị từ chối `409` và cần chạy lại. Phiên bản hiện tại là bộ đếm trong process; định danh mô hình bền vững qua lần khởi động thuộc bước vận hành tiếp theo.
 - Mưa được tổng hợp theo timestamp, với mốc là giờ UTC hoàn chỉnh gần nhất. Dữ liệu thiếu không được thay bằng 0 để giả định không mưa. Fallback lịch sử được ghi rõ và không thể tự áp dụng như điều kiện hiện tại. GloFAS là lưu lượng sông mô phỏng theo ngày, không phải số đo xả hồ; khi áp dụng Q/mưa, UI giữ nguyên triều đang nhập.
 

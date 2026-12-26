@@ -59,6 +59,9 @@ def test_production_suite():
         assert len(meta["sar_overlays"]) == 6
         assert len(meta["key_locations"]) >= 8
         assert len(meta["patch30_corners_lonlat"]) == 4
+        assert meta["hotspot_30m_meta"]["p95_delta_h_m"] == 0.36
+        assert meta["hotspot_30m_meta"]["p99_delta_h_m"] == 0.651
+        assert meta["hotspot_30m_meta"]["max_delta_h_m"] == 1.655
         print("3. Metadata OK: 6 SAR overlays & 30m patch corners verified")
 
         # 3. SHAP & Spatial layers (including bridges_culverts)
@@ -286,6 +289,7 @@ def test_production_suite():
         assert pub_bg["mode"] == "BACKGROUND_WATCH"
         assert pub_bg["baseline_prediction"] is None
         assert pub_bg["worst_case_prediction"] is None
+        assert "0,3300" in pub_bg["disclaimer_vi"] and "0,4132" in pub_bg["disclaimer_vi"]
 
         tel_payload = {
             "discharge_rate": 18133.43,
@@ -347,7 +351,12 @@ def test_production_suite():
             "/api/predict-flood",
             json={"discharge_rate": 18133.43, "rainfall_24h": 260.0, "tide_level": 1.9, "infra_state": "S2", "compare_baseline": "S1", "engine_mode": "fast_lgbm"},
         )
-        assert r_routed_pred.status_code == 200 and r_routed_pred.json()["alert_level"] == "LEVEL_4_EMERGENCY"
+        assert r_routed_pred.status_code == 200
+        rp = r_routed_pred.json()
+        assert rp["alert_level"] == "LEVEL_4_EMERGENCY"
+        assert rp["lsg_version"] == "fast_lgbm_12h"
+        assert rp["backwater_delta_H_p95_m"] > 0.15
+        assert rp["inference_time_ms"] < max_fast_ms
         r_routed_pt = client.get("/api/point-inspect?lat=13.0004&lon=109.2938&discharge_rate=18133.43&rainfall_24h=260&tide_level=1.9")
         assert r_routed_pt.status_code == 200 and r_routed_pt.json()["nested_30m_available"] is True
 
@@ -417,6 +426,22 @@ def test_production_suite():
         )
         assert r_fv.status_code == 200 and r_fv.json()["active_retrofit_design"] == "FIELD_VERIFIED"
 
+        import json as _sar_json
+        _TMP_SAR_CAT.write_text(
+            _sar_json.dumps(
+                [
+                    {
+                        "id": "sar_20251121",
+                        "label": "STALE_BASELINE_SHOULD_REFRESH",
+                        "url": "/static/tiles/sar_20251121.png",
+                        "date_ict": "STALE 37,1h",
+                        "area_km2": 64.43,
+                    }
+                ],
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
         sar_stac_ingest.register_local_sar_tile({
             "id": "sar_20261208_test01",
             "label": "Sentinel-1 Test Dynamic",
@@ -426,6 +451,8 @@ def test_production_suite():
         })
         meta_dyn = client.get("/api/metadata").json()
         assert len(meta_dyn["sar_overlays"]) == 7
+        sar21 = next(x for x in meta_dyn["sar_overlays"] if x["id"] == "sar_20251121")
+        assert "34,6–36,6h" in sar21["date_ict"]
         print("11c. Field-to-Model Calibration & Dynamic SAR Catalog OK")
 
         # 9. Sync status & reload

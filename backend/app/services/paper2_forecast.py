@@ -126,7 +126,7 @@ def compute_forecast_envelope(req: ForecastEnvelopeRequest, eng: SurrogateEngine
     )
 
     has_custom = bool(req.custom_barriers)
-    # Use full 600 m LSG hybrid when custom barriers, 4-zone rain, or non-nominal culverts are present
+    # Use carved 300 m LSG-v3 hybrid when custom barriers, 4-zone rain, or non-nominal culverts are present
     step_engine = (
         "lsg_hybrid"
         if (has_custom or req.downstream_rain_4zones_mm is not None or abs(req.culvert_alpha - 0.06) > 1e-4)

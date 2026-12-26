@@ -49,7 +49,7 @@ from app.schemas.flood import (
     PublicUncertaintySummary,
     StacIngestRequest,
 )
-from app.services import excel_export, live_weather, ops_db, paper2_forecast, sar_stac_ingest
+from app.services import excel_export, live_weather, ops_db, paper2_forecast, photo_storage, sar_stac_ingest
 
 router = APIRouter(prefix="/api", tags=["flood"])
 
@@ -121,10 +121,19 @@ def get_metadata():
     m = eng.research_metrics
     fg = m["five_gaps_physics_surrogate"]
     n25 = m["nov2025_sar_did_shap"]
+    gap_c = fg.get("gap_C_nested_30m_hotspot", {})
+    hotspot_meta = dict(HOTSPOT_30M_META)
+    if isinstance(gap_c, dict):
+        if isinstance(gap_c.get("p95_delta_H_CT01_30m_m"), (int, float)):
+            hotspot_meta["p95_delta_h_m"] = float(gap_c["p95_delta_H_CT01_30m_m"])
+        if isinstance(gap_c.get("p99_delta_H_CT01_30m_m"), (int, float)):
+            hotspot_meta["p99_delta_h_m"] = float(gap_c["p99_delta_H_CT01_30m_m"])
+        if isinstance(gap_c.get("max_delta_H_CT01_30m_m"), (int, float)):
+            hotspot_meta["max_delta_h_m"] = float(gap_c["max_delta_H_CT01_30m_m"])
     return {
         "presets": PRESET_SCENARIOS,
         "sar_overlays": sar_stac_ingest.load_sar_catalog(),
-        "hotspot_30m_meta": HOTSPOT_30M_META,
+        "hotspot_30m_meta": hotspot_meta,
         "permanent_water_meta": {
             "url": "/static/tiles/permanent_water_30m.png",
             "corners_lonlat": eng.mesh_corners_lonlat,
@@ -343,20 +352,33 @@ async def get_public_live_status(force_refresh: bool = Query(False)):
         "Tầng 2 xả đập Sông Ba Hạ chính thức (TTL 6 giờ) kích hoạt bản đồ vùng nguy cơ & dải bất định; "
         "Tầng 3 vệ tinh Sentinel-1 (chu kỳ 6–12 ngày) chỉ dùng hậu kiểm lịch sử trong chế độ /dss, không dùng chạy live."
     )
-    val_sar = (
-        get_engine()
-        .research_metrics.get("five_gaps_physics_surrogate", {})
-        .get("nov_2025_superflood_Q16100_physics", {})
-        .get("validation_vs_nov2025_sar", {})
-    )
-    csi_val = val_sar.get("csi")
-    pod_val = val_sar.get("hit_rate_pod")
-    if isinstance(csi_val, (int, float)) and isinstance(pod_val, (int, float)):
+    rm = get_engine().research_metrics
+    wc_agg = rm.get("worldcover_vpmc_audit", {}).get("worldcover_aggregated_breakdown", {})
+    all_rtc = wc_agg.get("All_Valid_RTC", {})
+    open_sar = wc_agg.get("Open_SAR_30_40_60", {})
+    if isinstance(all_rtc.get("csi"), (int, float)) and isinstance(all_rtc.get("pod"), (int, float)):
+        open_note = (
+            f"; Open-SAR CSI = {open_sar['csi']:.4f}"
+            if isinstance(open_sar.get("csi"), (int, float))
+            else ""
+        )
         sar_note = (
-            f"CSI đối chiếu SAR = {csi_val:.4f}; POD = {pod_val:.4f}".replace(".", ",")
+            f"CSI toàn miền RTC = {all_rtc['csi']:.4f}; POD = {all_rtc['pod']:.4f}{open_note}".replace(".", ",")
         )
     else:
-        sar_note = "chưa có chỉ số hiệu chuẩn SAR"
+        val_sar = (
+            rm.get("five_gaps_physics_surrogate", {})
+            .get("nov_2025_superflood_Q16100_physics", {})
+            .get("validation_vs_nov2025_sar", {})
+        )
+        csi_val = val_sar.get("csi")
+        pod_val = val_sar.get("hit_rate_pod")
+        if isinstance(csi_val, (int, float)) and isinstance(pod_val, (int, float)):
+            sar_note = (
+                f"CSI đối chiếu SAR = {csi_val:.4f}; POD = {pod_val:.4f}".replace(".", ",")
+            )
+        else:
+            sar_note = "chưa có chỉ số hiệu chuẩn SAR"
     disclaimer_vi = (
         f"Lưu ý an toàn: Mô phỏng lưới 150 m chưa có bản vẽ hoàn công cống & vết lũ thực địa xác minh ({sar_note}). "
         "Kết quả chỉ mang tính tham khảo sàng lọc — người dân tuyệt đối tuân thủ lệnh sơ tán của Ban Chỉ huy PCTT địa phương."
@@ -767,14 +789,22 @@ def get_incidents(status: Optional[str] = Query(None)):
 
 
 @router.get("/ops/incidents/photos/{filename}")
-def get_incident_photo(filename: str):
-    if not _PHOTO_NAME_RE.fullmatch(filename):
+async def get_incident_photo(filename: str):
+    if not photo_storage.PHOTO_NAME_RE.fullmatch(filename):
         raise HTTPException(status_code=404, detail="Photo not found")
     root = core_config.INCIDENT_PHOTOS_DIR.resolve()
     candidate = (root / filename).resolve()
-    if root not in candidate.parents or not candidate.is_file():
+    if root in candidate.parents and candidate.is_file():
+        return FileResponse(candidate)
+    fetched = await photo_storage.read_incident_photo(filename)
+    if fetched is None:
         raise HTTPException(status_code=404, detail="Photo not found")
-    return FileResponse(candidate)
+    data, media_type = fetched
+    return Response(
+        content=data,
+        media_type=media_type,
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 
 @router.post("/ops/incidents", status_code=201)
@@ -804,17 +834,14 @@ async def ai_filter_incidents(
     spam_count = 0
     failed_count = 0
     updated_items = []
-    photo_root = core_config.INCIDENT_PHOTOS_DIR.resolve()
 
     for inc in targets:
         img_bytes: Optional[bytes] = None
-        photo_url = str(inc.get("photo_url") or "")
-        if photo_url.startswith(_PHOTO_URL_PREFIX):
-            fname = photo_url[len(_PHOTO_URL_PREFIX) :]
-            if _PHOTO_NAME_RE.fullmatch(fname):
-                candidate = (photo_root / fname).resolve()
-                if photo_root in candidate.parents and candidate.is_file():
-                    img_bytes = candidate.read_bytes()
+        fname = photo_storage.extract_photo_filename(str(inc.get("photo_url") or ""))
+        if fname:
+            fetched = await photo_storage.read_incident_photo(fname)
+            if fetched is not None:
+                img_bytes = fetched[0]
 
         res = await classify_incident_spam_with_gemini(inc, image_bytes=img_bytes)
         if res is None:

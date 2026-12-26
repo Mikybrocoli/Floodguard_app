@@ -18,28 +18,37 @@ if str(SCRIPTS_DIR) not in sys.path:
 import prepare_webapp_bundle as bundler  # noqa: E402
 
 HEAVY_WATCHED_FILES = [
-    RESEARCH_DIR / "results" / "lhs_180_cache.npz",
+    RESEARCH_DIR / "results" / "lhs_180_cache_12h_v3_carved300.npz",
+    RESEARCH_DIR / "results" / "fastflood_lsg_v3_wse_12h.pkl",
+    RESEARCH_DIR / "results" / "fastflood_webapp_depth_12h_geom.pkl",
+    RESEARCH_DIR / "results" / "fastflood_webapp_duration_12h_geom.pkl",
     RESEARCH_DIR / "spatial_data" / "dem_bare_30m.tif",
     RESEARCH_DIR / "spatial_data" / "dem_S0_1993_baseline.tif",
     RESEARCH_DIR / "spatial_data" / "manning_n_30m.tif",
     RESEARCH_DIR / "spatial_data" / "expressway_mask.tif",
     RESEARCH_DIR / "spatial_data" / "ql1a_mask.tif",
     RESEARCH_DIR / "spatial_data" / "bridge_culvert_mask.tif",
-    RESEARCH_DIR / "spatial_data" / "flood_sar_20201111.tif",
-    RESEARCH_DIR / "spatial_data" / "flood_sar_20211130.tif",
-    RESEARCH_DIR / "spatial_data" / "flood_sar_20251115.tif",
-    RESEARCH_DIR / "spatial_data" / "flood_sar_20251116.tif",
-    RESEARCH_DIR / "spatial_data" / "flood_sar_20251121.tif",
-    RESEARCH_DIR / "spatial_data" / "flood_sar_20251128.tif",
+    RESEARCH_DIR / "spatial_data" / "sar_rtc" / "flood_20201111.tif",
+    RESEARCH_DIR / "spatial_data" / "sar_rtc" / "flood_20211130.tif",
+    RESEARCH_DIR / "spatial_data" / "sar_rtc" / "flood_20251115.tif",
+    RESEARCH_DIR / "spatial_data" / "sar_rtc" / "flood_20251116.tif",
+    RESEARCH_DIR / "spatial_data" / "sar_rtc" / "flood_20251121.tif",
+    RESEARCH_DIR / "spatial_data" / "sar_rtc" / "flood_20251128.tif",
 ]
 
 LIGHT_WATCHED_FILES = [
     RESEARCH_DIR / "results" / "branch1_sar_shap_results.json",
     RESEARCH_DIR / "results" / "nov2025_sar_did_shap_results.json",
     RESEARCH_DIR / "results" / "five_gaps_upgraded_results.json",
+    RESEARCH_DIR / "results" / "corrected_observation_audit.json",
+    RESEARCH_DIR / "results" / "ct01_separation_audit_results.json",
+    RESEARCH_DIR / "results" / "csi_landcover_vpmc_audit_results.json",
+    RESEARCH_DIR / "results" / "culvert_12h_and_warmstart_results.json",
+    RESEARCH_DIR / "results" / "lsg_v3_wse_12h_results.json",
     RESEARCH_DIR / "spatial_data" / "hydro_meteo_2020_2025_2026.json",
     RESEARCH_DIR / "spatial_data" / "osm_infrastructure.geojson",
     RESEARCH_DIR / "spatial_data" / "priority_CT01_survey_checkpoints.geojson",
+    RESEARCH_DIR / "spatial_data" / "hoa_thinh_2025_boundary.geojson",
     RESEARCH_DIR / "templates" / "field_survey_CT01_culverts_and_Nov2025_HWM.csv",
 ]
 

@@ -37,10 +37,10 @@ class PredictFloodRequest(BaseModel):
     infrastructure_active: Optional[bool] = Field(None, description="Legacy Stage 1 alias (maps true->S2, false->S0)")
     cross_section_lat: float = Field(13.0004, ge=12.89, le=13.17, description="Latitude for West-East transect")
     engine_mode: Literal["fast_lgbm", "lsg_hybrid"] = Field(
-        "fast_lgbm", description="fast_lgbm (~50ms) or lsg_hybrid (600m 2D Physics + 150m Residual LightGBM)"
+        "fast_lgbm", description="fast_lgbm (12h pure-geometry LightGBM) or lsg_hybrid (carved 300m 2D Physics + 150m LSG-v3 Residual)"
     )
     culvert_alpha: float = Field(0.06, ge=0.01, le=0.40, description="CT.01 culvert opening ratio (Gap A)")
-    retrofit_design_id: Optional[str] = Field(None, description="Optional Gap E design ID (P-01..P-07)")
+    retrofit_design_id: Optional[str] = Field(None, description="Optional Gap E design ID (P-01..P-12 + uniform_P-02/04/07)")
     seg_alphas: Optional[List[float]] = Field(None, description="Optional 4-segment CT.01 opening ratios")
     downstream_rain_4zones_mm: Optional[List[float]] = Field(
         None,
@@ -49,7 +49,7 @@ class PredictFloodRequest(BaseModel):
     custom_barriers: Optional[List[CustomBarrierSpec]] = Field(
         None,
         max_length=5,
-        description="Optional newly constructed road/dike barriers evaluated on 600m 2D physics + 150m LSG",
+        description="Optional newly constructed road/dike barriers evaluated on carved 300m 2D physics + 150m LSG-v3",
     )
 
     @field_validator("downstream_rain_4zones_mm")
@@ -134,7 +134,7 @@ class PredictFloodResponse(BaseModel):
     southern_west_strip_p95_delta_H_m: float = 0.0
     d8_connected_p95_delta_H_m: float = 0.0
     hoa_thinh_commune_p95_delta_H_m: float = 0.0
-    lsg_version: str = "lsg_v1_600m_8h"
+    lsg_version: str = "lsg_v3_carved_300m_12h"
     stagnation_p95_hours: float
     extra_stagnation_p95_hours: float
     lateral_thrust_p95_kn_m: float

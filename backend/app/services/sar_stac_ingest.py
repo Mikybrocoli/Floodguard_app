@@ -55,17 +55,22 @@ def _dedupe_catalog(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 
 def load_sar_catalog() -> List[Dict[str, Any]]:
-    """Return dynamic SAR overlays, always preserving the 6 baseline overlays."""
-    custom_or_saved: List[Dict[str, Any]] = []
+    """Return dynamic SAR overlays, always refreshing the 6 baseline overlays from SAR_OVERLAY_META."""
+    baseline = [dict(x) for x in SAR_OVERLAY_META]
+    baseline_ids = {str(x["id"]).strip() for x in baseline}
+    dynamic_entries: List[Dict[str, Any]] = []
     if SAR_CATALOG_PATH.exists():
         try:
             raw = json.loads(SAR_CATALOG_PATH.read_text(encoding="utf-8"))
             if isinstance(raw, list):
-                custom_or_saved = [dict(x) for x in raw if isinstance(x, dict) and x.get("id")]
+                dynamic_entries = [
+                    dict(x)
+                    for x in raw
+                    if isinstance(x, dict) and x.get("id") and str(x.get("id")).strip() not in baseline_ids
+                ]
         except Exception:
-            custom_or_saved = []
-    baseline = [dict(x) for x in SAR_OVERLAY_META]
-    return _dedupe_catalog(custom_or_saved + baseline)
+            dynamic_entries = []
+    return _dedupe_catalog(dynamic_entries + baseline)
 
 
 def save_sar_catalog(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:

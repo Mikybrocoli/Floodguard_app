@@ -36,6 +36,13 @@ INCIDENT_PHOTOS_DIR = OPS_DIR / "incident_photos"
 INCIDENT_PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
 OPS_DB_PATH = Path(os.getenv("BAHA_OPS_DB_PATH", str(OPS_DIR / "floodguard_ops.db")))
 DATABASE_URL = os.getenv("BAHA_DATABASE_URL", os.getenv("DATABASE_URL", "")).strip()
+SUPABASE_URL = os.getenv("BAHA_SUPABASE_URL", os.getenv("SUPABASE_URL", "")).strip().rstrip("/")
+SUPABASE_SERVICE_ROLE_KEY = (
+    os.getenv("BAHA_SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    or os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    or os.getenv("SUPABASE_SECRET_KEY", "").strip()
+)
+SUPABASE_PHOTO_BUCKET = os.getenv("BAHA_SUPABASE_PHOTO_BUCKET", "incident-photos").strip() or "incident-photos"
 FRONTEND_DIST_DIR = Path(os.getenv("BAHA_FRONTEND_DIST", str(APP_ROOT_DIR / "frontend" / "dist")))
 
 APP_TITLE = "BaHa-FloodGuard Production WebGIS & DSS"
@@ -85,7 +92,7 @@ def validate_operator_config() -> None:
             raise RuntimeError("Production requires a non-empty BAHA_EXPERT_ACCESS_PASSWORD")
 
 
-PHYSICS_MEAN_MS = 33310.8
+PHYSICS_MEAN_MS = 40003.32
 
 _default_origins = (
     "http://localhost:5173,http://127.0.0.1:5173,"
@@ -225,7 +232,7 @@ SAR_OVERLAY_META = [
         "id": "sar_20251121",
         "label": "Sentinel-1A RTC 21/11/2025 (64,43 km² — Sau đỉnh CT.01)",
         "url": "/static/tiles/sar_20251121.png",
-        "date_ict": "2025-11-21 05:36 ICT (~37,1h sau đỉnh SBH 16.100 m³/s)",
+        "date_ict": "2025-11-21 05:36 ICT (~34,6–36,6h sau đỉnh xả SBH 16.100 m³/s; ~34,85h sau đỉnh hợp lưu VPMC)",
         "area_km2": 64.43,
     },
     {
@@ -320,17 +327,17 @@ MONITORING_STATIONS: Dict[str, List[Dict[str, object]]] = {
 
 HOTSPOT_30M_META = {
     "id": "nested_30m_hotspot",
-    "label": "Tham chiếu 30m Hòa Thịnh — Q=16.100, R=260, triều=1,9; S2−S1, α=6%",
+    "label": "Tham chiếu 30m Dải Tây Nam / CT01-CP-07 — Q_routed=18.133,43, R_24h=260, triều=1,9; S2−S1, α=6% (cận số học)",
     "url": "/static/tiles/nested_30m_hotspot.png",
-    "p95_delta_h_m": 0.28,
-    "p99_delta_h_m": 0.515,
-    "max_delta_h_m": 0.873,
+    "p95_delta_h_m": 0.36,
+    "p99_delta_h_m": 0.651,
+    "max_delta_h_m": 1.655,
     "center_checkpoint": "CT01-CP-07",
 }
 
 KEY_LOCATIONS: List[Dict[str, object]] = [
     {"id": "basin_overview", "name": "Toàn lưu vực Hạ du Sông Ba Hạ", "lat": 13.025, "lon": 109.23, "zoom": 10.6, "category": "overview"},
-    {"id": "hoa_thinh_hotspot", "name": "Điểm nóng CT01-CP-07 (Hòa Thịnh / QL.29)", "lat": 13.0004, "lon": 109.2938, "zoom": 13.2, "category": "hotspot"},
+    {"id": "hoa_thinh_hotspot", "name": "Điểm nóng CT01-CP-07 (Dải Tây Nam / QL.29)", "lat": 13.0004, "lon": 109.2938, "zoom": 13.2, "category": "hotspot"},
     {"id": "hoa_thinh_center", "name": "Trung tâm Xã Hòa Thịnh (Bờ Tây CT.01)", "lat": 12.978, "lon": 109.245, "zoom": 12.4, "category": "commune"},
     {"id": "phu_hoa_da_rang", "name": "Cầu Đà Rằng & Vùng Phú Hòa", "lat": 13.058, "lon": 109.266, "zoom": 12.5, "category": "bridge"},
     {"id": "tuy_hoa_urban", "name": "TP. Tuy Hòa & Trạm Phú Lâm", "lat": 13.085, "lon": 109.305, "zoom": 12.2, "category": "urban"},
