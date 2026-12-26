@@ -338,13 +338,21 @@ export async function enrichLiveConditionsFromBrowser(
   const qTh = qThBrowser ?? round1(qCs * 1.12);
 
   const { tideMsl, tideLevel } = extractTide(marineJson, anchorSec);
-  const effectiveTide = tideLevel ?? 1.4;
+  const serverAge = now.getTime() - Date.parse(serverRes.fetched_at);
+  const serverTide = serverRes.suggested_inputs?.tide_level;
+  const hasServerTide = serverRes.source_mode === "live_open_meteo" && !serverRes.is_stale &&
+    serverAge >= 0 && serverAge <= 20 * 60_000 && serverRes.tide_source === "open_meteo_marine" &&
+    serverTide != null && Number.isFinite(serverTide);
+  const effectiveTide = tideLevel ?? (hasServerTide ? serverTide : 1.4);
+  const tideSource = tideLevel != null ? "open_meteo_marine_browser" : hasServerTide ? "open_meteo_marine" : "fallback_1.4m";
   const hoaThinhNext = stations[2].rain_next_24h_mm;
   const hoaThinhPast = stations[2].rain_last_24h_mm;
 
   const qNote = hasServerEvn
     ? `Lưu lượng xả đập thực tế từ EVN SCADA (${effectiveQ.toFixed(1)} m³/s)`
-    : "EVN SCADA tạm gián đoạn — đang dùng lưu lượng sông mô phỏng ngày GloFAS";
+    : dischargeSource === "glofas" ? "Lưu lượng sông mô phỏng ngày từ GloFAS" : "Chưa có số liệu lưu lượng mới";
+  const tideNote = tideLevel != null ? "triều từ Open-Meteo trên trình duyệt"
+    : hasServerTide ? "triều từ Open-Meteo trên máy chủ" : "triều tham chiếu 1,4 m";
 
   return {
     ...serverRes,
@@ -355,13 +363,13 @@ export async function enrichLiveConditionsFromBrowser(
     provider: hasServerEvn
       ? "EVN SCADA + Open-Meteo Trực tiếp (Trình duyệt)"
       : "Open-Meteo Trực tiếp (Trình duyệt)",
-    source_note: `${qNote}; mưa/gió/triều lấy trực tiếp từ Open-Meteo trên trình duyệt.`,
+    source_note: `${qNote}; mưa/gió từ Open-Meteo trên trình duyệt; ${tideNote}.`,
     glofas_cung_son_m3s: round1(qCs),
     glofas_tuy_hoa_m3s: round1(qTh),
     effective_discharge_m3s: round1(effectiveQ),
     discharge_source: dischargeSource,
-    tide_msl_m: tideMsl ?? serverRes.tide_msl_m ?? null,
-    tide_source: tideMsl != null ? "open_meteo_marine_browser" : (serverRes.tide_source ?? "fallback_1.4m"),
+    tide_msl_m: tideMsl ?? (hasServerTide ? serverRes.tide_msl_m : null) ?? null,
+    tide_source: tideSource,
     stations,
     subzones_8,
     downstream_rain_4zones_next24h_mm: downstream4Next,

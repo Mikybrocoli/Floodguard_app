@@ -62,13 +62,12 @@ const DailyFloodHistoryModal = lazy(() =>
 type DockPanel = FloatingControlGroup | "analytics";
 
 function liveScenarioInputs(live: LiveConditionsResponse | null, ops: OpsSummary | null) {
-  if (!ops) return null;
   const now = Date.now();
   const recent = (iso: string | null | undefined, maxAgeMs: number) => {
     const age = now - Date.parse(iso ?? "");
     return age >= 0 && age <= maxAgeMs;
   };
-  const dispatch = ops.active_telemetry;
+  const dispatch = ops?.active_telemetry;
   const active = dispatch && Date.parse(dispatch.expires_at) > now ? dispatch : null;
   const weather = live?.source_mode === "live_open_meteo" && !live.is_stale &&
     recent(live.fetched_at, 20 * 60_000) && live.valid_at ? live : null;
@@ -78,13 +77,18 @@ function liveScenarioInputs(live: LiveConditionsResponse | null, ops: OpsSummary
   );
   const q = active?.discharge_rate ?? (weather?.discharge_source === "evn_scada" && validEvn
     ? weather.effective_discharge_m3s : weather?.discharge_source === "glofas" ? weather.glofas_cung_son_m3s : null);
-  const rain = active?.rainfall_24h ?? weather?.stations.find((station) => station.id === "Hoa_Thinh")?.rain_last_24h_mm;
-  const tide = active?.tide_level ?? (weather?.tide_source === "open_meteo_marine" ? weather.suggested_inputs?.tide_level : null);
-  if (q == null || rain == null || tide == null || ![q, rain, tide].every(Number.isFinite)) return null;
+  // MET Norway supplies a forecast only. Its 0 mm for the past day is a placeholder.
+  const station = weather?.provider.includes("Open-Meteo")
+    ? weather.stations.find((item) => item.id === "Hoa_Thinh") : null;
+  const rain = active?.rainfall_24h ?? station?.rain_last_24h_mm;
+  const marine = weather?.tide_source === "open_meteo_marine" || weather?.tide_source === "open_meteo_marine_browser";
+  const tide = active?.tide_level ?? (marine ? weather?.suggested_inputs?.tide_level : null);
+  if (!live && !active) return null;
   const source = active ? "dispatch" : weather?.discharge_source;
-  const key = JSON.stringify([source, active?.id, weather?.valid_at,
+  const rainRef = active?.rainfall_24h != null ? active.source_ref : null;
+  const key = JSON.stringify([source, active?.id, rainRef, weather?.valid_at,
     source === "evn_scada" ? [evn?.sbh?.obs_datetime_iso, evn?.song_hinh?.obs_datetime_iso] : null, q, rain, tide]);
-  return { key, q, rain, tide, source, dispatchRef: active?.source_ref };
+  return { key, q, rain, tide, rainRef };
 }
 
 function readInitialTheme(): UiTheme {
@@ -212,6 +216,9 @@ function DssWorkspace({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [liveConditions, setLiveConditions] = useState<LiveConditionsResponse | null>(null);
+  const liveRequest = useRef(0);
+  const opsRequest = useRef(0);
+  const [liveRequestFailed, setLiveRequestFailed] = useState(false);
   const [opsSummary, setOpsSummary] = useState<OpsSummary | null>(null);
   const [fieldSurveys, setFieldSurveys] = useState<FieldSurveyRecord[]>([]);
   const [incidents, setIncidents] = useState<FloodIncident[]>([]);
@@ -251,7 +258,8 @@ function DssWorkspace({
   }, [autoLiveMode, use4ZoneRain, liveConditions, rainfall24h]);
 
   const liveInputs = autoLiveMode ? liveScenarioInputs(liveConditions, opsSummary) : null;
-  const liveReady = !!liveInputs && appliedLiveKey === liveInputs.key;
+  const liveReady = !!liveInputs && appliedLiveKey === liveInputs.key &&
+    [liveInputs.q, liveInputs.rain, liveInputs.tide].every(Number.isFinite);
   const effectiveMode: EngineMode = willUsePhysicsEngine({
     engine_mode: engineMode,
     infra_state: infraState,
@@ -312,27 +320,37 @@ function DssWorkspace({
   }, []);
 
   const refreshOpsData = useCallback(() => {
-    return Promise.all([getOpsSummary(), getFieldSurveys(), getIncidents(), getBulletins()])
-      .then(([sum, sv, inc, bul]) => {
-        setOpsSummary(sum);
-        setFieldSurveys(sv.items);
-        setIncidents(inc.items);
-        setBulletins(bul.items);
-      })
+    const request = ++opsRequest.current;
+    return Promise.all([
+      getOpsSummary().then((sum) => { if (request === opsRequest.current) setOpsSummary(sum); }),
+      getFieldSurveys().then((sv) => { if (request === opsRequest.current) setFieldSurveys(sv.items); }),
+      getIncidents().then((inc) => { if (request === opsRequest.current) setIncidents(inc.items); }),
+      getBulletins().then((bul) => { if (request === opsRequest.current) setBulletins(bul.items); }),
+    ])
       .catch((err: Error) => {
+        if (request !== opsRequest.current) return;
         setErrorMsg((prev) => prev ?? `Không thể đồng bộ dữ liệu điều hành (đang giữ bản gần nhất): ${err.message}`);
       });
   }, []);
 
   const refreshLive = useCallback((force = false) => {
-    return Promise.all([getLiveConditions(force), getMonitoringStations(72)])
-      .then(([res, mon]) => {
+    const request = ++liveRequest.current;
+    return Promise.all([
+      getLiveConditions(force).then((res) => {
+        if (request !== liveRequest.current) return;
         setLiveConditions(res);
-        setMonitoringStations(mon);
-      })
-      .catch((err: Error) => {
+        setLiveRequestFailed(false);
+      }).catch((err: Error) => {
+        if (request !== liveRequest.current) return;
+        setLiveRequestFailed(true);
         setErrorMsg((prev) => prev ?? `Không thể cập nhật khí tượng thực tế (giữ số liệu gần nhất): ${err.message}`);
-      });
+      }),
+      getMonitoringStations(72).then((mon) => {
+        if (request === liveRequest.current) setMonitoringStations(mon);
+      }).catch((err: Error) => {
+        if (request === liveRequest.current) setErrorMsg((prev) => prev ?? `Không thể cập nhật danh sách trạm: ${err.message}`);
+      }),
+    ]);
   }, []);
 
   const runPrediction = useCallback(() => {
@@ -499,9 +517,9 @@ function DssWorkspace({
     if (appliedLiveKey === liveInputs.key) return;
     setAppliedLiveKey(liveInputs.key);
     setActivePresetId(null);
-    setDischargeRate(liveInputs.q);
-    setRainfall24h(liveInputs.rain);
-    setTideLevel(liveInputs.tide);
+    if (liveInputs.q != null && Number.isFinite(liveInputs.q)) setDischargeRate(liveInputs.q);
+    if (liveInputs.rain != null && Number.isFinite(liveInputs.rain)) setRainfall24h(liveInputs.rain);
+    if (liveInputs.tide != null && Number.isFinite(liveInputs.tide)) setTideLevel(liveInputs.tide);
     setInfraState("S2");
     setCompareBaseline("S1");
     setEngineMode("fast_lgbm");
@@ -509,11 +527,19 @@ function DssWorkspace({
     setRetrofitDesignId(null);
     setUse4ZoneRain(false);
     setCustomBarriers((prev) => prev.length ? [] : prev);
-    setRainfallReferenceName(liveInputs.source === "dispatch"
-      ? { vi: `Công điện · ${liveInputs.dispatchRef}`, en: `Dispatch · ${liveInputs.dispatchRef}` }
-      : liveInputs.source === "evn_scada"
-        ? { vi: "EVN SCADA + Open-Meteo (24h qua)", en: "EVN SCADA + Open-Meteo (past 24h)" }
-        : { vi: "Open-Meteo + GloFAS (24h qua)", en: "Open-Meteo + GloFAS (past 24h)" });
+    const missingVi = [], missingEn = [];
+    for (const [value, vi, en] of [[liveInputs.q, "lưu lượng", "discharge"], [liveInputs.tide, "triều", "tide"]] as const) {
+      if (!Number.isFinite(value)) { missingVi.push(vi); missingEn.push(en); }
+    }
+    const rainLabel = liveInputs.rainRef
+      ? { vi: `Công điện · ${liveInputs.rainRef}`, en: `Dispatch · ${liveInputs.rainRef}` }
+      : Number.isFinite(liveInputs.rain)
+        ? { vi: "Open-Meteo · Hòa Thịnh (24h qua)", en: "Open-Meteo · Hòa Thịnh (past 24h)" }
+        : { vi: "Chưa có số liệu mưa 24h", en: "Past 24h rainfall unavailable" };
+    setRainfallReferenceName({
+      vi: rainLabel.vi + (missingVi.length ? ` · Thiếu số liệu ${missingVi.join(", ")}` : ""),
+      en: rainLabel.en + (missingEn.length ? ` · Missing ${missingEn.join(", ")}` : ""),
+    });
   }, [appliedLiveKey, liveInputs]);
 
   // Keep /dss clean while in Auto-Live mode so F5 keeps auto-updating; write query params in Manual mode
@@ -1067,7 +1093,9 @@ function DssWorkspace({
         activePresetId={activePresetId}
         dischargeRate={dischargeRate}
         rainfall24h={rainfall24h}
-        rainfallReferenceName={rainfallReferenceName[uiLang]}
+        rainfallReferenceName={autoLiveMode && liveRequestFailed && !liveInputs
+          ? (uiLang === "vi" ? "Chưa kết nối được nguồn mưa" : "Rainfall source unavailable")
+          : rainfallReferenceName[uiLang]}
         tideLevel={tideLevel}
         infraState={infraState}
         compareBaseline={compareBaseline}
