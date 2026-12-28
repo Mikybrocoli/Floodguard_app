@@ -889,6 +889,47 @@ def test_push_alerts_antispam_escalation_and_webgis_hooks():
         assert rs.json()["last_broadcast"] is not None
 
 
+def test_telegram_startup_retries_after_connect_error():
+    calls = []
+
+    async def fake_api(method, payload):
+        calls.append(method)
+        if method == "getMe":
+            if calls.count("getMe") == 1:
+                raise httpx.ConnectError("")
+            return {"username": "baha_retry_bot"}
+        if method == "setMyCommands":
+            return True
+        if method == "getUpdates":
+            await asyncio.sleep(0.05)
+            return []
+        return {}
+
+    async def _run():
+        bot = TelegramBotService(api_caller=fake_api)
+        with patch.object(config, "TELEGRAM_ENABLED", True), patch.object(config, "TELEGRAM_BOT_TOKEN", "dummy-token"):
+            try:
+                await bot.start()
+                assert not bot.is_running
+                assert bot.last_error == "ConnectError"
+                assert bot._init_retry_task is not None
+                bot._init_retry_task.cancel()
+                try:
+                    await bot._init_retry_task
+                except asyncio.CancelledError:
+                    pass
+                await bot._init_retry_loop(initial_delay_s=0.01)
+                assert bot.is_running
+                assert bot.bot_username == "baha_retry_bot"
+                assert bot.last_error is None
+            finally:
+                await bot.stop()
+            assert not bot.is_running
+            assert bot._init_retry_task is None
+
+    asyncio.run(_run())
+
+
 if __name__ == "__main__":
     try:
         test_telegram_subscription_crud_and_status_no_pii()
@@ -908,6 +949,8 @@ if __name__ == "__main__":
         print("7. Unblocked citizen report + photo/desc prompt + WebGIS AI spam filter OK")
         test_push_alerts_antispam_escalation_and_webgis_hooks()
         print("8. Anti-spam 6h, escalation, blocked auto-deactivation & WebGIS hooks OK")
+        test_telegram_startup_retries_after_connect_error()
+        print("9. Startup retry after ConnectError OK")
         print("ALL_TELEGRAM_BOT_TESTS_PASSED")
     finally:
         for suffix in ("", "-wal", "-shm"):

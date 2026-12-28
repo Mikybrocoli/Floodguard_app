@@ -533,6 +533,14 @@ export function OpsCenterModal({
                     ? "Đang tắt / Chờ kết nối"
                     : "Chưa cấu hình token"}
               </span>
+              {!tgStatus.running && tgStatus.configured && tgStatus.last_error && (
+                <span
+                  title={tgStatus.last_error}
+                  className="max-w-[220px] truncate rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
+                >
+                  {tgStatus.last_error}
+                </span>
+              )}
               {tgStatus.gemini_fallback_enabled && (
                 <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-xs font-semibold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
                   Gemini AI
@@ -581,6 +589,14 @@ export function OpsCenterModal({
                     ? "Đang tắt / Chờ kết nối"
                     : "Chưa cấu hình token"}
               </span>
+              {!zaloStatus.running && zaloStatus.configured && zaloStatus.last_error && (
+                <span
+                  title={zaloStatus.last_error}
+                  className="max-w-[220px] truncate rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
+                >
+                  {zaloStatus.last_error}
+                </span>
+              )}
               {zaloStatus.gemini_fallback_enabled && (
                 <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-xs font-semibold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
                   Gemini AI

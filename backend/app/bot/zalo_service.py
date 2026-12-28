@@ -215,6 +215,7 @@ class ZaloBotService:
         self._client: Optional[httpx.AsyncClient] = None
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._stop_event: Optional[asyncio.Event] = None
+        self._init_retry_task: Optional[asyncio.Task] = None
         self._poll_task: Optional[asyncio.Task] = None
         self._rain_task: Optional[asyncio.Task] = None
         self._bg_tasks: Set[asyncio.Task] = set()
@@ -410,14 +411,21 @@ class ZaloBotService:
         self._report_rate_log[cid] = recent
         return True
 
+    def _ensure_client(self) -> httpx.AsyncClient:
+        if self._client is None:
+            self._client = httpx.AsyncClient(
+                timeout=httpx.Timeout(config.ZALO_POLL_TIMEOUT_S + 15.0, connect=10.0),
+                transport=httpx.AsyncHTTPTransport(local_address="0.0.0.0", retries=2),
+            )
+        return self._client
+
     async def _call_api(self, method: str, payload: Dict[str, Any]) -> Any:
         if self._custom_api_caller is not None:
             return await self._custom_api_caller(method, payload)
         if not config.ZALO_BOT_TOKEN:
             raise ZaloApiError(400, "Missing Zalo bot token")
-        if self._client is None:
-            self._client = httpx.AsyncClient(timeout=httpx.Timeout(config.ZALO_POLL_TIMEOUT_S + 15.0))
-        resp = await self._client.post(self._endpoint(method), json=payload)
+        client = self._ensure_client()
+        resp = await client.post(self._endpoint(method), json=payload)
         if resp.status_code == 403:
             raise ZaloBlockedError("User blocked or disallowed bot")
         if resp.status_code >= 400:
@@ -449,8 +457,7 @@ class ZaloBotService:
             return await self._custom_photo_caller(str(chat_id), png_bytes, filename, clean_caption)
         if not config.ZALO_BOT_TOKEN:
             raise ZaloApiError(400, "Missing Zalo bot token")
-        if self._client is None:
-            self._client = httpx.AsyncClient(timeout=httpx.Timeout(config.ZALO_POLL_TIMEOUT_S + 15.0))
+        client = self._ensure_client()
 
         # Prefer public HTTPS URL as documented by Zalo Bot sendPhoto API.
         if config.PUBLIC_BASE_URL.startswith("https://"):
@@ -464,7 +471,7 @@ class ZaloBotService:
             except Exception as exc:
                 logger.warning("Zalo sendPhoto via HTTPS URL failed (%s); falling back to multipart", exc)
 
-        resp = await self._client.post(
+        resp = await client.post(
             self._endpoint("sendPhoto"),
             data={"chat_id": str(chat_id), "caption": clean_caption},
             files={"photo": (filename, png_bytes, "image/png")},
@@ -487,12 +494,11 @@ class ZaloBotService:
         if not _is_safe_public_url(photo_url):
             logger.warning("Blocked unsafe Zalo photo URL host")
             return None
-        if self._client is None:
-            self._client = httpx.AsyncClient(timeout=httpx.Timeout(config.ZALO_POLL_TIMEOUT_S + 15.0))
+        client = self._ensure_client()
         try:
             current_url = photo_url
             for _ in range(3):
-                resp = await self._client.get(current_url, follow_redirects=False, timeout=15.0)
+                resp = await client.get(current_url, follow_redirects=False, timeout=15.0)
                 if resp.status_code in (301, 302, 303, 307, 308):
                     loc = resp.headers.get("location", "").strip()
                     if not loc or not _is_safe_public_url(loc):
@@ -509,17 +515,7 @@ class ZaloBotService:
             logger.warning("Failed downloading Zalo citizen photo (%s)", type(exc).__name__)
             return None
 
-    async def start(self) -> None:
-        if self.is_running:
-            return
-        if not config.ZALO_ENABLED or not config.ZALO_BOT_TOKEN:
-            self.is_running = False
-            self.bot_id = None
-            self.bot_username = None
-            self.bot_name = None
-            return
-        self._loop = asyncio.get_running_loop()
-        self._stop_event = asyncio.Event()
+    async def _try_initialize(self) -> bool:
         try:
             me = await self._call_api("getMe", {})
             if isinstance(me, dict):
@@ -527,10 +523,10 @@ class ZaloBotService:
                 self.bot_username = str(me.get("account_name") or "") or None
                 self.bot_name = str(me.get("display_name") or "") or None
         except Exception as exc:
-            self.last_error = f"{type(exc).__name__}: {exc}"
+            self.last_error = f"{type(exc).__name__}: {exc}".rstrip(": ")
             logger.warning("Zalo bot failed to initialize: %s", self.last_error)
             self.is_running = False
-            return
+            return False
 
         self.is_running = True
         self.last_error = None
@@ -541,18 +537,46 @@ class ZaloBotService:
             self.bot_name or "unknown",
             self.bot_username or "unknown",
         )
+        return True
+
+    async def _init_retry_loop(self, initial_delay_s: float = 5.0) -> None:
+        delay = initial_delay_s
+        while self._stop_event is not None and not self._stop_event.is_set() and not self.is_running:
+            try:
+                await asyncio.wait_for(self._stop_event.wait(), timeout=delay)
+                break
+            except asyncio.TimeoutError:
+                pass
+            if await self._try_initialize():
+                break
+            delay = min(60.0, delay * 2.0)
+
+    async def start(self) -> None:
+        if self.is_running or (self._init_retry_task is not None and not self._init_retry_task.done()):
+            return
+        if not config.ZALO_ENABLED or not config.ZALO_BOT_TOKEN:
+            self.is_running = False
+            self.bot_id = None
+            self.bot_username = None
+            self.bot_name = None
+            return
+        self._loop = asyncio.get_running_loop()
+        self._stop_event = asyncio.Event()
+        if not await self._try_initialize():
+            self._init_retry_task = asyncio.create_task(self._init_retry_loop(), name="zalo-init-retry")
 
     async def stop(self) -> None:
         self.is_running = False
         if self._stop_event is not None:
             self._stop_event.set()
-        for task in (self._poll_task, self._rain_task):
+        for task in (self._init_retry_task, self._poll_task, self._rain_task):
             if task is not None:
                 task.cancel()
                 try:
                     await task
                 except asyncio.CancelledError:
                     pass
+        self._init_retry_task = None
         self._poll_task = None
         self._rain_task = None
         for task in list(self._bg_tasks):

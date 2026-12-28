@@ -86,6 +86,7 @@ class TelegramBotService:
         self._client: Optional[httpx.AsyncClient] = None
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._stop_event: Optional[asyncio.Event] = None
+        self._init_retry_task: Optional[asyncio.Task] = None
         self._poll_task: Optional[asyncio.Task] = None
         self._rain_task: Optional[asyncio.Task] = None
         self._bg_tasks: Set[asyncio.Task] = set()
@@ -176,15 +177,22 @@ class TelegramBotService:
         self._report_rate_log[cid] = recent
         return True
 
+    def _ensure_client(self) -> httpx.AsyncClient:
+        if self._client is None:
+            self._client = httpx.AsyncClient(
+                timeout=httpx.Timeout(config.TELEGRAM_POLL_TIMEOUT_S + 15.0, connect=10.0),
+                transport=httpx.AsyncHTTPTransport(local_address="0.0.0.0", retries=2),
+            )
+        return self._client
+
     async def _call_api(self, method: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         if self._custom_api_caller is not None:
             return await self._custom_api_caller(method, payload)
         if not config.TELEGRAM_BOT_TOKEN:
             raise TelegramApiError(400, "Missing bot token")
-        if self._client is None:
-            self._client = httpx.AsyncClient(timeout=httpx.Timeout(config.TELEGRAM_POLL_TIMEOUT_S + 15.0))
+        client = self._ensure_client()
         url = f"https://api.telegram.org/bot{config.TELEGRAM_BOT_TOKEN}/{method}"
-        resp = await self._client.post(url, json=payload)
+        resp = await client.post(url, json=payload)
         if resp.status_code == 403:
             raise TelegramBlockedError("User blocked bot")
         if resp.status_code >= 400:
@@ -212,13 +220,12 @@ class TelegramBotService:
                 return await self._custom_photo_caller(chat_id, png_bytes, filename, caption)
         if not config.TELEGRAM_BOT_TOKEN:
             raise TelegramApiError(400, "Missing bot token")
-        if self._client is None:
-            self._client = httpx.AsyncClient(timeout=httpx.Timeout(config.TELEGRAM_POLL_TIMEOUT_S + 15.0))
+        client = self._ensure_client()
         url = f"https://api.telegram.org/bot{config.TELEGRAM_BOT_TOKEN}/sendPhoto"
         form_data: Dict[str, str] = {"chat_id": str(chat_id), "caption": caption[:1024]}
         if reply_markup is not None:
             form_data["reply_markup"] = json.dumps(reply_markup, ensure_ascii=False)
-        resp = await self._client.post(
+        resp = await client.post(
             url,
             data=form_data,
             files={"photo": (filename, png_bytes, "image/png")},
@@ -245,8 +252,7 @@ class TelegramBotService:
             return await self._custom_media_editor(chat_id, message_id, png_bytes, filename, caption, reply_markup)
         if not config.TELEGRAM_BOT_TOKEN:
             raise TelegramApiError(400, "Missing bot token")
-        if self._client is None:
-            self._client = httpx.AsyncClient(timeout=httpx.Timeout(config.TELEGRAM_POLL_TIMEOUT_S + 15.0))
+        client = self._ensure_client()
         url = f"https://api.telegram.org/bot{config.TELEGRAM_BOT_TOKEN}/editMessageMedia"
         media_obj = {"type": "photo", "media": "attach://photo", "caption": caption[:1024]}
         form_data: Dict[str, str] = {
@@ -256,7 +262,7 @@ class TelegramBotService:
         }
         if reply_markup is not None:
             form_data["reply_markup"] = json.dumps(reply_markup, ensure_ascii=False)
-        resp = await self._client.post(
+        resp = await client.post(
             url,
             data=form_data,
             files={"photo": (filename, png_bytes, "image/png")},
@@ -286,14 +292,13 @@ class TelegramBotService:
             return raw if (raw and len(raw) <= _MAX_PHOTO_BYTES) else None
         if not config.TELEGRAM_BOT_TOKEN:
             return None
-        if self._client is None:
-            self._client = httpx.AsyncClient(timeout=httpx.Timeout(config.TELEGRAM_POLL_TIMEOUT_S + 15.0))
+        client = self._ensure_client()
         info = await self._call_api("getFile", {"file_id": file_id})
         file_path = str((info or {}).get("file_path") or "").lstrip("/")
         if not file_path:
             return None
         file_url = f"https://api.telegram.org/file/bot{config.TELEGRAM_BOT_TOKEN}/{file_path}"
-        resp = await self._client.get(file_url)
+        resp = await client.get(file_url)
         resp.raise_for_status()
         if len(resp.content) > _MAX_PHOTO_BYTES:
             return None
@@ -315,8 +320,42 @@ class TelegramBotService:
             payload["reply_markup"] = reply_markup
         return await self._call_api("sendMessage", payload)
 
+    async def _try_initialize(self) -> bool:
+        try:
+            me = await self._call_api("getMe", {})
+            self.bot_username = str(me.get("username") or "") if isinstance(me, dict) else None
+        except Exception as exc:
+            self.last_error = f"{type(exc).__name__}: {exc}".rstrip(": ")
+            logger.warning("Telegram bot failed to initialize: %s", self.last_error)
+            self.is_running = False
+            return False
+
+        try:
+            await self._call_api("setMyCommands", {"commands": _BOT_COMMANDS})
+        except Exception as exc:
+            logger.warning("Telegram bot setMyCommands failed (non-fatal): %s: %s", type(exc).__name__, exc)
+
+        self.is_running = True
+        self.last_error = None
+        self._poll_task = asyncio.create_task(self._poll_loop(), name="telegram-poll-loop")
+        self._rain_task = asyncio.create_task(self._early_rain_watch_loop(), name="telegram-rain-watch")
+        logger.info("Telegram bot started in Long Polling mode (@%s)", self.bot_username or "unknown")
+        return True
+
+    async def _init_retry_loop(self, initial_delay_s: float = 5.0) -> None:
+        delay = initial_delay_s
+        while self._stop_event is not None and not self._stop_event.is_set() and not self.is_running:
+            try:
+                await asyncio.wait_for(self._stop_event.wait(), timeout=delay)
+                break
+            except asyncio.TimeoutError:
+                pass
+            if await self._try_initialize():
+                break
+            delay = min(60.0, delay * 2.0)
+
     async def start(self) -> None:
-        if self.is_running:
+        if self.is_running or (self._init_retry_task is not None and not self._init_retry_task.done()):
             return
         if not config.TELEGRAM_ENABLED or not config.TELEGRAM_BOT_TOKEN:
             self.is_running = False
@@ -324,33 +363,21 @@ class TelegramBotService:
             return
         self._loop = asyncio.get_running_loop()
         self._stop_event = asyncio.Event()
-        try:
-            me = await self._call_api("getMe", {})
-            self.bot_username = str(me.get("username") or "") if isinstance(me, dict) else None
-            await self._call_api("setMyCommands", {"commands": _BOT_COMMANDS})
-        except Exception as exc:
-            self.last_error = f"{type(exc).__name__}: {exc}"
-            logger.warning("Telegram bot failed to initialize: %s", self.last_error)
-            self.is_running = False
-            return
-
-        self.is_running = True
-        self.last_error = None
-        self._poll_task = asyncio.create_task(self._poll_loop(), name="telegram-poll-loop")
-        self._rain_task = asyncio.create_task(self._early_rain_watch_loop(), name="telegram-rain-watch")
-        logger.info("Telegram bot started in Long Polling mode (@%s)", self.bot_username or "unknown")
+        if not await self._try_initialize():
+            self._init_retry_task = asyncio.create_task(self._init_retry_loop(), name="telegram-init-retry")
 
     async def stop(self) -> None:
         self.is_running = False
         if self._stop_event is not None:
             self._stop_event.set()
-        for task in (self._poll_task, self._rain_task):
+        for task in (self._init_retry_task, self._poll_task, self._rain_task):
             if task is not None:
                 task.cancel()
                 try:
                     await task
                 except asyncio.CancelledError:
                     pass
+        self._init_retry_task = None
         self._poll_task = None
         self._rain_task = None
         for task in list(self._bg_tasks):
