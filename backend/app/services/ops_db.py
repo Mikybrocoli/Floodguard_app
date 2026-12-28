@@ -5,14 +5,19 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import io
 import json
+import logging
 import math
 import re
 import sqlite3
 import threading
+import time
 from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import urlparse
+from urllib.parse import quote, unquote, urlparse
 
 from app.core.config import DATABASE_URL, OPS_DB_PATH, SPATIAL_DIR
+
+logger = logging.getLogger(__name__)
+_DSN_SPLIT_RE = re.compile(r"^(.*?)@([A-Za-z0-9.\-\[\]]+(?::\d+)?(?:/.*)?)$")
 
 _WRITE_LOCK = threading.Lock()
 _PG_RETURNING_ID_TABLES = (
@@ -321,6 +326,25 @@ class _PgConn:
             self.commit()
 
 
+def _normalize_postgres_dsn(raw_dsn: str) -> str:
+    dsn = (raw_dsn or "").strip().strip('"').strip("'").strip()
+    if dsn.lower().startswith("postgres://"):
+        dsn = "postgresql://" + dsn[len("postgres://"):]
+    if "://" not in dsn:
+        return dsn
+    scheme, rest = dsn.split("://", 1)
+    match = _DSN_SPLIT_RE.match(rest)
+    if not match:
+        return dsn
+    userinfo, hostpart = match.group(1), match.group(2)
+    if ":" not in userinfo:
+        return dsn
+    user, password = userinfo.split(":", 1)
+    safe_user = quote(unquote(user), safe="._-")
+    safe_password = quote(unquote(password), safe="")
+    return f"{scheme}://{safe_user}:{safe_password}@{hostpart}"
+
+
 def _connect_postgres() -> _PgConn:
     try:
         import psycopg
@@ -330,22 +354,33 @@ def _connect_postgres() -> _PgConn:
             "Install psycopg[binary]>=3.2.0 from backend/requirements.txt."
         ) from exc
 
-    dsn = DATABASE_URL
-    if dsn.lower().startswith("postgres://"):
-        dsn = "postgresql://" + dsn[len("postgres://"):]
-
-    host = (urlparse(dsn).hostname or "").lower()
+    dsn = _normalize_postgres_dsn(DATABASE_URL)
+    parsed = urlparse(dsn)
+    host = (parsed.hostname or "").lower()
     extra_kwargs: Dict[str, Any] = {}
     if "sslmode=" not in dsn.lower() and host not in ("localhost", "127.0.0.1", "::1"):
         extra_kwargs["sslmode"] = "require"
 
-    raw_conn = psycopg.connect(
-        dsn,
-        connect_timeout=10,
-        row_factory=_pg_row_factory,
-        prepare_threshold=None,
-        **extra_kwargs,
-    )
+    try:
+        raw_conn = psycopg.connect(
+            dsn,
+            connect_timeout=10,
+            row_factory=_pg_row_factory,
+            prepare_threshold=None,
+            **extra_kwargs,
+        )
+    except Exception as exc:
+        msg = str(exc).lower()
+        if "password authentication failed" in msg:
+            logger.error(
+                "PostgreSQL auth failed (host=%s, port=%s, user=%s). "
+                "Check Supabase Session Pooler user format (postgres.<project-ref>), "
+                "password without brackets/quotes, and allow 1-2 min after password reset.",
+                parsed.hostname,
+                parsed.port,
+                parsed.username,
+            )
+        raise
     return _PgConn(raw_conn)
 
 
@@ -374,7 +409,30 @@ def _get_conn():
 
 def init_db() -> None:
     with _WRITE_LOCK:
-        with _get_conn() as conn:
+        if _is_postgres():
+            last_exc: Optional[Exception] = None
+            for attempt in range(3):
+                try:
+                    _init_db_locked()
+                    return
+                except Exception as exc:
+                    last_exc = exc
+                    if attempt < 2:
+                        delay_s = 1.5 * (attempt + 1)
+                        logger.warning(
+                            "PostgreSQL init_db attempt %d/3 failed (%s); retrying in %.1fs",
+                            attempt + 1,
+                            type(exc).__name__,
+                            delay_s,
+                        )
+                        time.sleep(delay_s)
+            assert last_exc is not None
+            raise last_exc
+        _init_db_locked()
+
+
+def _init_db_locked() -> None:
+    with _get_conn() as conn:
             if _is_postgres():
                 conn.execute("SELECT pg_advisory_xact_lock(71558001)")
                 for stmt in _PG_SCHEMA_STATEMENTS:

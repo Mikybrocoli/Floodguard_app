@@ -54,7 +54,7 @@ interface Props {
   rainfall24h: number;
   tideLevel: number;
   infraState: "S0" | "S1" | "S2";
-  culvertAlpha: number;
+  culvertAlpha?: number;
   fieldSurveys: FieldSurveyRecord[];
   incidents: FloodIncident[];
   bulletins: OperationalBulletin[];
@@ -65,10 +65,10 @@ interface Props {
 }
 
 const inputCls =
-  "w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-500 focus:outline-none dark:border-[var(--line)] dark:bg-[var(--subtle)] dark:text-slate-100 dark:placeholder:text-slate-500";
+  "w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-500 dark:border-[var(--line)] dark:bg-[var(--subtle)] dark:text-slate-100 dark:placeholder:text-slate-500";
 
 const selectCls =
-  "rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 focus:border-sky-500 focus:outline-none dark:border-[var(--line)] dark:bg-[var(--subtle)] dark:text-slate-100";
+  "rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 focus:border-sky-500 dark:border-[var(--line)] dark:bg-[var(--subtle)] dark:text-slate-100";
 
 export function OpsCenterModal({
   apiKey,
@@ -81,7 +81,6 @@ export function OpsCenterModal({
   rainfall24h,
   tideLevel,
   infraState,
-  culvertAlpha,
   fieldSurveys,
   incidents,
   bulletins,
@@ -134,6 +133,8 @@ export function OpsCenterModal({
   const [selectedCpId, setSelectedCpId] = useState<string>(fieldSurveys[0]?.checkpoint_id ?? "CT01-CP-07");
   const [svChainage, setSvChainage] = useState("");
   const [svType, setSvType] = useState("Cống hộp BTCT");
+  const [svWidth, setSvWidth] = useState("");
+  const [svBarrels, setSvBarrels] = useState("");
   const [svWestHwm, setSvWestHwm] = useState("");
   const [svEastHwm, setSvEastHwm] = useState("");
   const [svBlockage, setSvBlockage] = useState("");
@@ -322,7 +323,7 @@ export function OpsCenterModal({
           rainfall_24h: rainfall24h,
           tide_level: tideLevel,
           infra_state: infraState,
-          culvert_alpha: culvertAlpha,
+          culvert_alpha: prediction.effective_culvert_alpha,
           inundated_area_km2: prediction.inundated_area_km2,
           west_p95_delta_h_m: prediction.backwater_delta_H_p95_m,
           road_impassable_pct: prediction.road_impassable_pct,
@@ -366,6 +367,8 @@ export function OpsCenterModal({
       await updateFieldSurvey(selectedCpId, {
         observed_chainage_km: svChainage || undefined,
         structure_type: svType || undefined,
+        aperture_width_m: svWidth ? Number(svWidth) : undefined,
+        barrel_count: svBarrels ? Number(svBarrels) : undefined,
         west_hwm_m: svWestHwm ? Number(svWestHwm) : undefined,
         east_hwm_m: svEastHwm ? Number(svEastHwm) : undefined,
         debris_blockage_pct: svBlockage ? Number(svBlockage) : undefined,
@@ -1018,7 +1021,7 @@ export function OpsCenterModal({
                       onClick={handleRunIncidentAiFilter}
                       disabled={aiFiltering || !apiKey}
                       title={!apiKey ? "Nhập Mã Chỉ huy ở góc trên phải để bật AI lọc rác" : "Kích hoạt Gemini AI phân loại báo cáo hợp lệ / rác"}
-                      className="inline-flex items-center gap-1 rounded bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-indigo-500 disabled:opacity-50"
+                      className="inline-flex items-center gap-1 rounded bg-sky-700 px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-sky-600 disabled:opacity-50"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
                       <span>{aiFiltering ? "Đang lọc AI..." : "Kích hoạt AI lọc báo cáo rác"}</span>
@@ -1028,7 +1031,7 @@ export function OpsCenterModal({
                         type="button"
                         onClick={handleResolveAllSpam}
                         disabled={!apiKey}
-                        className="inline-flex items-center gap-1 rounded border border-rose-300 bg-rose-50 px-2 py-1 text-[10.5px] font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-300"
+                        className="inline-flex items-center gap-1 rounded border border-rose-300 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-300"
                       >
                         <Trash2 className="h-3 w-3" />
                         <span>Đóng tất cả nghi rác</span>
@@ -1049,8 +1052,9 @@ export function OpsCenterModal({
                     <button
                       key={key}
                       type="button"
+                      aria-pressed={aiFilterView === key}
                       onClick={() => setAiFilterView(key)}
-                      className={`rounded px-2 py-0.5 text-[10.5px] font-medium transition-colors ${
+                      className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
                         aiFilterView === key
                           ? "bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900"
                           : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-[var(--line)] dark:bg-[var(--subtle)] dark:text-slate-300"
@@ -1078,12 +1082,12 @@ export function OpsCenterModal({
                       <span className="font-semibold text-slate-900 dark:text-slate-100">{inc.location_name}</span>
                       <div className="flex items-center gap-1">
                         {inc.ai_triage_status === "VALID" && (
-                          <span className="rounded bg-indigo-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-indigo-800 dark:bg-indigo-500/20 dark:text-indigo-200">
+                          <span className="rounded bg-emerald-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200">
                             AI: HỢP LỆ
                           </span>
                         )}
                         {inc.ai_triage_status === "SPAM" && (
-                          <span className="rounded bg-rose-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-rose-800 dark:bg-rose-500/20 dark:text-rose-200">
+                          <span className="rounded bg-rose-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-rose-800 dark:bg-rose-500/20 dark:text-rose-200">
                             AI: NGHI RÁC
                           </span>
                         )}
@@ -1106,8 +1110,9 @@ export function OpsCenterModal({
                     </div>
                     <p className="mt-1 text-xs text-slate-700 dark:text-slate-300">{inc.description}</p>
                     {inc.ai_triage_reason && (
-                      <p className="mt-1 rounded bg-indigo-50/80 px-2 py-1 text-[11px] text-indigo-900 dark:bg-indigo-500/10 dark:text-indigo-200">
-                        🤖 {inc.ai_triage_reason}
+                      <p className="mt-1 flex items-start gap-1.5 rounded border border-[var(--line)] bg-[var(--subtle)] px-2 py-1 text-[11px] text-[var(--popup-text)]">
+                        <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+                        <span>{inc.ai_triage_reason}</span>
                       </p>
                     )}
                     {inc.photo_url && (
@@ -1238,6 +1243,24 @@ export function OpsCenterModal({
                 />
                 <input
                   type="number"
+                  step="0.1"
+                  min="0.1"
+                  value={svWidth}
+                  onChange={(e) => setSvWidth(e.target.value)}
+                  placeholder="Rộng cửa cống (m)"
+                  className={`${inputCls} font-mono tabular-nums`}
+                />
+                <input
+                  type="number"
+                  step="1"
+                  min="1"
+                  value={svBarrels}
+                  onChange={(e) => setSvBarrels(e.target.value)}
+                  placeholder="Số khoang"
+                  className={`${inputCls} font-mono tabular-nums`}
+                />
+                <input
+                  type="number"
                   step="0.01"
                   value={svBlockage}
                   onChange={(e) => setSvBlockage(e.target.value)}
@@ -1284,9 +1307,9 @@ export function OpsCenterModal({
               </form>
 
               <div className="flex flex-wrap gap-2">
-                <input value={reviewerName} onChange={(e) => setReviewerName(e.target.value)} placeholder="Tên người duyệt số đo" className={inputCls} />
+                <input value={reviewerName} onChange={(e) => setReviewerName(e.target.value)} placeholder="Tên người duyệt số đo" className={`${inputCls} min-w-[200px] flex-1 sm:w-auto`} />
                 <button type="button" disabled={!apiKey || reviewerName.trim().length < 2}
-                  className="rounded bg-emerald-700 px-3 py-2 text-xs text-white disabled:opacity-50"
+                  className="shrink-0 rounded bg-emerald-700 px-3 py-2 text-xs text-white disabled:opacity-50"
                   onClick={() => verifyFieldSurvey(selectedCpId, reviewerName, apiKey)
                     .then(() => { setStatusMsg(`Đã xác minh ${selectedCpId}; lịch sử duyệt đã được lưu.`); onRefreshOps(); })
                     .catch((err: Error) => setStatusMsg(err.message))}>

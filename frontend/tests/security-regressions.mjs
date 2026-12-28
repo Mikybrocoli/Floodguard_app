@@ -96,6 +96,17 @@ const server = http.createServer(async (req, res) => {
         worst_case_prediction: null,
       });
     }
+    if (url.pathname === "/api/monitoring/stations") {
+      return json({
+        fetched_at: "2026-12-08T00:00:00Z",
+        source_mode: "offline_fallback",
+        hours: 72,
+        reservoirs: [],
+        river_gauges: [],
+        rain_subzones: [],
+        active_station_alerts: [],
+      });
+    }
     if (url.pathname === "/api/ops/summary") return json({ total_field_checkpoints: 0, verified_field_checkpoints: 0, open_incidents_count: 0, total_incidents_count: 0, active_bulletin: null });
     if (url.pathname.startsWith("/api/ops/")) return json({ items: [] });
     if (url.pathname.startsWith("/api/")) return json({ detail: "unneeded fixture endpoint" }, 503);
@@ -163,27 +174,42 @@ try {
   await send("Network.enable");
   await send("Fetch.enable", { patterns: [{urlPattern: "https://*"}] });
   await send("Page.navigate", { url: `${origin}/` });
-  await until(() => evaluate(`document.body.textContent.includes('THEO DÕI NỀN')`));
+  await until(() => evaluate(`document.body.textContent.toUpperCase().includes('THEO DÕI NỀN')`));
   assert.equal(await evaluate(`document.body.textContent.includes('16.100')`), false, "Public background mode must not show 16.100 superflood");
-  assert.equal(await evaluate(`!!document.querySelector('button[aria-label="Định vị vị trí hiện tại của tôi"]')`), true, "Public view must expose personal GPS button");
+  assert.equal(await evaluate(`!!document.querySelector('button[aria-label="Định vị vị trí hiện tại của tôi (GPS)"], button[aria-label="Định vị GPS của tôi"]')`), true, "Public view must expose personal GPS button");
+  assert.equal(await evaluate(`!!document.querySelector('button[aria-label^="Dời mặt cắt ngang"]')`), false, "Citizen view must not expose transect button");
+  await evaluate(`(() => { const el = document.querySelector('[aria-label="Map"]') || document.querySelector('.maplibregl-canvas'); const r = el.getBoundingClientRect(); el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 })); })()`);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(await evaluate(`document.body.textContent.includes('SAFE')`), false, "Citizen view must not show fabricated SAFE badge without model result");
   await evaluate(`Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Địa hình')?.click()`);
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(runtimeErrors.length, 0, JSON.stringify(runtimeErrors));
-  console.log("PASS: public route (/) opens safely in BACKGROUND_WATCH mode with GPS locator & Topo basemap");
+  console.log("PASS: public route (/) opens safely in BACKGROUND_WATCH mode without SAFE/transect bugs");
 
-  await send("Page.navigate", { url: `${origin}/dss` });
-  await until(() => evaluate(`!!document.querySelector('input[type="range"][min="1000"]')`));
-  const openReport = `document.querySelector('button[title="Xuất Báo cáo Kịch bản & Dữ liệu GeoJSON"]').click()`;
-  await evaluate(openReport);
-  await until(() => evaluate(`!!document.getElementById('report-modal-title')`));
+  await send("Page.navigate", { url: `${origin}/dss?q=16100` });
+  await until(() => evaluate(`!!document.querySelector('input[type="range"][min="0"][max="20000"]')`));
+  const runModel = () => evaluate(`Array.from(document.querySelectorAll('button')).find((b) => /^Chạy /.test(b.textContent?.trim() || ''))?.click()`);
+  await runModel();
+  await until(() => requests.includes(16100));
+  const openReport = async () => {
+    await evaluate(`document.querySelector('button[aria-label="Tiện ích hệ thống (Báo cáo, Chia sẻ, Đồng bộ)"]').click()`);
+    await until(() => evaluate(`Array.from(document.querySelectorAll('button')).some((b) => b.textContent?.includes('Xuất Báo cáo & GeoJSON') && !b.disabled)`));
+    await evaluate(`Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.includes('Xuất Báo cáo & GeoJSON')).click()`);
+    await until(() => evaluate(`!!document.getElementById('report-modal-title')`));
+  };
+  await openReport();
   assert.match(await evaluate(`document.querySelector('[aria-labelledby="report-modal-title"]').textContent`), /16\.100/);
-  const changeQ = (q) => evaluate(`(() => { const e = document.querySelector('input[type="range"][min="1000"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, '${q}'); e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  const changeQ = async (q) => {
+    await evaluate(`(() => { const e = document.querySelector('input[type="range"][min="0"][max="20000"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, '${q}'); e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await runModel();
+  };
   await changeQ(6000);
   await until(() => requests.includes(6000));
   assert.equal(await evaluate(`!!document.getElementById('report-modal-title')`), false, "Stale report must disappear while new result is pending");
   await changeQ(7000);
-  await until(() => evaluate(`!!document.getElementById('report-modal-title')`));
+  await until(() => requests.includes(7000));
   await new Promise((r) => setTimeout(r, 1200));
+  await openReport();
   const report = await evaluate(`document.querySelector('[aria-labelledby="report-modal-title"]').textContent`);
   assert.match(report, /7\.000/); assert.doesNotMatch(report, /6\.000/);
   const href = await evaluate(`document.querySelector('a[download="baha_flood_scenario.geojson"]').href`);
@@ -194,6 +220,25 @@ try {
   await until(() => evaluate(`document.body.textContent.includes('synthetic prediction failure')`));
   assert.equal(await evaluate(`!!document.getElementById('report-modal-title')`), false);
   console.log("PASS: failed prediction cannot export the previous result");
+
+  await send("Emulation.setDeviceMetricsOverride", { width: 320, height: 640, deviceScaleFactor: 1, mobile: true });
+  await new Promise((r) => setTimeout(r, 250));
+  const overflowCheck = await evaluate(`(() => {
+    const header = document.querySelector('header.workspace-header');
+    const btns = Array.from(header.querySelectorAll('button')).filter((b) => {
+      const r = b.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    });
+    const clipped = btns.filter((b) => {
+      const r = b.getBoundingClientRect();
+      return r.right > 320.5 || r.left < -0.5;
+    }).map((b) => ({ label: b.getAttribute('aria-label') || b.textContent?.trim(), left: b.getBoundingClientRect().left, right: b.getBoundingClientRect().right }));
+    return { scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth, clipped };
+  })()`);
+  assert.ok(overflowCheck.scrollWidth <= 320, `Horizontal overflow at 320px: ${JSON.stringify(overflowCheck)}`);
+  assert.equal(overflowCheck.clipped.length, 0, `Clipped header buttons at 320px: ${JSON.stringify(overflowCheck)}`);
+  console.log("PASS: zero horizontal overflow and zero clipped header buttons at 320x640");
+  await send("Emulation.clearDeviceMetricsOverride");
   const inert = await evaluate(`(async () => { const { popupContent } = await import('/popupContent.js');
     const payload = '<img src=x onerror="window.__xssExecuted=true">';
     const root = popupContent([{text: payload}, {text: '<script>window.__xssExecuted=true</script>'}]);

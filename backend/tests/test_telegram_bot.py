@@ -147,7 +147,8 @@ def test_two_tier_safety_background_watch_dry_and_live_official():
             # BACKGROUND_WATCH even when dry -> shows current status (not flooded), NO scenario buttons
             bg_dry = await flood_formatter.inspect_location_two_tier(12.978, 109.245, "Xã Hòa Thịnh")
             assert bg_dry["mode"] == "BACKGROUND_WATCH"
-            assert "chưa có Công điện xả đập chính thức" in bg_dry["text"]
+            assert "chưa có Công điện xả đập chính thức" not in bg_dry["text"]
+            assert "Xả đập gần nhất" in bg_dry["text"]
             assert "Tình trạng ngập hiện tại" in bg_dry["text"]
             assert "Hiện không ngập" in bg_dry["text"]
             assert "0,00 m" in bg_dry["text"]

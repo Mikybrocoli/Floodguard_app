@@ -34,25 +34,30 @@ OPS_DIR = DATA_DIR / "operational"
 OPS_DIR.mkdir(parents=True, exist_ok=True)
 INCIDENT_PHOTOS_DIR = OPS_DIR / "incident_photos"
 INCIDENT_PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
+def _clean_env_value(val: str) -> str:
+    return val.strip().strip('"').strip("'").strip()
+
+
 OPS_DB_PATH = Path(os.getenv("BAHA_OPS_DB_PATH", str(OPS_DIR / "floodguard_ops.db")))
-DATABASE_URL = os.getenv("BAHA_DATABASE_URL", os.getenv("DATABASE_URL", "")).strip()
-SUPABASE_URL = os.getenv("BAHA_SUPABASE_URL", os.getenv("SUPABASE_URL", "")).strip().rstrip("/")
+DATABASE_URL = _clean_env_value(os.getenv("BAHA_DATABASE_URL", os.getenv("DATABASE_URL", "")))
+SUPABASE_URL = _clean_env_value(os.getenv("BAHA_SUPABASE_URL", os.getenv("SUPABASE_URL", ""))).rstrip("/")
 SUPABASE_SERVICE_ROLE_KEY = (
-    os.getenv("BAHA_SUPABASE_SERVICE_ROLE_KEY", "").strip()
-    or os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
-    or os.getenv("SUPABASE_SECRET_KEY", "").strip()
+    _clean_env_value(os.getenv("BAHA_SUPABASE_SERVICE_ROLE_KEY", ""))
+    or _clean_env_value(os.getenv("SUPABASE_SERVICE_ROLE_KEY", ""))
+    or _clean_env_value(os.getenv("SUPABASE_SECRET_KEY", ""))
 )
-SUPABASE_PHOTO_BUCKET = os.getenv("BAHA_SUPABASE_PHOTO_BUCKET", "incident-photos").strip() or "incident-photos"
+SUPABASE_PHOTO_BUCKET = _clean_env_value(os.getenv("BAHA_SUPABASE_PHOTO_BUCKET", "incident-photos")) or "incident-photos"
 FRONTEND_DIST_DIR = Path(os.getenv("BAHA_FRONTEND_DIST", str(APP_ROOT_DIR / "frontend" / "dist")))
 
 APP_TITLE = "BaHa-FloodGuard Production WebGIS & DSS"
 APP_VERSION = "3.1.0"
 ENV_MODE = os.getenv("BAHA_ENV", "production").lower()
-OPERATOR_API_KEY = os.getenv("BAHA_OPERATOR_API_KEY", "").strip()
-EXPERT_ACCESS_PASSWORD = os.getenv("BAHA_EXPERT_ACCESS_PASSWORD", "").strip()
+OPERATOR_API_KEY = _clean_env_value(os.getenv("BAHA_OPERATOR_API_KEY", ""))
+EXPERT_ACCESS_PASSWORD = _clean_env_value(os.getenv("BAHA_EXPERT_ACCESS_PASSWORD", ""))
 LIVE_METEO_TTL_S = int(os.getenv("BAHA_LIVE_METEO_TTL_SECONDS", "600"))
 LIVE_AUTO_REFRESH_S = int(os.getenv("BAHA_LIVE_AUTO_REFRESH_SECONDS", str(LIVE_METEO_TTL_S)))
 EVN_SCADA_ENABLED = os.getenv("BAHA_EVN_SCADA_ENABLED", "true").lower() in ("1", "true", "yes")
+EVN_SCADA_PROXY_URL = _clean_env_value(os.getenv("BAHA_EVN_SCADA_PROXY_URL", ""))
 ENABLE_AUTO_SYNC = os.getenv("BAHA_ENABLE_AUTO_SYNC", "false").lower() in ("1", "true", "yes")
 ENABLE_LIGHT_AUTO_SYNC = os.getenv("BAHA_ENABLE_LIGHT_AUTO_SYNC", "true").lower() in ("1", "true", "yes")
 TELEMETRY_FEED_URL = os.getenv("BAHA_TELEMETRY_FEED_URL", "").strip()

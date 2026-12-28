@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import { AlertTriangle, CloudRain, Droplets, Gauge, X } from "lucide-react";
 import type { UiLang } from "../i18n";
 import type {
@@ -15,17 +16,37 @@ interface Props {
 }
 
 export function StationChartModal({ uiLang, station, allRainSubzones = [], onClose }: Props) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const open = station !== null;
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!open || !dialog) return;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dialog.showModal();
+    return () => {
+      dialog.close();
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, [open]);
+
+  const dismiss = () => {
+    dialogRef.current?.close();
+    onClose();
+  };
   if (!station) return null;
   const locale = uiLang === "en" ? "en-US" : "vi-VN";
 
   return (
-    <div
+    <dialog
+      ref={dialogRef}
+      aria-labelledby="station-modal-title"
+      onCancel={(event) => { event.preventDefault(); dismiss(); }}
       className="dialog-backdrop"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) dismiss();
       }}
     >
-      <div role="dialog" aria-modal="true" aria-labelledby="station-modal-title" className="dialog-sheet max-w-3xl">
+      <div className="dialog-sheet max-w-3xl">
         <div className="flex items-center justify-between border-b border-[var(--line)] px-4 py-3">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-sky-300 bg-sky-50 text-sky-700 dark:border-sky-500/35 dark:bg-sky-500/15 dark:text-sky-300">
@@ -59,8 +80,7 @@ export function StationChartModal({ uiLang, station, allRainSubzones = [], onClo
           </div>
           <button
             type="button"
-            onClick={onClose}
-            autoFocus
+            onClick={dismiss}
             aria-label={uiLang === "vi" ? "Đóng biểu đồ trạm" : "Close station chart"}
             className="rounded p-1.5 text-[var(--muted)] hover:bg-[var(--subtle)] hover:text-[var(--popup-text)]"
           >
@@ -84,7 +104,7 @@ export function StationChartModal({ uiLang, station, allRainSubzones = [], onClo
           )}
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }
 
@@ -112,7 +132,7 @@ function ReservoirPanel({
   const W = 640;
   const H = 200;
   const padL = 54;
-  const padR = 54;
+  const padR = 82;
   const padT = 18;
   const padB = 30;
   const maxQ = Math.max(
@@ -261,12 +281,22 @@ function RiverGaugePanel({
   const pct = (v: number) => Math.min(100, Math.max(0, ((v - minLvl) / Math.max(maxLvl - minLvl, 1)) * 100));
 
   const marks = [
-    { label: "BĐ1", val: gauge.bd1_m, color: "#10b981" },
-    { label: "BĐ2", val: gauge.bd2_m, color: "#f59e0b" },
-    { label: "BĐ3", val: gauge.bd3_m, color: "#ef4444" },
-    { label: "Đỉnh 1993", val: gauge.peak_1993_m, color: "#8b5cf6" },
-    { label: "Đỉnh 2025", val: gauge.peak_2025_m, color: "#be123c" },
+    { label: "BĐ1", short: "BĐ1", val: gauge.bd1_m, color: "#10b981" },
+    { label: "BĐ2", short: "BĐ2", val: gauge.bd2_m, color: "#f59e0b" },
+    { label: "BĐ3", short: "BĐ3", val: gauge.bd3_m, color: "#ef4444" },
+    { label: "Đỉnh 1993", short: "1993", val: gauge.peak_1993_m, color: "#8b5cf6" },
+    { label: "Đỉnh 2025", short: "2025", val: gauge.peak_2025_m, color: "#be123c" },
   ];
+  const positionedMarks = marks.reduce<Array<(typeof marks)[number] & { pos: number; tier: 0 | 1 }>>(
+    (acc, m) => {
+      const pos = pct(m.val);
+      const prev = acc[acc.length - 1];
+      const tier: 0 | 1 = prev && pos - prev.pos < 14 ? (prev.tier === 0 ? 1 : 0) : 0;
+      acc.push({ ...m, pos, tier });
+      return acc;
+    },
+    []
+  );
 
   return (
     <>
@@ -290,38 +320,51 @@ function RiverGaugePanel({
       </div>
 
       <div className="rounded-lg border border-[var(--line)] bg-[var(--subtle)] p-4">
-        <div className="mb-3 font-semibold">
+        <div className="mb-2 font-semibold">
           {uiLang === "vi"
             ? "Thước mực nước so với ngưỡng Báo động BĐ1–BĐ3 & Lịch sử"
             : "Stage Bar vs Official BĐ1–BĐ3 & Historical Peaks"}
         </div>
-        <div className="relative h-12 rounded-md border border-[var(--line)] bg-white dark:bg-[#0f1114]">
-          {marks.map((m) => (
-            <div
-              key={m.label}
-              style={{ left: `${pct(m.val)}%`, borderColor: m.color }}
-              className="absolute bottom-0 top-0 border-l-2"
-              title={`${m.label}: ${m.val} m`}
-            >
-              <span
-                style={{ color: m.color }}
-                className="absolute -top-5 -translate-x-1/2 whitespace-nowrap font-mono text-[10px] font-semibold"
+        <div className="relative mt-10 h-12 rounded-md border border-[var(--line)] bg-white dark:bg-[#0f1114]">
+          {positionedMarks.map((m) => {
+            const alignClass = m.pos < 10 ? "translate-x-0" : m.pos > 90 ? "-translate-x-full" : "-translate-x-1/2";
+            const topClass = m.tier === 1 ? "-top-9" : "-top-5";
+            return (
+              <div
+                key={m.label}
+                style={{ left: `${m.pos}%`, borderColor: m.color }}
+                className="absolute bottom-0 top-0 border-l-2"
+                title={`${m.label}: ${m.val.toFixed(2)} m`}
               >
-                {m.label}
-              </span>
-              <span className="absolute -bottom-5 -translate-x-1/2 whitespace-nowrap font-mono text-[10px] text-[var(--muted)]">
-                {m.val}
-              </span>
-            </div>
-          ))}
+                <span
+                  style={{ color: m.color }}
+                  className={`absolute ${topClass} ${alignClass} whitespace-nowrap font-mono text-[11px] font-semibold`}
+                >
+                  {m.short}
+                </span>
+              </div>
+            );
+          })}
           {gauge.current_stage_m != null && (
             <div
               style={{ width: `${pct(gauge.current_stage_m)}%` }}
-              className="h-full rounded-l-md bg-sky-500/35 transition-all"
+              className="h-full rounded-l-md bg-sky-500/35 transition-[width] duration-200"
             />
           )}
         </div>
-        <div className="mt-7 flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-900 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-200">
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {positionedMarks.map((m) => (
+            <span
+              key={m.label}
+              className="inline-flex items-center gap-1.5 rounded border border-[var(--line)] bg-[var(--panel)] px-2 py-0.5 font-mono text-[11px] tabular-nums"
+            >
+              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: m.color }} />
+              <span>{m.label}:</span>
+              <b>{m.val.toFixed(2)} m</b>
+            </span>
+          ))}
+        </div>
+        <div className="mt-3 flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-900 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-200">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{gauge.datum_note}</span>
         </div>

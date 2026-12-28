@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 
@@ -29,6 +29,45 @@ def _read_optional_json(name: str) -> Dict[str, Any] | None:
         return json.loads(path.read_text(encoding="utf-8-sig"))
     except Exception:
         return None
+
+
+def load_paper2_defense_cba_summary(eng: Optional[SurrogateEngine] = None) -> Dict[str, Any]:
+    """Join the lightweight hydraulic, Pareto and economic results by design ID."""
+    data = eng.research_metrics.get("paper2_defense_cba", {}) if eng else {}
+    configs = data.get("culvert_configs", {})
+    cba = data.get("cba", {})
+    portfolios = []
+    for row in data.get("tier_a_designs", []):
+        config = configs.get(row.get("l2_config"), {})
+        portfolios.append({
+            **row, **config, **cba.get("designs", {}).get(row["design_id"], {}),
+            "l3_floodway": row.get("l3_config") == "l3_4km_080",
+        })
+    pareto = data.get("pareto", {}).get("zrt_major_operational_equiv_cost", {})
+    lead_times = ("lead_0h", "lead_18h", "lead_30h", "lead_42h")
+    return {
+        "available": bool(portfolios),
+        "c4_available": bool(eng and eng.c4_available),
+        "channel_calibration": data.get("stage0_calibration", {}),
+        "empirical_storage_2020_2025": data.get("empirical_storage_2020_2025", {}),
+        "l1_storm_h_tiers": data.get("l1_analysis", {}).get("storms", {}).get("Storm_H", {}).get("tiers", {}),
+        "l3_summary": data.get("l3_configs", {}).get("l3_4km_080", {}),
+        "portfolios": portfolios,
+        "pareto_frontier": pareto.get("frontier_ids") or pareto.get("frontier", []),
+        "knee_point": pareto.get("knee_point"),
+        "firo_uncertainty": {
+            "lead_time_summary": {
+                storm: {
+                    strategy: {lead: leads[lead] for lead in lead_times if lead in leads}
+                    for strategy, leads in strategies.items()
+                }
+                for storm, strategies in data.get("lead_time_summary", {}).items()
+            },
+            "trigger_curve": data.get("trigger_curve", {}),
+        },
+        "cba_assumptions": cba.get("assumptions", {}),
+        "baseline_storm_h_damage_musd": cba.get("baseline_Storm_H_damage_MUSD"),
+    }
 
 
 def load_paper2_predictability_summary() -> Dict[str, Any]:

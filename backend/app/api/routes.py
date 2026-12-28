@@ -49,7 +49,7 @@ from app.schemas.flood import (
     PublicUncertaintySummary,
     StacIngestRequest,
 )
-from app.services import excel_export, live_weather, ops_db, paper2_forecast, photo_storage, sar_stac_ingest
+from app.services import evn_scada, excel_export, live_weather, ops_db, paper2_forecast, photo_storage, sar_stac_ingest
 
 router = APIRouter(prefix="/api", tags=["flood"])
 
@@ -78,6 +78,7 @@ def health_check():
         "mesh_shape": [eng.H, eng.W],
         "active_cells": int(eng.active_fp.sum()),
         "models_loaded": True,
+        "c4_available": eng.c4_available,
         "lsg_available": eng.lsg_available,
         "lsg_version": eng.lsg_version,
         "data_version": sync_manager.data_version,
@@ -132,6 +133,8 @@ def get_metadata():
             hotspot_meta["max_delta_h_m"] = float(gap_c["max_delta_H_CT01_30m_m"])
     return {
         "presets": PRESET_SCENARIOS,
+        "c4_available": eng.c4_available,
+        "paper2_defense_cba": m.get("paper2_defense_cba", {}),
         "sar_overlays": sar_stac_ingest.load_sar_catalog(),
         "hotspot_30m_meta": hotspot_meta,
         "permanent_water_meta": {
@@ -238,6 +241,22 @@ def _parse_optional_spatial_overrides(
         raise HTTPException(status_code=422, detail=f"Invalid spatial query override: {exc}") from exc
 
 
+def _parse_optional_seg_alphas(seg_alphas_json: Optional[str]) -> Optional[List[float]]:
+    if seg_alphas_json is None:
+        return None
+    s = seg_alphas_json.strip()
+    if not s or s == "null":
+        return None
+    try:
+        parsed = json.loads(s)
+        if not isinstance(parsed, list):
+            raise ValueError("seg_alphas_json must be a JSON list")
+        validated = PredictFloodRequest(seg_alphas=parsed)
+        return validated.seg_alphas
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid seg_alphas_json override: {exc}") from exc
+
+
 @router.get("/cross-section", response_model=CrossSectionResponse, dependencies=[Depends(_prediction_slot)])
 def get_cross_section(
     lat: float = Query(13.0004, ge=12.89, le=13.17),
@@ -249,15 +268,26 @@ def get_cross_section(
     engine_mode: Literal["fast_lgbm", "lsg_hybrid"] = Query("fast_lgbm"),
     culvert_alpha: float = Query(0.06, ge=0.01, le=0.40),
     retrofit_design_id: Optional[str] = Query(None),
+    seg_alphas_json: Optional[str] = Query(None, max_length=128),
     downstream_rain_4zones_json: Optional[str] = Query(None, max_length=256),
     custom_barriers_json: Optional[str] = Query(None, max_length=4096),
+    channel_profile: Literal["paper1_base", "c4_d35_n025"] = Query("c4_d35_n025"),
+    l1_tier: Optional[Literal["L1_low", "L1_med", "L1_high"]] = Query(None),
+    rail_alpha: float = Query(0.06, ge=0.01, le=0.40),
+    ql1a_alpha: float = Query(0.06, ge=0.01, le=0.40),
+    l3_floodway: bool = Query(False),
 ):
+    seg_alphas = _parse_optional_seg_alphas(seg_alphas_json)
     rain4, barriers = _parse_optional_spatial_overrides(downstream_rain_4zones_json, custom_barriers_json)
     eng = get_engine()
     h_act, h_base, _, _, _, _, _, _ = eng.predict_grids(
-        discharge_rate, rainfall_24h, tide_level, infra_state, compare_baseline, engine_mode, culvert_alpha, retrofit_design_id, None, rain4, barriers
+        discharge_rate, rainfall_24h, tide_level, infra_state, compare_baseline, engine_mode, culvert_alpha, retrofit_design_id, seg_alphas, rain4, barriers,
+        channel_profile=channel_profile, l1_tier=l1_tier, rail_alpha=rail_alpha,
+        ql1a_alpha=ql1a_alpha, l3_floodway=l3_floodway,
     )
-    return eng.extract_cross_section_from_grids(h_act, h_base, lat, infra_state, compare_baseline)
+    return eng.extract_cross_section_from_grids(
+        h_act, h_base, lat, infra_state, compare_baseline, l3_floodway=l3_floodway
+    )
 
 
 @router.get("/point-inspect", response_model=PointInspectResponse, dependencies=[Depends(_prediction_slot)])
@@ -272,13 +302,22 @@ def point_inspect(
     engine_mode: Literal["fast_lgbm", "lsg_hybrid"] = Query("fast_lgbm"),
     culvert_alpha: float = Query(0.06, ge=0.01, le=0.40),
     retrofit_design_id: Optional[str] = Query(None),
+    seg_alphas_json: Optional[str] = Query(None, max_length=128),
     downstream_rain_4zones_json: Optional[str] = Query(None, max_length=256),
     custom_barriers_json: Optional[str] = Query(None, max_length=4096),
+    channel_profile: Literal["paper1_base", "c4_d35_n025"] = Query("c4_d35_n025"),
+    l1_tier: Optional[Literal["L1_low", "L1_med", "L1_high"]] = Query(None),
+    rail_alpha: float = Query(0.06, ge=0.01, le=0.40),
+    ql1a_alpha: float = Query(0.06, ge=0.01, le=0.40),
+    l3_floodway: bool = Query(False),
 ):
+    seg_alphas = _parse_optional_seg_alphas(seg_alphas_json)
     rain4, barriers = _parse_optional_spatial_overrides(downstream_rain_4zones_json, custom_barriers_json)
     eng = get_engine()
     return eng.inspect_point(
-        lat, lon, discharge_rate, rainfall_24h, tide_level, infra_state, compare_baseline, engine_mode, culvert_alpha, retrofit_design_id, rain4, barriers
+        lat, lon, discharge_rate, rainfall_24h, tide_level, infra_state, compare_baseline, engine_mode, culvert_alpha, retrofit_design_id, rain4, barriers,
+        channel_profile=channel_profile, l1_tier=l1_tier, rail_alpha=rail_alpha,
+        ql1a_alpha=ql1a_alpha, l3_floodway=l3_floodway, seg_alphas=seg_alphas,
     )
 
 
@@ -590,13 +629,20 @@ async def export_report_xlsx(
     engine_mode: Literal["fast_lgbm", "lsg_hybrid"] = Query("fast_lgbm"),
     culvert_alpha: float = Query(0.06, ge=0.01, le=0.40),
     retrofit_design_id: Optional[str] = Query(None),
+    seg_alphas_json: Optional[str] = Query(None, max_length=128),
     data_version: Optional[int] = Query(None, ge=1),
     downstream_rain_4zones_json: Optional[str] = Query(None, max_length=256),
     custom_barriers_json: Optional[str] = Query(None, max_length=4096),
+    channel_profile: Literal["paper1_base", "c4_d35_n025"] = Query("c4_d35_n025"),
+    l1_tier: Optional[Literal["L1_low", "L1_med", "L1_high"]] = Query(None),
+    rail_alpha: float = Query(0.06, ge=0.01, le=0.40),
+    ql1a_alpha: float = Query(0.06, ge=0.01, le=0.40),
+    l3_floodway: bool = Query(False),
 ):
     version = sync_manager.data_version
     if data_version is not None and data_version != version:
         raise HTTPException(409, "Research data changed; run the scenario again before exporting")
+    seg_alphas = _parse_optional_seg_alphas(seg_alphas_json)
     rain4, barriers = _parse_optional_spatial_overrides(downstream_rain_4zones_json, custom_barriers_json)
     eng = get_engine()
     req = PredictFloodRequest(
@@ -608,8 +654,11 @@ async def export_report_xlsx(
         engine_mode=engine_mode,  # type: ignore[arg-type]
         culvert_alpha=culvert_alpha,
         retrofit_design_id=retrofit_design_id,
+        seg_alphas=seg_alphas,
         downstream_rain_4zones_mm=rain4,
         custom_barriers=barriers,
+        channel_profile=channel_profile, l1_tier=l1_tier, rail_alpha=rail_alpha,
+        ql1a_alpha=ql1a_alpha, l3_floodway=l3_floodway,
     )
     pred = await asyncio.to_thread(eng.predict_scenario, req)
     pred.data_version = version
@@ -634,13 +683,20 @@ def export_scenario_geojson(
     engine_mode: Literal["fast_lgbm", "lsg_hybrid"] = Query("fast_lgbm"),
     culvert_alpha: float = Query(0.06, ge=0.01, le=0.40),
     retrofit_design_id: Optional[str] = Query(None),
+    seg_alphas_json: Optional[str] = Query(None, max_length=128),
     data_version: Optional[int] = Query(None, ge=1),
     downstream_rain_4zones_json: Optional[str] = Query(None, max_length=256),
     custom_barriers_json: Optional[str] = Query(None, max_length=4096),
+    channel_profile: Literal["paper1_base", "c4_d35_n025"] = Query("c4_d35_n025"),
+    l1_tier: Optional[Literal["L1_low", "L1_med", "L1_high"]] = Query(None),
+    rail_alpha: float = Query(0.06, ge=0.01, le=0.40),
+    ql1a_alpha: float = Query(0.06, ge=0.01, le=0.40),
+    l3_floodway: bool = Query(False),
 ):
     version = sync_manager.data_version
     if data_version is not None and data_version != version:
         raise HTTPException(409, "Research data changed; run the scenario again before exporting")
+    seg_alphas = _parse_optional_seg_alphas(seg_alphas_json)
     rain4, barriers = _parse_optional_spatial_overrides(downstream_rain_4zones_json, custom_barriers_json)
     eng = get_engine()
     req = PredictFloodRequest(
@@ -652,8 +708,11 @@ def export_scenario_geojson(
         engine_mode=engine_mode,  # type: ignore[arg-type]
         culvert_alpha=culvert_alpha,
         retrofit_design_id=retrofit_design_id,
+        seg_alphas=seg_alphas,
         downstream_rain_4zones_mm=rain4,
         custom_barriers=barriers,
+        channel_profile=channel_profile, l1_tier=l1_tier, rail_alpha=rail_alpha,
+        ql1a_alpha=ql1a_alpha, l3_floodway=l3_floodway,
     )
     fc = eng.export_scenario_geojson(req)
     if version != sync_manager.data_version:
@@ -928,6 +987,59 @@ def clear_active_dam_telemetry(
     return {"cleared": cleared}
 
 
+@router.post("/ops/scada/ingest")
+async def ingest_evn_scada(
+    request: Request,
+    x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
+):
+    _require_operator_key(x_api_key)
+    raw_bytes = await request.body()
+    if not raw_bytes or len(raw_bytes) > 524288:
+        raise HTTPException(status_code=400, detail="Invalid SCADA payload size")
+    raw_text = raw_bytes.decode("utf-8", errors="replace").strip()
+    ctype = (request.headers.get("content-type") or "").lower()
+
+    if "application/json" in ctype:
+        try:
+            body = json.loads(raw_text)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=400, detail="Invalid SCADA JSON payload") from exc
+        if isinstance(body, dict) and isinstance(body.get("html"), str):
+            parsed = evn_scada.parse_evn_scada_html(body["html"])
+        elif isinstance(body, dict):
+            parsed = body
+        else:
+            raise HTTPException(status_code=400, detail="Invalid SCADA JSON payload")
+    elif "text/html" in ctype or raw_text.startswith("<"):
+        parsed = evn_scada.parse_evn_scada_html(raw_text)
+    else:
+        try:
+            body = json.loads(raw_text)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=400, detail="Payload must be EVN HTML or valid JSON") from exc
+        if isinstance(body, dict) and isinstance(body.get("html"), str):
+            parsed = evn_scada.parse_evn_scada_html(body["html"])
+        elif isinstance(body, dict):
+            parsed = body
+        else:
+            raise HTTPException(status_code=400, detail="Invalid SCADA JSON payload")
+
+    if not parsed.get("available"):
+        raise HTTPException(
+            status_code=422,
+            detail=f"Could not extract reservoir SCADA readings ({parsed.get('error') or 'unavailable'})",
+        )
+    inserted = ops_db.record_scada_snapshot(parsed)
+    live_weather.invalidate_live_cache()
+    return {
+        "ok": True,
+        "inserted": inserted,
+        "latest_obs_time": parsed.get("latest_obs_time"),
+        "total_release_m3s": parsed.get("total_release_m3s"),
+        "routed_confluence_m3s": parsed.get("routed_confluence_m3s"),
+    }
+
+
 @router.get("/ops/field-calibration")
 def get_field_calibration():
     return ops_db.compute_field_calibration_profile()
@@ -1043,6 +1155,11 @@ async def ingest_sar_stac(
             raise HTTPException(422, str(exc)) from exc
         status = sync_manager.bump_version(entry["id"])
         return {"ingested": entry, **status}
+
+
+@router.get("/paper2/defense-portfolios")
+def get_paper2_defense_portfolios():
+    return paper2_forecast.load_paper2_defense_cba_summary(get_engine())
 
 
 @router.get("/paper2/predictability")

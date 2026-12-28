@@ -228,6 +228,7 @@ export function DailyFloodHistoryModal({ open, lsgAvailable, onClose, onApplyRep
                 <button
                   key={qm.id}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => {
                     setSelectedYear(targetY);
                     setSelectedMonth(targetM);

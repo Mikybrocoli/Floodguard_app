@@ -74,7 +74,7 @@ interface Props {
   liveConditions: LiveConditionsResponse | null;
   monitoringStations?: MonitoringStationsResponse | null;
   autoLiveMode: boolean;
-  copiedToast: boolean;
+  shareAvailable: boolean;
   uiTheme: UiTheme;
   uiLang: UiLang;
   latestOpenIncident?: FloodIncident | null;
@@ -85,7 +85,7 @@ interface Props {
   onManualSync: () => void;
   onOpenOps: () => void;
   onOpenReport: () => void;
-  onCopyShareLink: () => void;
+  buildShareLink: () => string;
   onRefreshLive: () => void;
   onSwitchToCitizen?: () => void;
   onDismissIncident?: (id: number) => void;
@@ -114,7 +114,7 @@ export function KpiHeaderBar({
   liveConditions,
   monitoringStations = null,
   autoLiveMode,
-  copiedToast,
+  shareAvailable,
   uiTheme,
   uiLang,
   latestOpenIncident,
@@ -125,7 +125,7 @@ export function KpiHeaderBar({
   onManualSync,
   onOpenOps,
   onOpenReport,
-  onCopyShareLink,
+  buildShareLink,
   onRefreshLive,
   onSwitchToCitizen,
   onDismissIncident,
@@ -134,6 +134,15 @@ export function KpiHeaderBar({
 }: Props) {
   const [kpiExpanded, setKpiExpanded] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [shareFeedback, setShareFeedback] = useState<"copied" | "manual" | null>(null);
+  const shareInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!menuOpen) setShareFeedback(null);
+    if (menuOpen && shareFeedback === "manual") {
+      shareInput.current?.focus();
+      shareInput.current?.select();
+    }
+  }, [menuOpen, shareFeedback]);
   const [alertsOpen, setAlertsOpen] = useState(false);
   const [audioEnabled, setAudioEnabled] = useState<boolean>(() => {
     try {
@@ -159,8 +168,10 @@ export function KpiHeaderBar({
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || (e.target instanceof Element && e.target.closest("dialog"))) return;
       e.preventDefault();
+      const trigger = (menuOpen ? menuRef : alertsOpen ? alertsRef : summaryRef).current?.querySelector<HTMLButtonElement>("button[aria-expanded]");
+      trigger?.focus();
       setMenuOpen(false);
       setKpiExpanded(false);
       setAlertsOpen(false);
@@ -253,6 +264,33 @@ export function KpiHeaderBar({
   const backwaterHigh = Boolean(prediction && prediction.backwater_delta_H_p95_m >= 0.05);
   const thrustHigh = Boolean(prediction && prediction.lateral_thrust_p95_kn_m >= 2.0);
   const roadCritical = Boolean(prediction && prediction.road_impassable_pct >= 15);
+  const westP05 = prediction?.delta_H_p05_m ?? 0;
+  const eastP05 = prediction?.east_delta_H_p05_m ?? 0;
+  const areaDelta = prediction?.inundated_area_delta_km2 ?? 0;
+  const hasCustomBarriersActive = Boolean(prediction?.custom_barrier_summary && prediction.custom_barrier_summary.barrier_count > 0);
+  const isMitigationMode = Boolean(
+    prediction &&
+    prediction.infra_state === prediction.compare_baseline &&
+    !hasCustomBarriersActive &&
+    (westP05 < -0.002 || eastP05 < -0.002 || areaDelta < -0.01)
+  );
+  const eastDominatesReduction = eastP05 < westP05 - 0.002;
+  const primaryDeltaH = isMitigationMode
+    ? (eastDominatesReduction ? eastP05 : westP05)
+    : (prediction?.backwater_delta_H_p95_m ?? 0);
+  const primaryDeltaHShortLabel = isMitigationMode
+    ? (eastDominatesReduction ? (uiLang === "vi" ? "ΔH Đông" : "East ΔH") : t.deltaHShort)
+    : t.deltaHShort;
+  const primaryDeltaHKpiLabel = isMitigationMode
+    ? (eastDominatesReduction
+      ? (uiLang === "vi" ? "Giảm lũ ΔH p05 Đông" : "East p05 Drawdown ΔH")
+      : (uiLang === "vi" ? "Giảm lũ ΔH p05 Tây" : "West p05 Drawdown ΔH"))
+    : t.kpiDeltaH;
+  const formatSigned = (value: number, digits: number) =>
+    `${value >= 0 ? "+" : "−"}${formatNumber(Math.abs(value), digits)}`;
+  const stagDelta = isMitigationMode && (prediction?.extra_stagnation_p05_hours ?? 0) < -0.01
+    ? (prediction?.extra_stagnation_p05_hours ?? 0)
+    : (prediction?.extra_stagnation_p95_hours ?? 0);
 
   const opsTitle = opsSummary
     ? t.opsTitleSummary(
@@ -312,13 +350,15 @@ export function KpiHeaderBar({
               loading={loading}
             />
             <InlineKpi
-              label={t.deltaHShort}
-              value={
-                prediction
-                  ? `${prediction.backwater_delta_H_p95_m >= 0 ? "+" : ""}${formatNumber(prediction.backwater_delta_H_p95_m, 3)} m`
-                  : "—"
+              label={primaryDeltaHShortLabel}
+              value={prediction ? `${formatSigned(primaryDeltaH, 3)} m` : "—"}
+              tone={
+                isMitigationMode
+                  ? "text-emerald-700 dark:text-emerald-300"
+                  : backwaterHigh
+                    ? "text-amber-700 dark:text-amber-300"
+                    : undefined
               }
-              tone={backwaterHigh ? "text-amber-700 dark:text-amber-300" : undefined}
               loading={loading}
             />
             <InlineKpi
@@ -368,27 +408,43 @@ export function KpiHeaderBar({
             />
             <KpiCell
               icon={<Activity className="h-3.5 w-3.5 shrink-0 text-zinc-500 dark:text-[#a5afbc]" />}
-              label={t.kpiDeltaH}
-              labelTone={backwaterHigh ? "text-amber-700 dark:text-amber-300" : undefined}
-              valueTone={backwaterHigh ? "text-amber-700 dark:text-amber-300" : undefined}
-              statusDot={backwaterHigh ? "bg-amber-500 dark:bg-amber-400" : undefined}
-              value={
-                prediction
-                  ? `${prediction.backwater_delta_H_p95_m >= 0 ? "+" : ""}${formatNumber(prediction.backwater_delta_H_p95_m, 3)}`
-                  : "—"
+              label={primaryDeltaHKpiLabel}
+              labelTone={
+                isMitigationMode
+                  ? "text-emerald-700 dark:text-emerald-300"
+                  : backwaterHigh
+                    ? "text-amber-700 dark:text-amber-300"
+                    : undefined
               }
+              valueTone={
+                isMitigationMode
+                  ? "text-emerald-700 dark:text-emerald-300"
+                  : backwaterHigh
+                    ? "text-amber-700 dark:text-amber-300"
+                    : undefined
+              }
+              statusDot={
+                isMitigationMode
+                  ? "bg-emerald-500 dark:bg-emerald-400"
+                  : backwaterHigh
+                    ? "bg-amber-500 dark:bg-amber-400"
+                    : undefined
+              }
+              value={prediction ? formatSigned(primaryDeltaH, 3) : "—"}
               unit={prediction ? "m" : undefined}
               sub={
                 prediction
-                  ? prediction.southern_west_strip_p95_delta_H_m != null &&
-                    prediction.d8_connected_p95_delta_H_m != null &&
-                    prediction.hoa_thinh_commune_p95_delta_H_m != null
-                    ? t.kpiFourDomains(
-                        `${prediction.southern_west_strip_p95_delta_H_m >= 0 ? "+" : ""}${formatNumber(prediction.southern_west_strip_p95_delta_H_m, 3)}`,
-                        `${prediction.d8_connected_p95_delta_H_m >= 0 ? "+" : ""}${formatNumber(prediction.d8_connected_p95_delta_H_m, 3)}`,
-                        `${prediction.hoa_thinh_commune_p95_delta_H_m >= 0 ? "+" : ""}${formatNumber(prediction.hoa_thinh_commune_p95_delta_H_m, 3)}`
-                      )
-                    : t.kpiHoaThinh(`${prediction.hoa_thinh_p95_delta_H_m >= 0 ? "+" : ""}${formatNumber(prediction.hoa_thinh_p95_delta_H_m, 3)}`)
+                  ? isMitigationMode
+                    ? `${uiLang === "vi" ? "Tây p05" : "West p05"} ${formatSigned(westP05, 3)} · ${uiLang === "vi" ? "Đông p05" : "East p05"} ${formatSigned(eastP05, 3)} · ΔA ${formatSigned(areaDelta, 2)} km²`
+                    : prediction.southern_west_strip_p95_delta_H_m != null &&
+                      prediction.d8_connected_p95_delta_H_m != null &&
+                      prediction.hoa_thinh_commune_p95_delta_H_m != null
+                      ? t.kpiFourDomains(
+                          `${prediction.southern_west_strip_p95_delta_H_m >= 0 ? "+" : ""}${formatNumber(prediction.southern_west_strip_p95_delta_H_m, 3)}`,
+                          `${prediction.d8_connected_p95_delta_H_m >= 0 ? "+" : ""}${formatNumber(prediction.d8_connected_p95_delta_H_m, 3)}`,
+                          `${prediction.hoa_thinh_commune_p95_delta_H_m >= 0 ? "+" : ""}${formatNumber(prediction.hoa_thinh_commune_p95_delta_H_m, 3)}`
+                        )
+                      : t.kpiHoaThinh(`${prediction.hoa_thinh_p95_delta_H_m >= 0 ? "+" : ""}${formatNumber(prediction.hoa_thinh_p95_delta_H_m, 3)}`)
                   : undefined
               }
               loading={loading}
@@ -398,7 +454,11 @@ export function KpiHeaderBar({
               label={t.kpiStagnation}
               value={prediction ? formatNumber(prediction.stagnation_p95_hours, 1) : "—"}
               unit={prediction ? t.hoursUnit : undefined}
-              sub={prediction ? t.kpiExtraStag(formatNumber(Math.max(0, prediction.extra_stagnation_p95_hours), 2)) : undefined}
+              sub={
+                prediction
+                  ? t.kpiExtraStag(formatSigned(stagDelta, 2), prediction.compare_baseline)
+                  : undefined
+              }
               loading={loading}
             />
             <KpiCell
@@ -441,9 +501,12 @@ export function KpiHeaderBar({
 
       {/* Top-Center: Compact Open Incident Chip on wide screens when an incident from Telegram/field is open */}
       {showIncidentChip && latestOpenIncident && (
-        <div className="hidden min-w-0 max-w-xs items-center gap-2 text-xs min-[1520px]:flex">
+        <div className="hidden min-w-0 max-w-sm items-center gap-2 text-xs min-[1680px]:flex">
           <span className="h-2 w-2 shrink-0 rounded-full bg-rose-500" />
-          <span className="truncate font-medium text-zinc-900 dark:text-[#ededef]">
+          <span
+            title={`${t.incidentBadge} · ${latestOpenIncident.location_name}`}
+            className="truncate font-medium text-zinc-900 dark:text-[#ededef]"
+          >
             {t.incidentBadge} · {latestOpenIncident.location_name}
           </span>
           {onFlyToIncident && (
@@ -508,7 +571,7 @@ export function KpiHeaderBar({
             >
               <span
                 className={`inline-block h-2 w-2 shrink-0 rounded-full ${
-                  autoLiveMode ? "animate-pulse bg-emerald-500" : "bg-amber-500"
+                  autoLiveMode ? "bg-emerald-500" : "bg-amber-500"
                 }`}
               />
               <span className="hidden sm:inline">{autoLiveMode ? t.autoLiveOn : t.autoLivePaused}</span>
@@ -620,9 +683,6 @@ export function KpiHeaderBar({
             ) : (
               <MoreHorizontal className="h-4 w-4" />
             )}
-            {copiedToast && (
-              <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-emerald-500" />
-            )}
           </button>
 
           {menuOpen && (
@@ -642,17 +702,31 @@ export function KpiHeaderBar({
 
               <button
                 type="button"
-                onClick={() => {
-                  onCopyShareLink();
-                  setMenuOpen(false);
+                disabled={!shareAvailable}
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(buildShareLink());
+                    setShareFeedback("copied");
+                  } catch {
+                    setShareFeedback("manual");
+                  }
                 }}
                 className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left font-medium text-zinc-800 transition-colors hover:bg-zinc-100 dark:text-[#ededef] dark:hover:bg-[#232730]"
               >
                 <span className="flex items-center gap-2">
                   <Link2 className="h-3.5 w-3.5 shrink-0 text-zinc-500 dark:text-[#a1a5b0]" />
-                  <span>{copiedToast ? t.copied : t.share}</span>
+                  <span>{t.share}</span>
                 </span>
               </button>
+              {!shareAvailable && <p className="px-2.5 pb-2 text-xs text-[var(--muted)]">{t.shareUnavailable}</p>}
+              {shareAvailable && shareFeedback === "copied" && <p role="status" className="px-2.5 pb-2 text-xs">{t.copied}</p>}
+              {shareAvailable && shareFeedback === "manual" && (
+                <label className="block px-2.5 pb-2 text-xs">
+                  {t.copyManually}
+                  <input ref={shareInput} readOnly value={buildShareLink()} onFocus={(event) => event.target.select()}
+                    className="mt-1 w-full rounded border border-[var(--line)] bg-[var(--subtle)] p-2" />
+                </label>
+              )}
 
               <button
                 type="button"
@@ -672,7 +746,7 @@ export function KpiHeaderBar({
                   <RefreshCw className={`h-3.5 w-3.5 shrink-0 text-zinc-500 dark:text-[#a1a5b0] ${isBusy ? "animate-spin text-sky-500" : ""}`} />
                   <span>{isBusy ? t.syncing : t.sync}</span>
                 </span>
-                <span className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-zinc-600 dark:border-white/[0.08] dark:bg-[#1a1d23] dark:text-[#a1a5b0]">
+                <span className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-zinc-600 dark:border-white/[0.08] dark:bg-[#1a1d23] dark:text-[#a1a5b0]">
                   v{syncStatus?.data_version ?? 1}
                 </span>
               </button>

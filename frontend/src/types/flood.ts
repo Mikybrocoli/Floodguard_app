@@ -1,6 +1,8 @@
 export type InfraState = "S0" | "S1" | "S2";
 export type BaselineState = "S0" | "S1" | "S2";
 export type EngineMode = "fast_lgbm" | "lsg_hybrid";
+export type ChannelProfile = "paper1_base" | "c4_d35_n025";
+export type L1Tier = "L1_low" | "L1_med" | "L1_high";
 
 export interface CustomBarrierSpec {
   name: string;
@@ -364,6 +366,7 @@ export interface MonitoringStationsResponse {
 }
 
 export interface MetadataResponse {
+  c4_available?: boolean;
   presets: PresetScenario[];
   sar_overlays: SarOverlayMeta[];
   hotspot_30m_meta: Hotspot30mMeta;
@@ -461,6 +464,7 @@ export interface CrossSectionResponse {
   infra_state: string;
   compare_baseline: string;
   max_delta_h_m: number;
+  min_delta_h_m?: number;
   points: CrossSectionPoint[];
 }
 
@@ -473,7 +477,16 @@ export interface CorridorSegmentStatus {
   caution_pct: number;
 }
 
-export interface PredictFloodRequest {
+export interface Paper2DefenseParams {
+  channel_profile?: ChannelProfile;
+  l1_tier?: L1Tier | null;
+  rail_alpha?: number;
+  ql1a_alpha?: number;
+  l3_floodway?: boolean;
+  seg_alphas?: number[] | null;
+}
+
+export interface PredictFloodRequest extends Paper2DefenseParams {
   discharge_rate: number;
   rainfall_24h: number;
   tide_level: number;
@@ -488,6 +501,7 @@ export interface PredictFloodRequest {
 }
 
 export interface SyncStatus {
+  c4_available?: boolean;
   data_version: number;
   last_synced_at: string;
   is_rebuilding: boolean;
@@ -497,6 +511,19 @@ export interface SyncStatus {
 }
 
 export interface PredictFloodResponse {
+  channel_profile_used?: ChannelProfile;
+  l1_tier_applied?: L1Tier | string | null;
+  effective_peak_discharge_m3s?: number | null;
+  rail_alpha_applied?: number;
+  ql1a_alpha_applied?: number;
+  l3_floodway_applied?: boolean;
+  seg_alphas_applied?: number[] | null;
+  l3_overtopped_faces?: number | null;
+  l3_total_faces?: number | null;
+  l3_max_head_m?: number | null;
+  l3_status_note_vi?: string | null;
+  operational_envelope_ok?: boolean;
+  operational_envelope_warning_vi?: string | null;
   data_version: number;
   inference_time_ms: number;
   speedup_vs_physics: number;
@@ -508,6 +535,7 @@ export interface PredictFloodResponse {
   max_flood_depth_m: number;
   inundated_area_km2: number;
   baseline_inundated_area_km2: number;
+  inundated_area_delta_km2?: number;
   gross_active_floodplain_wet_km2?: number;
   permanent_water_inland_km2?: number;
   permanent_water_wc80_inland_km2?: number;
@@ -520,6 +548,9 @@ export interface PredictFloodResponse {
   backwater_delta_H_mean_m: number;
   backwater_delta_H_p95_m: number;
   backwater_delta_H_max_m: number;
+  delta_H_p05_m?: number;
+  east_delta_H_p05_m?: number;
+  all_floodplain_delta_H_mean_m?: number;
   hoa_thinh_p95_delta_H_m: number;
   southern_west_strip_p95_delta_H_m?: number;
   d8_connected_p95_delta_H_m?: number;
@@ -527,6 +558,7 @@ export interface PredictFloodResponse {
   lsg_version?: string;
   stagnation_p95_hours: number;
   extra_stagnation_p95_hours: number;
+  extra_stagnation_p05_hours?: number;
   lateral_thrust_p95_kn_m: number;
   road_safe_pct: number;
   road_caution_pct: number;
@@ -656,6 +688,60 @@ export interface Paper2PredictabilityRegime {
   horizon_h: string;
   title_vi: string;
   summary_vi: string;
+}
+
+type BcrQuantiles = [number, number, number];
+
+export interface Paper2DefensePortfolioItem {
+  design_id: string;
+  label: string;
+  l1_tier: L1Tier | null;
+  l2_config: string;
+  l3_config: string | null;
+  l3_floodway: boolean;
+  rail_alpha?: number;
+  ql1a_alpha?: number;
+  ct01_alphas?: number[];
+  operational_envelope: boolean;
+  E_dose_red_pct: number;
+  CAPEX_MUSD_central?: number;
+  BCR_gated_p10_p50_p90?: BcrQuantiles | null;
+  forecast_BCR_common_D08_rule?: Partial<Record<`sigma_${10 | 20 | 30}pct`, {
+    Q_trigger_m3s: number;
+    p10_p50_p90_by_delay_h: Partial<Record<0 | 12 | 24, BcrQuantiles>>;
+  }>> | null;
+}
+
+interface ChannelCalibrationCandidate {
+  nov21_all_valid_bias: number;
+  nov21_all_valid_csi: number;
+  channel_box_wc80: {
+    peak_lag_h_vs_0300: number;
+    variants: { original: { delta_error_rmse_m: number } };
+  };
+}
+
+export interface Paper2DefensePortfolioSummary {
+  available: boolean;
+  c4_available: boolean;
+  channel_calibration: {
+    selected_b0_cal?: string;
+    candidates?: Partial<Record<"C0_uncal" | "C4_d35_n025", ChannelCalibrationCandidate>>;
+  };
+  empirical_storage_2020_2025: Record<string, unknown>;
+  l1_storm_h_tiers: Record<string, Record<string, number>>;
+  l3_summary: Record<string, unknown>;
+  portfolios: Paper2DefensePortfolioItem[];
+  pareto_frontier: (string | { design_id: string })[];
+  knee_point: { design_id: string; chord_distance_norm: number } | null;
+  firo_uncertainty: {
+    lead_time_summary: Record<string, Record<string, Partial<Record<
+      `lead_${0 | 18 | 30 | 42}h`, Record<string, unknown>
+    >>>>;
+    trigger_curve: Record<string, unknown>;
+  };
+  cba_assumptions: Record<string, unknown>;
+  baseline_storm_h_damage_musd: Record<string, number> | null;
 }
 
 export interface Paper2PredictabilitySummary {

@@ -488,11 +488,24 @@ async def _fetch_from_open_meteo() -> Dict[str, Any]:
                     })
                 weather_source = "unavailable"
 
-    if evn_data.get("available"):
+    if not evn_data.get("available"):
         try:
-            ops_db.record_scada_snapshot(evn_data)
+            cached_evn = evn_scada.build_evn_scada_from_history(
+                ops_db.list_scada_history(hours=12),
+                max_age_hours=6.0,
+                fallback_error=evn_data.get("error"),
+            )
+            if cached_evn is not None:
+                evn_data = cached_evn
         except Exception:
             pass
+
+    if evn_data.get("available"):
+        if not evn_data.get("from_history"):
+            try:
+                ops_db.record_scada_snapshot(evn_data)
+            except Exception:
+                pass
         try:
             routed = vpmc_router.route_live_scada_vpmc(ops_db.list_scada_history(hours=24), evn_data)
             evn_data["routing_method"] = routed["routing_method"]
@@ -653,6 +666,13 @@ async def watch_live_conditions_loop(
                 await get_live_conditions(force_refresh=True)
             except Exception:
                 pass
+
+
+def invalidate_live_cache() -> None:
+    """Clear in-memory live conditions cache so newly ingested SCADA data shows immediately."""
+    global _CACHE_DATA, _CACHE_TS
+    _CACHE_DATA = None
+    _CACHE_TS = 0.0
 
 
 async def get_live_conditions(force_refresh: bool = False) -> Dict[str, Any]:

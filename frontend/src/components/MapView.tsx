@@ -30,7 +30,7 @@ interface Props {
   overlayMode: OverlayMode;
   basemapMode: BasemapMode;
   overlayOpacity: number;
-  crossSectionLat: number;
+  crossSectionLat?: number;
   showCheckpoints: boolean;
   showCulverts: boolean;
   showRoadStatus: boolean;
@@ -43,6 +43,7 @@ interface Props {
   locatingUser?: boolean;
   flyToTarget: { lat: number; lon: number; zoom: number; seq: number } | null;
   inspectedPoint: PointInspectResponse | null;
+  selectedLocation?: { lat: number; lon: number } | null;
   inspectLoading: boolean;
   pickingLocationMode?: boolean;
   pickedLocation?: { lat: number; lon: number } | null;
@@ -50,7 +51,7 @@ interface Props {
   drawingBarrierMode?: boolean;
   barrierDraftStart?: { lat: number; lon: number } | null;
   onChangeBasemap: (mode: BasemapMode) => void;
-  onSelectCrossSectionLat: (lat: number) => void;
+  onSelectCrossSectionLat?: (lat: number) => void;
   onInspectPoint: (lat: number, lon: number) => void;
   onClearInspectedPoint: () => void;
   onReportIncidentAtPoint: (lat: number, lon: number) => void;
@@ -117,6 +118,7 @@ export function MapView({
   locatingUser = false,
   flyToTarget,
   inspectedPoint,
+  selectedLocation,
   inspectLoading,
   pickingLocationMode = false,
   pickedLocation = null,
@@ -142,6 +144,10 @@ export function MapView({
     window.matchMedia("(min-width: 1140px) and (min-height: 700px)").matches
   );
   const isHotspot = overlayMode === "nested_30m_hotspot";
+  const effectiveCrossLat = prediction?.cross_section?.latitude_deg ?? crossSectionLat;
+  const csPoints = prediction?.cross_section?.points;
+  const transectStartLon = csPoints && csPoints.length >= 2 ? csPoints[0].lon : TRANSECT_ENDS[0];
+  const transectEndLon = csPoints && csPoints.length >= 2 ? csPoints[csPoints.length - 1].lon : TRANSECT_ENDS[1];
   const decimal = (value: number) => value.toLocaleString(uiLang === "vi" ? "vi-VN" : "en-US");
   const legendName = overlayMode === "depth" ? t.legendDepth
     : overlayMode === "duration" ? t.legendDuration
@@ -565,7 +571,7 @@ export function MapView({
         if (hits.length > 0) return;
         if (clickModeRef.current === "transect") {
           const clampedLat = Math.min(13.165, Math.max(12.895, lat));
-          onSelectLatRef.current(Number(clampedLat.toFixed(4)));
+          onSelectLatRef.current?.(Number(clampedLat.toFixed(4)));
         } else {
           onInspectRef.current(lat, lon);
         }
@@ -785,7 +791,9 @@ export function MapView({
     const map = mapRef.current;
     if (!map || !mapLoaded) return;
     const src = map.getSource("transect-line") as maplibregl.GeoJSONSource | undefined;
-    map.setLayoutProperty("transect-line-layer", "visibility", "visible");
+    map.setLayoutProperty("transect-line-layer", "visibility", effectiveCrossLat == null ? "none" : "visible");
+    if (effectiveCrossLat == null) return;
+    const ends: [number, number] = [transectStartLon, transectEndLon];
     if (src) {
       src.setData({
         type: "FeatureCollection",
@@ -794,44 +802,45 @@ export function MapView({
             type: "Feature",
             geometry: {
               type: "LineString",
-              coordinates: TRANSECT_ENDS.map((lon) => [lon, crossSectionLat]),
+              coordinates: ends.map((lon) => [lon, effectiveCrossLat]),
             },
             properties: {},
           },
         ],
       });
     }
-    const labels = TRANSECT_ENDS.map((lon, index) => {
+    const labels = ends.map((lon, index) => {
       const element = document.createElement("span");
       element.className = "section-end";
       element.textContent = index === 0 ? "A" : "A′";
       element.setAttribute("aria-hidden", "true");
       return new maplibregl.Marker({ element, anchor: index === 0 ? "left" : "right" })
-        .setLngLat([lon, crossSectionLat])
+        .setLngLat([lon, effectiveCrossLat])
         .addTo(map);
     });
     return () => labels.forEach((marker) => marker.remove());
-  }, [crossSectionLat, mapLoaded]);
+  }, [effectiveCrossLat, transectStartLon, transectEndLon, mapLoaded]);
 
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapLoaded) return;
+    const point = selectedLocation ?? (inspectedPoint && { lat: inspectedPoint.latitude_deg, lon: inspectedPoint.longitude_deg });
     const src = map.getSource("inspect-marker") as maplibregl.GeoJSONSource | undefined;
     if (src) {
       src.setData({
         type: "FeatureCollection",
-        features: inspectedPoint
+        features: point
           ? [
               {
                 type: "Feature",
-                geometry: { type: "Point", coordinates: [inspectedPoint.longitude_deg, inspectedPoint.latitude_deg] },
+                geometry: { type: "Point", coordinates: [point.lon, point.lat] },
                 properties: {},
               },
             ]
           : [],
       });
     }
-  }, [inspectedPoint, mapLoaded]);
+  }, [inspectedPoint, selectedLocation, mapLoaded]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -947,11 +956,11 @@ export function MapView({
         </div>
       )}
 
-      {!drawingBarrierMode && !pickingLocationMode && clickMode === "transect" && (
+      {!drawingBarrierMode && !pickingLocationMode && crossSectionLat != null && effectiveCrossLat != null && clickMode === "transect" && (
         <div className="map-surface map-hint">
-          <span className="h-1.5 w-1.5 rounded-full bg-sky-500" />
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-sky-500" />
           <span className="tabular-nums">
-            {t.transectHint(crossSectionLat.toFixed(4))}
+            {t.transectHint(effectiveCrossLat.toFixed(4))}
           </span>
         </div>
       )}
@@ -994,20 +1003,22 @@ export function MapView({
           >
             <Crosshair className="h-4 w-4" />
           </button>
-          <button
-            type="button"
-            aria-pressed={clickMode === "transect"}
-            onClick={() => setClickMode("transect")}
-            title={t.transectMode(crossSectionLat.toFixed(4))}
-            aria-label={t.transectMode(crossSectionLat.toFixed(4))}
-            className={`rounded-lg p-1.5 transition-colors ${
-              clickMode === "transect"
-                ? "bg-sky-50 text-sky-700 ring-1 ring-sky-500/40 dark:bg-sky-500/15 dark:text-sky-300"
-                : "text-zinc-600 hover:bg-zinc-100 dark:text-[#a1a5b0] dark:hover:bg-[#232730]"
-            }`}
-          >
-            <Ruler className="h-4 w-4" />
-          </button>
+          {onSelectCrossSectionLat && crossSectionLat != null && effectiveCrossLat != null && (
+            <button
+              type="button"
+              aria-pressed={clickMode === "transect"}
+              onClick={() => setClickMode("transect")}
+              title={t.transectMode(effectiveCrossLat.toFixed(4))}
+              aria-label={t.transectMode(effectiveCrossLat.toFixed(4))}
+              className={`rounded-lg p-1.5 transition-colors ${
+                clickMode === "transect"
+                  ? "bg-sky-50 text-sky-700 ring-1 ring-sky-500/40 dark:bg-sky-500/15 dark:text-sky-300"
+                  : "text-zinc-600 hover:bg-zinc-100 dark:text-[#a1a5b0] dark:hover:bg-[#232730]"
+              }`}
+            >
+              <Ruler className="h-4 w-4" />
+            </button>
+          )}
           {onLocateUser && (
             <button
               type="button"
@@ -1101,26 +1112,30 @@ export function MapView({
                 )}
               {/* 3-Column Stitch V3 Metric Tiles */}
               {inspectedPoint.in_active_floodplain && <div className="grid grid-cols-3 gap-1.5 text-center">
-                <div className="rounded border border-slate-200 bg-slate-50 p-1.5 dark:border-[#1E293B] dark:bg-[#070D19]/70">
+                <div className="rounded border border-slate-200 bg-slate-50 p-1.5 dark:border-[var(--line)] dark:bg-[var(--subtle)]">
                   <div className="text-xs text-slate-500 dark:text-slate-400">{t.depthLabel}</div>
                   <div className="font-mono text-[13px] font-semibold tabular-nums text-sky-700 dark:text-sky-300">
                     {inspectedPoint.flood_depth_m.toFixed(2)} m
                   </div>
                 </div>
-                <div className="rounded border border-slate-200 bg-slate-50 p-1.5 dark:border-[#1E293B] dark:bg-[#070D19]/70">
+                <div className="rounded border border-slate-200 bg-slate-50 p-1.5 dark:border-[var(--line)] dark:bg-[var(--subtle)]">
                   <div className="text-xs text-slate-500 dark:text-slate-400">{t.deltaHLabel}</div>
                   <div className="font-mono text-[13px] font-semibold tabular-nums text-rose-700 dark:text-rose-400">
                     {inspectedPoint.delta_h_m >= 0 ? "+" : ""}
                     {inspectedPoint.delta_h_m.toFixed(3)} m
                   </div>
                 </div>
-                <div className="rounded border border-slate-200 bg-slate-50 p-1.5 dark:border-[#1E293B] dark:bg-[#070D19]/70">
+                <div className="rounded border border-slate-200 bg-slate-50 p-1.5 dark:border-[var(--line)] dark:bg-[var(--subtle)]">
                   <div className="text-xs text-slate-500 dark:text-slate-400">{t.durationLabel}</div>
                   <div className="font-mono text-[13px] font-semibold leading-tight tabular-nums text-amber-700 dark:text-amber-300">
                     {inspectedPoint.duration_hours.toFixed(1)}h
                   </div>
-                  <div className="font-mono text-xs tabular-nums text-amber-600 dark:text-amber-300/80">
-                    (+{Math.max(0, inspectedPoint.extra_duration_hours).toFixed(1)}h)
+                  <div className={`font-mono text-xs tabular-nums ${
+                    inspectedPoint.extra_duration_hours < -0.05
+                      ? "text-emerald-700 dark:text-emerald-300"
+                      : "text-amber-600 dark:text-amber-300/80"
+                  }`}>
+                    ({inspectedPoint.extra_duration_hours >= 0 ? "+" : "−"}{Math.abs(inspectedPoint.extra_duration_hours).toFixed(1)}h)
                   </div>
                 </div>
               </div>}
@@ -1148,17 +1163,19 @@ export function MapView({
               </div>
 
               <div className="flex gap-1.5 pt-0.5">
-                <button
-                  type="button"
-                  onClick={() =>
-                    onSelectCrossSectionLat(
-                      Math.min(13.165, Math.max(12.895, Number(inspectedPoint.latitude_deg.toFixed(4))))
-                    )
-                  }
-                  className="flex-1 rounded bg-sky-600/15 px-2 py-1 text-xs font-semibold text-sky-800 ring-1 ring-sky-500/40 hover:bg-sky-600/25 dark:bg-sky-500/20 dark:text-sky-200 dark:hover:bg-sky-500/30"
-                >
-                  {t.setTransectBtn}
-                </button>
+                {onSelectCrossSectionLat && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onSelectCrossSectionLat(
+                        Math.min(13.165, Math.max(12.895, Number(inspectedPoint.latitude_deg.toFixed(4))))
+                      )
+                    }
+                    className="flex-1 rounded bg-sky-600/15 px-2 py-1 text-xs font-semibold text-sky-800 ring-1 ring-sky-500/40 hover:bg-sky-600/25 dark:bg-sky-500/20 dark:text-sky-200 dark:hover:bg-sky-500/30"
+                  >
+                    {t.setTransectBtn}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => onReportIncidentAtPoint(inspectedPoint.latitude_deg, inspectedPoint.longitude_deg)}
@@ -1185,7 +1202,7 @@ export function MapView({
           {legendOpen ? <ChevronDown /> : <ChevronUp />}
         </button>
 
-        {legendOpen && <>
+        {legendOpen && <div className="legend-body">
         {/* Match the continuous ramps used by the raster encoders. */}
         {overlayMode === "depth" && (
           <div className="legend-scale depth">
@@ -1246,8 +1263,8 @@ export function MapView({
 
         <div className="legend-symbols">
           {showPermanentWater && <>
-            <span><i className="rounded-sm bg-[#0f62a8]" />{t.vecPermanentWater}</span>
-            <span><i className="rounded-sm bg-[#94a3b8]" />{t.vecSandbar}</span>
+            <span title={t.vecPermanentWaterTitle}><i className="rounded-sm bg-[#0f62a8]" />{t.vecPermanentWater}</span>
+            <span title={t.vecSandbarTitle}><i className="rounded-sm bg-[#94a3b8]" />{t.vecSandbar}</span>
           </>}
           <span><i className="rounded-sm bg-[#ef4444]" />{t.vecCt01}</span>
           <span><i className="bg-[#f59e0b]" />{t.vecQl1a}</span>
@@ -1260,15 +1277,18 @@ export function MapView({
           {showCheckpoints && <span><i className="dot bg-[#fbbf24]" />{t.vecHwm(checkpoints?.features.length ?? 0)}</span>}
           {showIncidents && <span><i className="dot bg-[#e11d48] ring-1 ring-zinc-800 dark:ring-white" />{t.vecIncidents}</span>}
           {showRoadStatus && <>
-            <span><i className="dot bg-[#dc2626]" />{uiLang === "vi" ? "Đường bị chia cắt" : "Impassable road"}</span>
+            <span title={uiLang === "vi" ? "Đường bị chia cắt (≥ 0,3 m)" : "Impassable road (≥ 0.3 m)"}><i className="dot bg-[#dc2626]" />{uiLang === "vi" ? "Đường chia cắt" : "Impassable road"}</span>
             <span><i className="dot bg-[#facc15]" />{uiLang === "vi" ? "Đường cảnh báo" : "Road caution"}</span>
           </>}
           {showCulverts && <>
             <span><i className="dot bg-[#22d3ee]" />{uiLang === "vi" ? "Cống" : "Culvert"}</span>
             <span><i className="dot bg-[#94a3b8]" />{uiLang === "vi" ? "Cầu" : "Bridge"}</span>
           </>}
+          {customBarriers.length > 0 && (
+            <span><i className="border-t-2 border-dashed border-[#d946ef]" />{uiLang === "vi" ? "Công trình tự vẽ" : "Custom barrier"}</span>
+          )}
         </div>
-        </>}
+        </div>}
       </div>
     </div>
   );

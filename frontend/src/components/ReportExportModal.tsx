@@ -1,7 +1,15 @@
 import { Download, FileSpreadsheet, Printer, X } from "lucide-react";
 import { buildExcelReportUrl, buildGeoJsonExportUrl } from "../services/api";
 import { BrandLogoMark, BrandWordmark } from "./BrandLogo";
-import type { BaselineState, CustomBarrierSpec, EngineMode, InfraState, PredictFloodResponse } from "../types/flood";
+import type {
+  BaselineState,
+  ChannelProfile,
+  CustomBarrierSpec,
+  EngineMode,
+  InfraState,
+  L1Tier,
+  PredictFloodResponse,
+} from "../types/flood";
 
 interface Props {
   open: boolean;
@@ -13,7 +21,13 @@ interface Props {
   compareBaseline: BaselineState;
   engineMode: EngineMode;
   culvertAlpha: number;
+  segAlphas?: number[] | null;
   retrofitDesignId: string | null;
+  channelProfile?: ChannelProfile;
+  l1Tier?: L1Tier | null;
+  railAlpha?: number;
+  ql1aAlpha?: number;
+  l3Floodway?: boolean;
   downstreamRain4ZonesMm?: number[] | null;
   customBarriers?: CustomBarrierSpec[];
   onClose: () => void;
@@ -29,14 +43,20 @@ export function ReportExportModal({
   compareBaseline,
   engineMode,
   culvertAlpha,
+  segAlphas = null,
   retrofitDesignId,
+  channelProfile = "c4_d35_n025",
+  l1Tier = null,
+  railAlpha = 0.06,
+  ql1aAlpha = 0.06,
+  l3Floodway = false,
   downstreamRain4ZonesMm = null,
   customBarriers = [],
   onClose,
 }: Props) {
   if (!open || !prediction) return null;
 
-  const geojsonUrl = buildGeoJsonExportUrl({
+  const exportParams = {
     discharge_rate: dischargeRate,
     rainfall_24h: rainfall24h,
     tide_level: tideLevel,
@@ -44,23 +64,20 @@ export function ReportExportModal({
     compare_baseline: compareBaseline,
     engine_mode: engineMode,
     culvert_alpha: culvertAlpha,
+    seg_alphas: segAlphas,
     retrofit_design_id: retrofitDesignId,
+    channel_profile: channelProfile,
+    l1_tier: l1Tier,
+    rail_alpha: railAlpha,
+    ql1a_alpha: ql1aAlpha,
+    l3_floodway: l3Floodway,
     downstream_rain_4zones_mm: downstreamRain4ZonesMm,
     custom_barriers: customBarriers,
-  }, prediction.data_version);
+  };
 
-  const excelUrl = buildExcelReportUrl({
-    discharge_rate: dischargeRate,
-    rainfall_24h: rainfall24h,
-    tide_level: tideLevel,
-    infra_state: infraState,
-    compare_baseline: compareBaseline,
-    engine_mode: engineMode,
-    culvert_alpha: culvertAlpha,
-    retrofit_design_id: retrofitDesignId,
-    downstream_rain_4zones_mm: downstreamRain4ZonesMm,
-    custom_barriers: customBarriers,
-  }, prediction.data_version);
+  const geojsonUrl = buildGeoJsonExportUrl(exportParams, prediction.data_version);
+
+  const excelUrl = buildExcelReportUrl(exportParams, prediction.data_version);
 
   return (
     <div
@@ -201,9 +218,60 @@ export function ReportExportModal({
                 Động cơ: {prediction.lsg_version ?? prediction.engine_mode_used} ({prediction.inference_time_ms.toFixed(0)}ms)
               </div>
               <div className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                Khẩu độ α={Math.round(prediction.effective_culvert_alpha * 100)}% {prediction.active_retrofit_design ?? ""}
+                Khẩu độ α={(prediction.effective_culvert_alpha * 100).toFixed(1)}% {prediction.active_retrofit_design ?? ""}
               </div>
+              {prediction.seg_alphas_applied && prediction.seg_alphas_applied.length === 4 && (
+                <div className="font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-300">
+                  4 đoạn CT.01: [{prediction.seg_alphas_applied.map((a) => `${(a * 100).toFixed(1)}%`).join(", ")}]
+                </div>
+              )}
             </div>
+          </div>
+
+          <div className="mt-4 rounded border border-emerald-200 bg-emerald-50/70 p-3 text-xs leading-relaxed text-slate-700 dark:border-emerald-500/30 dark:bg-emerald-950/20 dark:text-slate-200">
+            <div className="font-semibold text-emerald-900 dark:text-emerald-200">
+              Cấu hình phòng thủ 3 lớp &amp; chỉ số giảm ngập (so với {compareBaseline})
+            </div>
+            <div className="mt-1.5 grid gap-1 font-mono text-[11px] sm:grid-cols-2">
+              <span>• Nền lòng sông: <b>{prediction.channel_profile_used ?? channelProfile}</b></span>
+              <span>
+                • L1 FIRO: <b>{prediction.l1_tier_applied ?? "Tắt"}</b>
+                {prediction.effective_peak_discharge_m3s != null
+                  ? ` (Q_eff ${Math.round(prediction.effective_peak_discharge_m3s).toLocaleString("vi-VN")} m³/s)`
+                  : ""}
+              </span>
+              <span>
+                • L2 Đường sắt / QL.1A: <b>{((prediction.rail_alpha_applied ?? railAlpha) * 100).toFixed(1)}%</b> /{" "}
+                <b>{((prediction.ql1a_alpha_applied ?? ql1aAlpha) * 100).toFixed(1)}%</b> (QL.25/29 khóa 6%)
+              </span>
+              <span>• L3 Tràn ruộng CT.01: <b>{(prediction.l3_floodway_applied ?? l3Floodway) ? "Bật" : "Tắt"}</b></span>
+              <span>
+                • Giảm ΔH p05 Tây / Đông: <b>{(prediction.delta_H_p05_m ?? 0).toFixed(3)} m</b> /{" "}
+                <b>{(prediction.east_delta_H_p05_m ?? 0).toFixed(3)} m</b>
+              </span>
+              <span>
+                • Δ diện tích ngập: <b>{(prediction.inundated_area_delta_km2 ?? 0) >= 0 ? "+" : ""}{(prediction.inundated_area_delta_km2 ?? 0).toFixed(2)} km²</b>
+              </span>
+            </div>
+            {prediction.operational_envelope_warning_vi && (
+              <p className="mt-1.5 text-[11px] text-amber-800 dark:text-amber-300">
+                {prediction.operational_envelope_warning_vi}
+              </p>
+            )}
+            {prediction.l3_status_note_vi && (
+              <p className="mt-1 text-[11px] text-sky-800 dark:text-sky-300">
+                {prediction.l3_status_note_vi}
+              </p>
+            )}
+            {prediction.custom_barrier_summary && prediction.custom_barrier_summary.barrier_count > 0 && (
+              <p className="mt-1 font-mono text-[11px] text-fuchsia-800 dark:text-fuchsia-300">
+                • Công trình tự vẽ ({prediction.custom_barrier_summary.barrier_count} tuyến,{" "}
+                {prediction.custom_barrier_summary.total_length_km.toFixed(2)} km): ΔH≥3cm{" "}
+                {prediction.custom_barrier_summary.affected_area_km2.toFixed(2)} km², p95 +
+                {prediction.custom_barrier_summary.p95_delta_h_m.toFixed(3)} m, max +
+                {prediction.custom_barrier_summary.max_delta_h_m.toFixed(3)} m
+              </p>
+            )}
           </div>
 
           <div className="mt-4 rounded border border-sky-200 bg-sky-50/70 p-3 text-xs leading-relaxed text-slate-700 dark:border-sky-500/30 dark:bg-sky-950/25 dark:text-slate-200">

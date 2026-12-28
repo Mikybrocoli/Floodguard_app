@@ -45,5 +45,7 @@ jobs:
           BAHA_EXPERT_ACCESS_PASSWORD: "ci-test-expert-password"
         run: |
           python backend/tests/test_security_regressions.py
+          python backend/tests/test_photo_storage.py
+          python backend/tests/test_live_weather_fallback.py
           python backend/tests/test_api.py
           python backend/tests/test_telegram_bot.py

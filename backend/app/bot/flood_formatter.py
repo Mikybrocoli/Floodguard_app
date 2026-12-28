@@ -1,6 +1,7 @@
 """Two-tier safety formatting, bounded zoomable maps, and Option B report cards for the Telegram Bot."""
 
 import asyncio
+from datetime import datetime, timezone
 import html
 import math
 from typing import Any, Dict, List, Optional, Tuple
@@ -13,7 +14,7 @@ from app.bot.map_render import (
 )
 from app.core import config
 from app.models.surrogate_engine import get_engine
-from app.services import live_weather, ops_db
+from app.services import evn_scada, live_weather, ops_db
 
 SAFETY_DISCLAIMER_VI = (
     "Lưu ý an toàn: Mô phỏng lưới 150 m chỉ mang tính tham khảo sàng lọc — "
@@ -257,6 +258,98 @@ def _format_outside_domain_block(
     return "\n".join(lines)
 
 
+def _format_ict_short(iso_ts: Optional[str]) -> str:
+    raw = str(iso_ts or "").strip()
+    if not raw:
+        return ""
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(evn_scada.TZ_ICT).strftime("%H:%M %d/%m")
+    except ValueError:
+        return ""
+
+
+def _format_latest_discharge_line(
+    live: Dict[str, Any],
+    evn: Dict[str, Any],
+    has_evn: bool,
+    glofas_q: Any,
+) -> str:
+    if has_evn:
+        sbh = evn.get("sbh") or {}
+        sh = evn.get("song_hinh") or {}
+        eff_q = float(live["effective_discharge_m3s"])
+        sbh_qx = float(sbh.get("sum_qx_m3s") or 0.0)
+        sh_qx = float(sh.get("sum_qx_m3s") or 0.0)
+        sbh_qve = sbh.get("qve_m3s")
+        sh_qve = sh.get("qve_m3s")
+        route_lbl = "VPMC 4 đoạn" if evn.get("routing_method") == "vpmc_4reach" else "0,96×"
+        sync_note = f" ({html.escape(str(evn['sync_info']))})" if evn.get("sync_info") else ""
+        scada_line = (
+            f"📡 <b>EVN SCADA trực tuyến:</b> Hợp lưu <b>{fmt_vi(eff_q, 1)} m³/s</b> ({route_lbl}) "
+            f"• SBH xả <b>{fmt_vi(sbh_qx, 1)}</b>, Sông Hinh xả <b>{fmt_vi(sh_qx, 1)} m³/s</b>{sync_note}"
+        )
+        if sbh_qve is not None or sh_qve is not None:
+            scada_line += (
+                f" • Lưu lượng về hồ: SBH {fmt_vi(float(sbh_qve or 0.0), 1)}, "
+                f"SH {fmt_vi(float(sh_qve or 0.0), 1)} m³/s"
+            )
+        return scada_line
+
+    hist_evn: Optional[Dict[str, Any]] = None
+    try:
+        rows = ops_db.list_scada_history(hours=336)
+        hist_evn = evn_scada.build_evn_scada_from_history(rows, max_age_hours=336.0)
+    except Exception:
+        hist_evn = None
+    if hist_evn is not None:
+        sbh = hist_evn.get("sbh") or {}
+        sh = hist_evn.get("song_hinh") or {}
+        sbh_qx = float(sbh.get("sum_qx_m3s") or 0.0)
+        sh_qx = float(sh.get("sum_qx_m3s") or 0.0)
+        sbh_qve = sbh.get("qve_m3s")
+        sh_qve = sh.get("qve_m3s")
+        routed_q = float(hist_evn.get("routed_confluence_m3s") or 0.0)
+        ts_str = _format_ict_short(hist_evn.get("latest_obs_time"))
+        time_note = f", lúc {ts_str}" if ts_str else ""
+        line = (
+            f"💧 <b>Xả đập gần nhất (EVN SCADA{time_note}):</b> "
+            f"SBH xả <b>{fmt_vi(sbh_qx, 1)}</b>, Sông Hinh xả <b>{fmt_vi(sh_qx, 1)} m³/s</b> "
+            f"• Hợp lưu ước tính <b>{fmt_vi(routed_q, 1)} m³/s</b>"
+        )
+        if sbh_qve is not None or sh_qve is not None:
+            line += (
+                f" • Lưu lượng về hồ: SBH {fmt_vi(float(sbh_qve or 0.0), 1)}, "
+                f"SH {fmt_vi(float(sh_qve or 0.0), 1)} m³/s"
+            )
+        return line
+
+    latest_tels: List[Dict[str, Any]] = []
+    try:
+        latest_tels = ops_db.list_dam_telemetry(limit=1)
+    except Exception:
+        latest_tels = []
+    if latest_tels:
+        tel = latest_tels[0]
+        ts_str = _format_ict_short(tel.get("recorded_at"))
+        time_note = f" lúc {ts_str}" if ts_str else ""
+        src_raw = str(tel.get("source_ref") or "").strip()
+        src_note = f" ({html.escape(src_raw)})" if src_raw else ""
+        return (
+            f"💧 <b>Xả đập gần nhất (công điện{time_note}):</b> "
+            f"Sông Ba Hạ <b>{fmt_vi(float(tel.get('discharge_rate') or 0.0), 0)} m³/s</b>{src_note}"
+        )
+
+    if glofas_q is not None:
+        return (
+            f"💧 <b>Xả đập gần nhất:</b> Chưa có số đo SCADA/công điện — "
+            f"tạm tham chiếu lưu lượng sông GloFAS <b>{fmt_vi(float(glofas_q), 0)} m³/s</b>."
+        )
+    return "<i>Chưa có số liệu xả đập gần nhất từ EVN SCADA hoặc công điện.</i>"
+
+
 async def inspect_location_two_tier(
     lat: float,
     lon: float,
@@ -366,28 +459,8 @@ async def inspect_location_two_tier(
         )
         lines = [
             f"⏳ <b>THEO DÕI NỀN — {esc_name}</b>",
-            "<i>Hiện chưa có Công điện xả đập chính thức từ Thủy điện Sông Ba Hạ.</i>",
+            _format_latest_discharge_line(live, evn, has_evn, glofas_q),
         ]
-        if has_evn:
-            sbh = evn.get("sbh") or {}
-            sh = evn.get("song_hinh") or {}
-            eff_q = float(live["effective_discharge_m3s"])
-            sbh_qx = float(sbh.get("sum_qx_m3s") or 0.0)
-            sh_qx = float(sh.get("sum_qx_m3s") or 0.0)
-            sbh_qve = sbh.get("qve_m3s")
-            sh_qve = sh.get("qve_m3s")
-            route_lbl = "VPMC 4 đoạn" if evn.get("routing_method") == "vpmc_4reach" else "0,96×"
-            sync_note = f" ({html.escape(str(evn['sync_info']))})" if evn.get("sync_info") else ""
-            scada_line = (
-                f"📡 <b>EVN SCADA trực tuyến:</b> Hợp lưu <b>{fmt_vi(eff_q, 1)} m³/s</b> ({route_lbl}) "
-                f"• SBH xả <b>{fmt_vi(sbh_qx, 1)}</b>, Sông Hinh xả <b>{fmt_vi(sh_qx, 1)} m³/s</b>{sync_note}"
-            )
-            if sbh_qve is not None or sh_qve is not None:
-                scada_line += (
-                    f" • Lưu lượng về hồ: SBH {fmt_vi(float(sbh_qve or 0.0), 1)}, "
-                    f"SH {fmt_vi(float(sh_qve or 0.0), 1)} m³/s"
-                )
-            lines.append(scada_line)
         lines.extend([
             "",
             flood_status_line,

@@ -20,7 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { BrandLogoMark, BrandWordmark } from "./BrandLogo";
-import type { UiLang } from "../i18n";
+import { UI_TEXT, type UiLang } from "../i18n";
 import {
   createIncident,
   getIncidents,
@@ -110,6 +110,7 @@ export function CitizenView({
     }
   });
   const alertsRef = useRef<HTMLDivElement | null>(null);
+  const searchRef = useRef<HTMLDivElement | null>(null);
   const lastAlertSigRef = useRef<string>("");
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -120,6 +121,7 @@ export function CitizenView({
   const [userLocation, setUserLocation] = useState<{ lat: number; lon: number; accuracy?: number } | null>(null);
   const [locatingUser, setLocatingUser] = useState(false);
   const [inspectedPoint, setInspectedPoint] = useState<PointInspectResponse | null>(null);
+  const [selectedLocation, setSelectedLocation] = useState<{ lat: number; lon: number } | null>(null);
   const [inspectLoading, setInspectLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -131,7 +133,7 @@ export function CitizenView({
   const [repName, setRepName] = useState("");
   const [repDesc, setRepDesc] = useState("");
   const [repSubmitting, setRepSubmitting] = useState(false);
-  const [repFeedback, setRepFeedback] = useState<string | null>(null);
+  const [repFeedback, setRepFeedback] = useState<{ text: string; failed: boolean } | null>(null);
 
   const loadData = useCallback((force = false) => {
     setRefreshing(true);
@@ -182,7 +184,10 @@ export function CitizenView({
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setAlertsOpen(false);
+      if (e.key !== "Escape" || (e.target instanceof Element && e.target.closest("dialog"))) return;
+      e.preventDefault();
+      alertsRef.current?.querySelector<HTMLButtonElement>("button[aria-expanded]")?.focus();
+      setAlertsOpen(false);
     };
     window.addEventListener("mousedown", onPointerDown);
     window.addEventListener("keydown", onKey);
@@ -191,6 +196,25 @@ export function CitizenView({
       window.removeEventListener("keydown", onKey);
     };
   }, [alertsOpen]);
+
+  useEffect(() => {
+    if (!searchOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (searchRef.current && !searchRef.current.contains(e.target as Node)) {
+        setSearchOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || (e.target instanceof Element && e.target.closest("dialog"))) return;
+      setSearchOpen(false);
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [searchOpen]);
 
   useEffect(() => {
     const q = searchQuery.trim();
@@ -270,49 +294,42 @@ export function CitizenView({
     lastAlertSigRef.current = critSig;
   }, [critSig, audioEnabled]);
 
-  const handleInspect = useCallback(
-    (lat: number, lon: number) => {
-      if (!isOfficialLive || !activeTel) {
-        setInspectedPoint({
-          latitude_deg: lat,
-          longitude_deg: lon,
-          in_domain: lat >= 12.88 && lat <= 13.18 && lon >= 108.95 && lon <= 109.42,
-          in_active_floodplain: false,
-          ground_elev_m: 0,
-          flood_depth_m: 0,
-          baseline_depth_m: 0,
-          water_surface_elev_m: 0,
-          delta_h_m: 0,
-          duration_hours: 0,
-          extra_duration_hours: 0,
-          signed_dist_ct01_km: 0,
-          side_of_ct01: "WEST_UPSTREAM",
-          risk_tier: "SAFE",
-          advisory_vi:
-            uiLang === "vi"
-              ? "Đang ở chế độ Theo dõi nền (chưa có công điện xả lũ khẩn). Xem biểu đồ trạm đo hoặc báo cáo ngập nếu tại chỗ đang có nước."
-              : "Background watch mode (no active emergency dam release dispatch). Check station charts or report flooding if observed locally.",
-          nested_30m_available: false,
-        });
-        return;
-      }
-      setInspectLoading(true);
-      inspectPoint(lat, lon, {
-        discharge_rate: activeTel.discharge_rate,
-        rainfall_24h: activeTel.rainfall_24h ?? 0,
-        tide_level: activeTel.tide_level ?? 1.4,
-        infra_state: "S2",
-        compare_baseline: "S1",
-        engine_mode: "lsg_hybrid",
-        culvert_alpha: 0.06,
-        retrofit_design_id: activeTel.use_field_verified_culverts ? "FIELD_VERIFIED" : null,
-      })
-        .then((res) => setInspectedPoint(res))
-        .catch((err: Error) => setErrorMsg(err.message))
-        .finally(() => setInspectLoading(false));
-    },
-    [isOfficialLive, activeTel, uiLang]
-  );
+  // Only a model response can supply flood depths or a risk classification.
+  const dispatchId = isOfficialLive ? activeTel?.id : undefined;
+  const dispatchQ = activeTel?.discharge_rate;
+  const dispatchRain = activeTel?.rainfall_24h;
+  const dispatchTide = activeTel?.tide_level;
+  const fieldCulverts = activeTel?.use_field_verified_culverts;
+  useEffect(() => {
+    setInspectedPoint(null);
+    setInspectLoading(false);
+    if (!selectedLocation || dispatchId == null || dispatchQ == null) return;
+    const ctrl = new AbortController();
+    setInspectLoading(true);
+    inspectPoint(selectedLocation.lat, selectedLocation.lon, {
+      discharge_rate: dispatchQ,
+      rainfall_24h: dispatchRain ?? 0,
+      tide_level: dispatchTide ?? 1.4,
+      infra_state: "S2",
+      compare_baseline: "S1",
+      engine_mode: "lsg_hybrid",
+      culvert_alpha: 0.06,
+      retrofit_design_id: fieldCulverts ? "FIELD_VERIFIED" : null,
+    }, ctrl.signal)
+      .then((res) => { if (!ctrl.signal.aborted) setInspectedPoint(res); })
+      .catch((err: Error) => { if (!ctrl.signal.aborted) setErrorMsg(err.message); })
+      .finally(() => { if (!ctrl.signal.aborted) setInspectLoading(false); });
+    return () => ctrl.abort();
+  }, [selectedLocation, dispatchId, dispatchQ, dispatchRain, dispatchTide, fieldCulverts]);
+
+  const handleInspect = (lat: number, lon: number) => {
+    setInspectedPoint(null);
+    setSelectedLocation({ lat, lon });
+  };
+  const clearPoint = () => {
+    setSelectedLocation(null);
+    setInspectedPoint(null);
+  };
 
   const handleLocateUser = () => {
     if (!navigator.geolocation) {
@@ -340,15 +357,15 @@ export function CitizenView({
 
   const handleSubmitReport = async (e: React.FormEvent) => {
     e.preventDefault();
-    const targetLat = inspectedPoint?.latitude_deg ?? userLocation?.lat ?? 13.0004;
-    const targetLon = inspectedPoint?.longitude_deg ?? userLocation?.lon ?? 109.2938;
+    const location = selectedLocation ?? userLocation;
+    if (!location) return;
     setRepSubmitting(true);
     setRepFeedback(null);
     try {
       await createIncident({
         location_name: repLoc.trim() || (uiLang === "vi" ? "Báo cáo người dân" : "Citizen report"),
-        latitude_deg: targetLat,
-        longitude_deg: targetLon,
+        latitude_deg: location.lat,
+        longitude_deg: location.lon,
         category: "FLOOD_DEPTH",
         severity: Number(repDepth) >= 0.6 ? "CRITICAL" : "WARNING",
         measured_depth_m: repDepth ? Number(repDepth) : null,
@@ -357,7 +374,7 @@ export function CitizenView({
       });
       setRepLoc("");
       setRepDesc("");
-      setRepFeedback(uiLang === "vi" ? "Đã gửi báo cáo ngập lên bản đồ trực ban." : "Flood report submitted to operations map.");
+      setRepFeedback({ failed: false, text: uiLang === "vi" ? "Đã gửi báo cáo ngập lên bản đồ trực ban." : "Flood report submitted to operations map." });
       try {
         window.localStorage.setItem("baha_incident_submitted", String(Date.now()));
       } catch {
@@ -365,7 +382,7 @@ export function CitizenView({
       }
       loadData(false);
     } catch (err) {
-      setRepFeedback((err as Error).message);
+      setRepFeedback({ failed: true, text: (err as Error).message });
     } finally {
       setRepSubmitting(false);
     }
@@ -385,10 +402,10 @@ export function CitizenView({
   };
 
   return (
-    <div className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-[var(--popup-bg)] text-[var(--popup-text)]">
+    <div className="citizen-view relative flex h-[100dvh] w-full flex-col overflow-hidden bg-[var(--popup-bg)] text-[var(--popup-text)]">
       {/* Citizen Top Header */}
-      <header className="z-30 flex min-h-14 flex-wrap items-center justify-between gap-2 border-b border-[var(--popup-border)] bg-[var(--popup-bg)] px-3 py-2 sm:px-4">
-        <div className="flex items-center gap-2.5">
+      <header className="relative z-30 flex min-h-14 flex-wrap items-center justify-between gap-2 border-b border-[var(--popup-border)] bg-[var(--popup-bg)] px-3 py-2 sm:px-4">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
           <BrandLogoMark size={30} className="h-[26px] w-[26px] sm:h-[30px] sm:w-[30px]" />
           <div>
             <div className="text-sm font-bold leading-tight tracking-tight">
@@ -402,13 +419,14 @@ export function CitizenView({
             className={`ml-1 inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
               isOfficialLive
                 ? "bg-rose-100 text-rose-800 dark:bg-rose-500/20 dark:text-rose-200"
-                : "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200"
+                : "bg-[var(--subtle)] text-[var(--muted)]"
             }`}
           >
-            <span className={`h-1.5 w-1.5 rounded-full ${isOfficialLive ? "animate-pulse bg-rose-500" : "bg-emerald-500"}`} />
+            <span className={`h-1.5 w-1.5 rounded-full ${isOfficialLive ? "bg-rose-500" : "bg-[var(--muted)]"}`} />
             {isOfficialLive
               ? uiLang === "vi" ? "Cảnh báo xả đập Live" : "Live Dam Alert"
-              : uiLang === "vi" ? "Theo dõi nền" : "Background Watch"}
+              : !publicStatus ? (uiLang === "vi" ? "Chờ dữ liệu" : "Awaiting data")
+              : uiLang === "vi" ? "Theo dõi nền" : "Background watch"}
           </span>
         </div>
 
@@ -416,6 +434,8 @@ export function CitizenView({
           <button
             type="button"
             onClick={() => loadData(true)}
+            disabled={refreshing}
+            aria-label={uiLang === "vi" ? "Làm mới dữ liệu" : "Refresh data"}
             title={uiLang === "vi" ? "Làm mới dữ liệu" : "Refresh data"}
             className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--popup-border)] hover:bg-black/5 dark:hover:bg-white/10"
           >
@@ -427,6 +447,7 @@ export function CitizenView({
               type="button"
               onClick={() => setAlertsOpen((v) => !v)}
               aria-expanded={alertsOpen}
+              aria-label={uiLang === "vi" ? "Thông báo cảnh báo" : "Alert notifications"}
               title={uiLang === "vi" ? "Thông báo cảnh báo" : "Alert notifications"}
               className="relative inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--popup-border)] hover:bg-black/5 dark:hover:bg-white/10"
             >
@@ -442,12 +463,14 @@ export function CitizenView({
               )}
             </button>
             {alertsOpen && (
-              <div className="map-surface absolute right-0 top-11 z-40 w-80 max-w-[calc(100vw-24px)] p-2.5 text-xs">
+              <div className="citizen-alerts map-surface absolute right-0 top-11 z-40 w-80 max-w-[calc(100vw-24px)] p-2.5 text-xs">
                 <div className="mb-2 flex items-center justify-between border-b border-[var(--popup-border)] pb-1.5">
                   <span className="font-semibold">{uiLang === "vi" ? "Cảnh báo hiện hành" : "Active Alerts"}</span>
                   <button
                     type="button"
                     onClick={toggleAudio}
+                    aria-pressed={audioEnabled}
+                    aria-label={uiLang === "vi" ? "Âm thanh cảnh báo" : "Alert sound"}
                     className="inline-flex items-center gap-1 rounded border border-[var(--popup-border)] px-1.5 py-0.5 text-[11px]"
                   >
                     {audioEnabled ? <Volume2 className="h-3.5 w-3.5 text-emerald-500" /> : <VolumeX className="h-3.5 w-3.5" />}
@@ -456,7 +479,9 @@ export function CitizenView({
                 </div>
                 {alertItems.length === 0 ? (
                   <p className="py-2 text-center text-[var(--popup-muted)]">
-                    {uiLang === "vi" ? "Hiện chưa có cảnh báo khẩn." : "No active emergency alerts."}
+                    {publicStatus
+                      ? (uiLang === "vi" ? "Hiện chưa có cảnh báo khẩn." : "No active emergency alerts.")
+                      : (uiLang === "vi" ? "Chưa có dữ liệu cảnh báo." : "Alert data unavailable.")}
                   </p>
                 ) : (
                   <div className="max-h-64 space-y-1.5 overflow-y-auto">
@@ -475,6 +500,7 @@ export function CitizenView({
           <button
             type="button"
             onClick={() => onChangeLang(uiLang === "vi" ? "en" : "vi")}
+            aria-label={UI_TEXT[uiLang].header.langTitle}
             className="inline-flex h-9 items-center gap-1 rounded-lg border border-[var(--popup-border)] px-2 text-xs font-mono font-semibold hover:bg-black/5 dark:hover:bg-white/10"
           >
             <Globe className="h-3.5 w-3.5" />
@@ -484,7 +510,8 @@ export function CitizenView({
           <button
             type="button"
             onClick={() => onChangeTheme(uiTheme === "dark" ? "light" : "dark")}
-            title={uiTheme === "dark" ? "Sáng" : "Tối"}
+            aria-label={uiTheme === "dark" ? UI_TEXT[uiLang].header.switchToLight : UI_TEXT[uiLang].header.switchToDark}
+            title={uiTheme === "dark" ? UI_TEXT[uiLang].header.switchToLight : UI_TEXT[uiLang].header.switchToDark}
             className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--popup-border)] hover:bg-black/5 dark:hover:bg-white/10"
           >
             {uiTheme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
@@ -493,18 +520,19 @@ export function CitizenView({
           <button
             type="button"
             onClick={onSwitchToDss}
+            aria-label={uiLang === "vi" ? "Chế độ chuyên gia" : "Expert mode"}
             className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-sky-600 px-3 text-xs font-semibold text-white transition-colors hover:bg-sky-500"
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">
-              {uiLang === "vi" ? "Chế độ Chuyên gia (/dss)" : "Expert Mode (/dss)"}
+              {uiLang === "vi" ? "Chế độ chuyên gia" : "Expert mode"}
             </span>
           </button>
         </div>
       </header>
 
       {/* Full-Height Map Stage + Floating Citizen Card */}
-      <div className="relative min-h-0 flex-1">
+      <div className="citizen-stage relative min-h-0 flex-1">
         <div className="map-stage h-full w-full">
           <MapView
             uiLang={uiLang}
@@ -520,7 +548,6 @@ export function CitizenView({
             overlayMode="depth"
             basemapMode={basemapMode}
             overlayOpacity={0.78}
-            crossSectionLat={13.0004}
             showCheckpoints={false}
             showCulverts={false}
             showRoadStatus={Boolean(isOfficialLive)}
@@ -535,33 +562,14 @@ export function CitizenView({
             inspectedPoint={inspectedPoint}
             inspectLoading={inspectLoading}
             onChangeBasemap={onChangeBasemap}
-            onSelectCrossSectionLat={() => {}}
+            selectedLocation={selectedLocation}
             onInspectPoint={(lat, lon) => {
               handleInspect(lat, lon);
               setPanelOpen(true);
             }}
-            onClearInspectedPoint={() => setInspectedPoint(null)}
+            onClearInspectedPoint={clearPoint}
             onReportIncidentAtPoint={(lat, lon) => {
-              setInspectedPoint((prev) =>
-                prev ?? {
-                  latitude_deg: lat,
-                  longitude_deg: lon,
-                  in_domain: true,
-                  in_active_floodplain: false,
-                  ground_elev_m: 0,
-                  flood_depth_m: 0,
-                  baseline_depth_m: 0,
-                  water_surface_elev_m: 0,
-                  delta_h_m: 0,
-                  duration_hours: 0,
-                  extra_duration_hours: 0,
-                  signed_dist_ct01_km: 0,
-                  side_of_ct01: "WEST_UPSTREAM",
-                  risk_tier: "SAFE",
-                  advisory_vi: "",
-                  nested_30m_available: false,
-                }
-              );
+              setSelectedLocation({ lat, lon });
               setPanelOpen(true);
               setReportFormOpen(true);
             }}
@@ -571,7 +579,7 @@ export function CitizenView({
         </div>
 
         {/* Floating Citizen Card */}
-        <aside className="map-surface absolute left-3 top-14 z-20 flex max-h-[calc(100%-76px)] w-[min(360px,calc(100vw-24px))] flex-col overflow-hidden text-xs">
+        <aside className="citizen-panel map-surface absolute left-3 top-[68px] z-20 flex max-h-[calc(100%-112px)] w-[min(360px,calc(100vw-24px))] flex-col overflow-hidden text-xs">
           <div className="flex items-center justify-between border-b border-[var(--popup-border)] px-3 py-2">
             <span className="flex items-center gap-1.5 font-semibold">
               <ShieldCheck className="h-4 w-4 text-sky-600 dark:text-sky-400" />
@@ -581,6 +589,7 @@ export function CitizenView({
               type="button"
               onClick={() => setPanelOpen((v) => !v)}
               className="rounded p-1 hover:bg-black/5 dark:hover:bg-white/10"
+              aria-expanded={panelOpen}
               aria-label={uiLang === "vi" ? (panelOpen ? "Thu gọn" : "Mở rộng") : (panelOpen ? "Collapse" : "Expand")}
             >
               {panelOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
@@ -588,18 +597,18 @@ export function CitizenView({
           </div>
 
           {panelOpen && (
-            <div className="space-y-3 overflow-y-auto p-3">
+            <div className="citizen-panel-body space-y-3 overflow-y-auto p-3">
               {errorMsg && (
-                <div className="flex items-center justify-between gap-2 rounded border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-rose-800 dark:border-rose-500/40 dark:bg-rose-950/30 dark:text-rose-200">
+                <div role="alert" className="flex items-center justify-between gap-2 rounded border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-rose-800 dark:border-rose-500/40 dark:bg-rose-950/30 dark:text-rose-200">
                   <span>{errorMsg}</span>
-                  <button type="button" onClick={() => setErrorMsg(null)}>
+                  <button type="button" aria-label={uiLang === "vi" ? "Đóng thông báo" : "Dismiss message"} onClick={() => setErrorMsg(null)}>
                     <X className="h-3.5 w-3.5" />
                   </button>
                 </div>
               )}
 
               {/* Search + GPS */}
-              <div className="relative flex gap-1.5">
+              <div ref={searchRef} className="relative flex gap-1.5">
                 <div className="relative flex-1">
                   <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[var(--popup-muted)]" />
                   <input
@@ -607,11 +616,12 @@ export function CitizenView({
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     onFocus={() => searchResults.length > 0 && setSearchOpen(true)}
+                    aria-label={uiLang === "vi" ? "Tìm xã, thôn, cầu, Quốc lộ" : "Search commune, village, bridge"}
                     placeholder={uiLang === "vi" ? "Tìm xã, thôn, cầu, Quốc lộ..." : "Search commune, village, bridge..."}
-                    className="w-full rounded-lg border border-[var(--popup-border)] bg-transparent py-2 pl-8 pr-2 text-xs focus:border-sky-500 focus:outline-none"
+                    className="w-full rounded-lg border border-[var(--popup-border)] bg-transparent py-2 pl-8 pr-2 text-xs focus:border-sky-500"
                   />
                   {searchOpen && searchResults.length > 0 && (
-                    <div className="map-surface absolute left-0 right-0 top-10 z-30 max-h-52 overflow-y-auto p-1">
+                    <div className="citizen-dropdown map-surface absolute left-0 right-0 top-10 z-30 max-h-52 overflow-y-auto p-1">
                       {searchResults.map((item) => (
                         <button
                           key={item.id}
@@ -635,6 +645,7 @@ export function CitizenView({
                   type="button"
                   onClick={handleLocateUser}
                   disabled={locatingUser}
+                  aria-label={uiLang === "vi" ? "Định vị GPS của tôi" : "Use my GPS"}
                   title={uiLang === "vi" ? "Định vị GPS của tôi" : "Use my GPS"}
                   className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--popup-border)] hover:bg-sky-500/10 disabled:opacity-50"
                 >
@@ -708,18 +719,18 @@ export function CitizenView({
               )}
 
               {/* Point Safety Card */}
-              {inspectedPoint && (
+              {selectedLocation && (
                 <div className="rounded-lg border border-[var(--popup-border)] p-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono font-semibold">
-                      {inspectedPoint.latitude_deg.toFixed(4)}°N, {inspectedPoint.longitude_deg.toFixed(4)}°E
+                    <span className="font-mono font-semibold tabular-nums">
+                      {selectedLocation.lat.toFixed(4)}°N, {selectedLocation.lon.toFixed(4)}°E
                     </span>
-                    <button type="button" onClick={() => setInspectedPoint(null)}>
+                    <button type="button" aria-label={uiLang === "vi" ? "Đóng tra cứu điểm" : "Close point details"} onClick={clearPoint}>
                       <X className="h-3.5 w-3.5" />
                     </button>
                   </div>
-                  {inspectedPoint.surface_type && inspectedPoint.surface_type !== "LAND_FLOODPLAIN" && (
-                    <div className="mt-1 inline-flex items-center gap-1.5 rounded border border-sky-300 bg-sky-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-sky-900 dark:border-sky-500/40 dark:bg-sky-500/15 dark:text-sky-200">
+                  {inspectedPoint?.surface_type && inspectedPoint.surface_type !== "LAND_FLOODPLAIN" && (
+                    <div className="mt-1 inline-flex items-center gap-1.5 rounded border border-sky-300 bg-sky-50 px-1.5 py-0.5 text-[11px] font-semibold text-sky-900 dark:border-sky-500/40 dark:bg-sky-500/15 dark:text-sky-200">
                       <span>
                         {inspectedPoint.surface_type === "PERMANENT_WATER"
                           ? (uiLang === "vi" ? "Mặt sông / hồ thường xuyên" : "Permanent river / lake")
@@ -736,14 +747,16 @@ export function CitizenView({
                       )}
                     </div>
                   )}
-                  {isOfficialLive && inspectedPoint.in_active_floodplain && (
+                  {isOfficialLive && inspectedPoint?.in_active_floodplain && (
                     <div className="mt-1.5 grid grid-cols-2 gap-2 font-mono text-[11px]">
                       <span>Sâu ngập: <b>{inspectedPoint.flood_depth_m.toFixed(2)} m</b></span>
                       <span>Dềnh ΔH: <b>{inspectedPoint.delta_h_m >= 0 ? "+" : ""}{inspectedPoint.delta_h_m.toFixed(3)} m</b></span>
                     </div>
                   )}
                   <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--popup-muted)]">
-                    {inspectedPoint.advisory_vi}
+                    {inspectLoading
+                      ? (uiLang === "vi" ? "Đang tra cứu điểm…" : "Checking location…")
+                      : inspectedPoint?.advisory_vi || (uiLang === "vi" ? "Chưa có kết quả mô phỏng cho vị trí này." : "No model result for this location.")}
                   </p>
                 </div>
               )}
@@ -752,6 +765,7 @@ export function CitizenView({
               <div className="border-t border-[var(--popup-border)] pt-2">
                 <button
                   type="button"
+                  aria-expanded={reportFormOpen}
                   onClick={() => setReportFormOpen((v) => !v)}
                   className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-rose-500"
                 >
@@ -759,7 +773,7 @@ export function CitizenView({
                   <span>{uiLang === "vi" ? "Báo cáo ngập tại đây" : "Report Flooding Here"}</span>
                 </button>
                 {reportFormOpen && (
-                  <form onSubmit={handleSubmitReport} className="mt-2 space-y-2">
+                  <form onSubmit={handleSubmitReport} className="citizen-form-enter mt-2 space-y-2">
                     <input
                       type="text"
                       required
@@ -797,15 +811,18 @@ export function CitizenView({
                     />
                     <button
                       type="submit"
-                      disabled={repSubmitting}
+                      disabled={repSubmitting || !(selectedLocation ?? userLocation)}
                       className="w-full rounded bg-sky-600 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50"
                     >
                       {repSubmitting
                         ? uiLang === "vi" ? "Đang gửi..." : "Submitting..."
                         : uiLang === "vi" ? "Gửi báo cáo cộng đồng" : "Submit Report"}
                     </button>
+                    {!selectedLocation && !userLocation && (
+                      <p>{uiLang === "vi" ? "Chọn điểm trên bản đồ hoặc dùng GPS để xác định nơi báo ngập." : "Select a point on the map or use GPS to locate the report."}</p>
+                    )}
                     {repFeedback && (
-                      <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300">{repFeedback}</p>
+                      <p role="status" className={repFeedback.failed ? "text-rose-700 dark:text-rose-300" : "text-emerald-700 dark:text-emerald-300"}>{repFeedback.text}</p>
                     )}
                   </form>
                 )}

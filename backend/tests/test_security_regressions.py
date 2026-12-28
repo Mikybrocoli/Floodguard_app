@@ -217,10 +217,16 @@ class SecurityRegressions(unittest.TestCase):
             (16100, 260, 1.9, "S2", "S1", .2, None),
             (16100, 260, 1.9, "S2", "S1", .06, "P-04"),
         ]:
-            p = eng.inspect_point(13, 109, q, r, tide, state, baseline, culvert_alpha=alpha, retrofit_design_id=design)
+            p = eng.inspect_point(13, 109, q, r, tide, state, baseline, culvert_alpha=alpha, retrofit_design_id=design, channel_profile="paper1_base")
             self.assertFalse(p.nested_30m_available)
             self.assertIsNone(p.nested_30m_delta_h_m)
-        self.assertAlmostEqual(eng.inspect_point(13, 109, 16100, 260, 1.9, "S2", "S1").nested_30m_delta_h_m, .296)
+        p_c4 = eng.inspect_point(13, 109, 16100, 260, 1.9, "S2", "S1")
+        self.assertFalse(p_c4.nested_30m_available)
+        self.assertIsNone(p_c4.nested_30m_delta_h_m)
+        self.assertAlmostEqual(
+            eng.inspect_point(13, 109, 16100, 260, 1.9, "S2", "S1", channel_profile="paper1_base").nested_30m_delta_h_m,
+            .296,
+        )
 
     @staticmethod
     def _synthetic_engine():

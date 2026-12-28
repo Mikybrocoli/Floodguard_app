@@ -185,7 +185,14 @@ def build_operational_report_xlsx(
         ["Triều cửa Đà Diễn", params.get("tide_level"), "m"],
         ["Trạng thái hạ tầng", pred.infra_state, f"So với {pred.compare_baseline}"],
         ["Khẩu độ cống CT.01 (α)", pred.effective_culvert_alpha, pred.active_retrofit_design or "Chuẩn / Tùy chỉnh"],
+        ["Nền lòng sông hiệu chỉnh", getattr(pred, "channel_profile_used", "c4_d35_n025"), "C4_d35_n025 (mặc định)" if getattr(pred, "channel_profile_used", "c4_d35_n025") == "c4_d35_n025" else "paper1_base"],
+        ["Tầng L1 FIRO (xả đón lũ)", getattr(pred, "l1_tier_applied", None) or "Tắt", f"Q đỉnh hiệu dụng: {getattr(pred, 'effective_peak_discharge_m3s', params.get('discharge_rate'))} m³/s"],
+        ["Cảnh báo ngưỡng hồ L1", getattr(pred, "operational_envelope_warning_vi", None) or "Trong ngưỡng vận hành", "OK" if getattr(pred, "operational_envelope_ok", True) else "Ngoài ngưỡng"],
+        ["L2 Cống 4 đoạn CT.01", ", ".join(f"{a * 100:.2f}%" for a in getattr(pred, "seg_alphas_applied", [])) if getattr(pred, "seg_alphas_applied", None) else "Đồng đều / Chuẩn", "Tuy An / Phú Hòa / Hòa Thịnh / Đông Hòa"],
+        ["L2 Đường sắt α / QL.1A α", f"{getattr(pred, 'rail_alpha_applied', 0.06) * 100:.2f}% / {getattr(pred, 'ql1a_alpha_applied', 0.06) * 100:.2f}%", "QL.25/29 khóa cứng 6%"],
+        ["L3 Tràn ruộng sự cố CT.01", "Bật" if getattr(pred, "l3_floodway_applied", False) else "Tắt", getattr(pred, "l3_status_note_vi", None) or ""],
         ["Diện tích ngập đất liền ròng (h ≥ 0,15 m)", pred.inundated_area_km2, "km² (đã tách sông, hồ, ao & bãi bồi)"],
+        ["Chênh lệch diện ngập so với đối chứng", getattr(pred, "inundated_area_delta_km2", 0.0), f"km² (so với {pred.compare_baseline})"],
         ["Diện tích ngập gộp lưới 150 m", getattr(pred, "gross_active_floodplain_wet_km2", pred.inundated_area_km2), "km² (toàn bộ active_fp ≥ 0,15 m)"],
         ["Mặt nước sông, hồ, ao thường xuyên nội địa (đã tách)", getattr(pred, "permanent_water_inland_km2", 26.82), f"km² ({getattr(pred, 'permanent_water_wc80_inland_km2', 21.29)} WC80 + {getattr(pred, 'permanent_water_osm_river_km2', 5.53)} OSM)"],
         ["Bãi bồi lòng sông / nhánh sông hẹp ướt (đã tách)", getattr(pred, "riverbed_sandbar_wet_km2", 0.0), "km² (trong các ô active_fp bị ướt)"],
@@ -195,6 +202,9 @@ def build_operational_report_xlsx(
         ["Độ sâu cực đại", pred.max_flood_depth_m, "m"],
         ["Số hộ ảnh hưởng ước tính", pred.estimated_exposed_households, "hộ (≥ 0,5 m)"],
         ["Dềnh Tây 0–5 km (p95 ΔH)", pred.backwater_delta_H_p95_m, "m"],
+        ["Giảm ngập Tây 0–5 km (p05 ΔH)", getattr(pred, "delta_H_p05_m", 0.0), "m (giá trị âm = giảm ngập)"],
+        ["Giảm ngập Đông CT.01 (p05 ΔH)", getattr(pred, "east_delta_H_p05_m", 0.0), "m (giá trị âm = giảm ngập)"],
+        ["ΔH trung bình toàn đồng bằng", getattr(pred, "all_floodplain_delta_H_mean_m", 0.0), "m"],
         ["Dềnh Dải Tây phía Nam (p95 ΔH)", getattr(pred, "southern_west_strip_p95_delta_H_m", pred.hoa_thinh_p95_delta_H_m), "m (lat < 13,00°N)"],
         ["Dềnh Kết nối D8 Tây (p95 ΔH)", getattr(pred, "d8_connected_p95_delta_H_m", 0.0), "m"],
         ["Dềnh Xã Hòa Thịnh chính thức (p95 ΔH)", getattr(pred, "hoa_thinh_commune_p95_delta_H_m", 0.0), "m (ranh giới 2025)"],
@@ -202,6 +212,13 @@ def build_operational_report_xlsx(
         ["Áp lực ngang CT.01 (p95)", pred.lateral_thrust_p95_kn_m, "kN/m"],
         ["Tỷ lệ đường chia cắt (≥ 0,30 m)", pred.road_impassable_pct, "%"],
     ]
+    cb_sum = getattr(pred, "custom_barrier_summary", None)
+    if cb_sum is not None:
+        s1_rows.extend([
+            ["Công trình tự vẽ (số tuyến)", cb_sum.barrier_count, f"Tổng dài {cb_sum.total_length_km:.2f} km"],
+            ["Diện tích vùng ảnh hưởng công trình mới (ΔH ≥ 3 cm)", cb_sum.affected_area_km2, f"km² (lưới {cb_sum.coarse_grid_m:.0f} m)"],
+            ["Tác động riêng công trình mới (p95 / max ΔH)", f"+{cb_sum.p95_delta_h_m:.3f} / +{cb_sum.max_delta_h_m:.3f}", "m (so với cùng nền không vẽ)"],
+        ])
     for idx, act in enumerate(pred.recommended_actions, start=1):
         s1_rows.append([f"Khuyến nghị {idx}", act, "Hành động PCTT"])
 

@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
+from app.core import config as core_config
 from app.core.config import EVN_SCADA_ENABLED
 
 BASE_URL = "https://hochuathuydien.evn.com.vn/PageHoChuaThuyDienEmbedEVN.aspx"
@@ -234,19 +235,144 @@ def parse_evn_scada_html(html_text: str, now_ict: Optional[datetime] = None) -> 
     }
 
 
+def build_evn_scada_from_history(
+    history_rows: List[Dict[str, Any]],
+    max_age_hours: float = 6.0,
+    fallback_error: Optional[str] = None,
+    now_utc: Optional[datetime] = None,
+) -> Optional[Dict[str, Any]]:
+    """Reconstruct EVN SCADA live payload from fresh QC-passing scada_history rows."""
+    if not history_rows:
+        return None
+    ref_utc = now_utc if now_utc is not None else datetime.now(timezone.utc)
+    cutoff_utc = ref_utc - timedelta(hours=max(0.5, float(max_age_hours)))
+
+    latest_by_res: Dict[str, Tuple[datetime, Dict[str, Any]]] = {}
+    for row in history_rows:
+        if str(row.get("qc_flag", "OK")).upper() != "OK":
+            continue
+        res_id = str(row.get("reservoir_id", "")).strip()
+        if res_id not in ("27", "71"):
+            continue
+        raw_obs = str(row.get("obs_datetime_iso") or "").strip()
+        if not raw_obs:
+            continue
+        try:
+            dt = datetime.fromisoformat(raw_obs.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=TZ_ICT)
+            dt_utc = dt.astimezone(timezone.utc)
+        except ValueError:
+            continue
+        if dt_utc < cutoff_utc:
+            continue
+        prev = latest_by_res.get(res_id)
+        if prev is None or dt_utc > prev[0]:
+            dt_ict = dt_utc.astimezone(TZ_ICT)
+            rec: Dict[str, Any] = {
+                "reservoir_id": res_id,
+                "reservoir_name": str(row.get("reservoir_name") or ("Sông Ba Hạ" if res_id == "27" else "Sông Hinh")),
+                "obs_datetime_iso": dt_ict.isoformat(),
+                "obs_time_raw": dt_ict.strftime("%d/%m %H:%M"),
+                "sync_info": f"Khôi phục từ Supabase ({dt_ict.strftime('%H:%M %d/%m')})",
+                "htl_m": row.get("htl_m"),
+                "hdbt_m": row.get("hdbt_m"),
+                "hc_m": row.get("hc_m"),
+                "qve_m3s": row.get("qve_m3s"),
+                "sum_qx_m3s": row.get("sum_qx_m3s"),
+                "qxt_m3s": row.get("qxt_m3s"),
+                "qxm_m3s": row.get("qxm_m3s"),
+                "ncxs": row.get("ncxs"),
+                "ncxm": row.get("ncxm"),
+            }
+            latest_by_res[res_id] = (dt_utc, rec)
+
+    if not latest_by_res:
+        return None
+    sbh = latest_by_res["27"][1] if "27" in latest_by_res else None
+    song_hinh = latest_by_res["71"][1] if "71" in latest_by_res else None
+    valid_releases = [
+        float(rec["sum_qx_m3s"])
+        for rec in (sbh, song_hinh)
+        if rec is not None and rec.get("sum_qx_m3s") is not None
+    ]
+    if not valid_releases:
+        return None
+
+    sbh_qx = float(sbh["sum_qx_m3s"]) if (sbh and sbh.get("sum_qx_m3s") is not None) else 0.0
+    sh_qx = float(song_hinh["sum_qx_m3s"]) if (song_hinh and song_hinh.get("sum_qx_m3s") is not None) else 0.0
+    sbh_qve = float(sbh["qve_m3s"]) if (sbh and sbh.get("qve_m3s") is not None) else 0.0
+    sh_qve = float(song_hinh["qve_m3s"]) if (song_hinh and song_hinh.get("qve_m3s") is not None) else 0.0
+
+    total_release = round(max(0.0, sbh_qx + sh_qx), 2)
+    routed_confluence = round(min(20000.0, max(0.0, ROUTING_FACTOR * total_release)), 2)
+    total_inflow = round(max(0.0, sbh_qve + sh_qve), 2)
+    newest_utc = max(item[0] for item in latest_by_res.values())
+    newest_ict = newest_utc.astimezone(TZ_ICT)
+
+    return {
+        "available": True,
+        "sbh": sbh,
+        "song_hinh": song_hinh,
+        "total_release_m3s": total_release,
+        "routed_confluence_m3s": routed_confluence,
+        "total_inflow_m3s": total_inflow,
+        "latest_obs_time": newest_ict.isoformat(),
+        "sync_info": f"Khôi phục từ Supabase ({newest_ict.strftime('%H:%M %d/%m')})",
+        "source_url": BASE_URL,
+        "source_mode": "supabase_history",
+        "from_history": True,
+        "fetched_at": ref_utc.isoformat(),
+        "error": fallback_error,
+    }
+
+
+async def _fetch_from_url(client: httpx.AsyncClient, url: str) -> Dict[str, Any]:
+    resp = await client.get(url, headers=HEADERS, timeout=12.0)
+    resp.raise_for_status()
+    ctype = (resp.headers.get("content-type") or "").lower()
+    if "application/json" in ctype:
+        data = resp.json()
+        if isinstance(data, dict) and data.get("available"):
+            return data
+        if isinstance(data, dict) and isinstance(data.get("html"), str):
+            return parse_evn_scada_html(data["html"])
+        return _empty_result("invalid_proxy_json")
+    return parse_evn_scada_html(resp.text)
+
+
 async def fetch_latest_evn_scada_safe(client: Optional[httpx.AsyncClient] = None) -> Dict[str, Any]:
     """Fetch and parse latest EVN SCADA reservoir data; never raises on network or parse failure."""
     if not EVN_SCADA_ENABLED:
         return _empty_result("disabled")
+    proxy_url = (core_config.EVN_SCADA_PROXY_URL or "").strip()
+    urls: List[str] = []
+    if proxy_url.lower().startswith(("http://", "https://")):
+        urls.append(proxy_url)
+    urls.append(LATEST_URL)
+
+    last_err = "unknown"
     try:
         if client is not None:
-            resp = await client.get(LATEST_URL, headers=HEADERS, timeout=12.0)
-            resp.raise_for_status()
-            return parse_evn_scada_html(resp.text)
+            for url in urls:
+                try:
+                    parsed = await _fetch_from_url(client, url)
+                    if parsed.get("available"):
+                        return parsed
+                    last_err = str(parsed.get("error") or "unavailable")
+                except Exception as exc:
+                    last_err = f"HTTP {exc.response.status_code}" if isinstance(exc, httpx.HTTPStatusError) and exc.response is not None else type(exc).__name__
+            return _empty_result(last_err)
         async with httpx.AsyncClient(timeout=12.0) as local_client:
-            resp = await local_client.get(LATEST_URL, headers=HEADERS)
-            resp.raise_for_status()
-            return parse_evn_scada_html(resp.text)
+            for url in urls:
+                try:
+                    parsed = await _fetch_from_url(local_client, url)
+                    if parsed.get("available"):
+                        return parsed
+                    last_err = str(parsed.get("error") or "unavailable")
+                except Exception as exc:
+                    last_err = f"HTTP {exc.response.status_code}" if isinstance(exc, httpx.HTTPStatusError) and exc.response is not None else type(exc).__name__
+            return _empty_result(last_err)
     except Exception as exc:
         if isinstance(exc, httpx.HTTPStatusError) and exc.response is not None:
             return _empty_result(f"HTTP {exc.response.status_code}")

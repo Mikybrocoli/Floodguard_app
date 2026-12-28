@@ -9,6 +9,7 @@ import numpy as np
 import pyproj
 
 G = 9.81
+L1_PEAK_FACTORS = {"L1_low": 0.9022, "L1_med": 0.8228, "L1_high": 0.7751}
 DOWNSTREAM_RAIN_POINTS = (
     (13.048, 109.054),    # Cung Son
     (13.095, 109.305),    # Tuy Hoa
@@ -125,6 +126,48 @@ def _culvert_flux(
     return cd * width_fraction * np.sqrt(2.0 * G) * (pressurized + free) * np.sign(left - right)
 
 
+def build_inflow_hydrograph_frac(
+    total_sec: float, l1_tier: Optional[str] = None, step_s: float = 60.0
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Sample the triangular inflow and move any L1 peak excess into pre-release."""
+    if not np.isfinite(total_sec) or total_sec <= 0 or not np.isfinite(step_s) or step_s <= 0:
+        raise ValueError("total_sec and step_s must be finite and positive")
+    t_peak = 0.40 * total_sec
+    pre_end = 0.35 * total_sec
+    t = np.unique(np.r_[np.arange(0.0, total_sec, step_s, dtype=np.float64), pre_end, t_peak, total_sec])
+    base = np.where(
+        t <= t_peak,
+        0.25 + 0.75 * (t / max(t_peak, 1.0)),
+        1.0 - 0.55 * ((t - t_peak) / max(total_sec - t_peak, 1.0)),
+    )
+    if l1_tier is None:
+        return t, base
+    if l1_tier not in L1_PEAK_FACTORS:
+        raise ValueError(f"Unknown L1 tier: {l1_tier!r}")
+
+    cap = L1_PEAK_FACTORS[l1_tier]
+    # Keep the cap crossings exact even when step_s spans the entire storm.
+    crossings = np.flatnonzero((base[:-1] < cap) != (base[1:] < cap))
+    times = t[crossings] + (cap - base[crossings]) * np.diff(t)[crossings] / np.diff(base)[crossings]
+    new_t = np.union1d(t, times)
+    base = np.interp(new_t, t, base)
+    t = new_t
+    integrate = np.trapezoid if hasattr(np, "trapezoid") else np.trapz
+    capped = np.minimum(base, cap)
+    excess = integrate(base - capped, t)
+    room = np.where(t <= pre_end, cap - capped, 0.0)
+    # Find a uniform lift, saturating individual samples at the cap. Integrate
+    # on the returned grid so partial end intervals receive their actual weight.
+    low, high = 0.0, room.max()
+    for _ in range(48):
+        lift = (low + high) / 2.0
+        if integrate(np.minimum(room, lift), t) < excess:
+            low = lift
+        else:
+            high = lift
+    return t, capped + np.minimum(room, high)
+
+
 def run_2d_inertial_solver(
     mesh: Dict[str, np.ndarray | float],
     q_peak_m3s: float,
@@ -141,6 +184,10 @@ def run_2d_inertial_solver(
     runoff_coeff: float = 0.72,
     dynamic_tide: bool = False,
     rain_rate_per_24h: bool = False,
+    rail_alpha: float = 0.06,
+    l3_floodway: bool = False,
+    l1_tier: Optional[str] = None,
+    diagnostics: Optional[Dict[str, Any]] = None,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Run vectorized 2D local-inertial shallow-water solver on a prepared mesh dictionary.
 
@@ -156,16 +203,55 @@ def run_2d_inertial_solver(
     z_max_y = np.maximum(z[:-1, :], z[1:, :])
 
     use_barrier = infra_state in ("S1", "S2")
+    l3_active = False
+    l3_ix = l3_iy = None
+    l3_zc_x = l3_zc_y = None
     if infra_state == "S1":
         bar_x, bar_y = mesh["is_bar_S1_x"], mesh["is_bar_S1_y"]
         zc_x, zc_y = mesh["zc_S1_x"], mesh["zc_S1_y"]
-        cfrac_x = np.where(bar_x, float(culvert_alpha), 1.0).astype(np.float32)
-        cfrac_y = np.where(bar_y, float(culvert_alpha), 1.0).astype(np.float32)
+        has_corridor_faces = (
+            ("is_rail_face_x" in mesh and "is_rail_face_y" in mesh)
+            or ("is_ql1a_face_x" in mesh and "is_ql1a_face_y" in mesh)
+        )
+        if has_corridor_faces:
+            # Lock QL.25/29 at 0.06 and ignore CT.01's culvert_alpha on S1.
+            cfrac_x = np.where(bar_x, 0.06, 1.0).astype(np.float32)
+            cfrac_y = np.where(bar_y, 0.06, 1.0).astype(np.float32)
+            if "is_rail_face_x" in mesh and "is_rail_face_y" in mesh:
+                mx_r = bar_x & mesh["is_rail_face_x"]
+                my_r = bar_y & mesh["is_rail_face_y"]
+                cfrac_x[mx_r] = float(rail_alpha)
+                cfrac_y[my_r] = float(rail_alpha)
+            if "is_ql1a_face_x" in mesh and "is_ql1a_face_y" in mesh:
+                mx_q = bar_x & mesh["is_ql1a_face_x"]
+                my_q = bar_y & mesh["is_ql1a_face_y"]
+                cfrac_x[mx_q] = float(ql1a_alpha)
+                cfrac_y[my_q] = float(ql1a_alpha)
+        else:
+            cfrac_x = np.where(bar_x, float(ql1a_alpha), 1.0).astype(np.float32)
+            cfrac_y = np.where(bar_y, float(ql1a_alpha), 1.0).astype(np.float32)
     elif infra_state == "S2":
         bar_x, bar_y = mesh["is_bar_S2_x"], mesh["is_bar_S2_y"]
-        zc_x, zc_y = mesh["zc_S2_x"], mesh["zc_S2_y"]
-        cfrac_x = np.where(bar_x, float(ql1a_alpha), 1.0).astype(np.float32)
-        cfrac_y = np.where(bar_y, float(ql1a_alpha), 1.0).astype(np.float32)
+        if l3_floodway and "zc_S2_l3_4km_x" in mesh and "zc_S2_l3_4km_y" in mesh:
+            zc_x, zc_y = mesh["zc_S2_l3_4km_x"], mesh["zc_S2_l3_4km_y"]
+            if diagnostics is not None:
+                l3_ix = np.nonzero((mesh["zc_S2_x"] - mesh["zc_S2_l3_4km_x"]) > 1e-4)
+                l3_iy = np.nonzero((mesh["zc_S2_y"] - mesh["zc_S2_l3_4km_y"]) > 1e-4)
+                l3_zc_x = zc_x[l3_ix]
+                l3_zc_y = zc_y[l3_iy]
+                l3_active = True
+        else:
+            zc_x, zc_y = mesh["zc_S2_x"], mesh["zc_S2_y"]
+        legacy_faces = "is_rail_face_x" not in mesh and "is_ql1a_face_x" not in mesh
+        base_alpha = float(ql1a_alpha) if legacy_faces else 0.06
+        cfrac_x = np.where(bar_x, base_alpha, 1.0).astype(np.float32)
+        cfrac_y = np.where(bar_y, base_alpha, 1.0).astype(np.float32)
+        if "is_rail_face_x" in mesh and "is_rail_face_y" in mesh:
+            cfrac_x[mesh["is_rail_face_x"]] = float(rail_alpha)
+            cfrac_y[mesh["is_rail_face_y"]] = float(rail_alpha)
+        if "is_ql1a_face_x" in mesh and "is_ql1a_face_y" in mesh:
+            cfrac_x[mesh["is_ql1a_face_x"]] = float(ql1a_alpha)
+            cfrac_y[mesh["is_ql1a_face_y"]] = float(ql1a_alpha)
         if seg_alphas is not None and len(seg_alphas) == 4:
             for k in range(4):
                 cfrac_x[mesh["is_exp_face_x"] & (mesh["exp_seg_x"] == k)] = float(seg_alphas[k])
@@ -173,7 +259,7 @@ def run_2d_inertial_solver(
         elif "is_exp_face_x" in mesh and "is_exp_face_y" in mesh:
             cfrac_x[mesh["is_exp_face_x"]] = float(culvert_alpha)
             cfrac_y[mesh["is_exp_face_y"]] = float(culvert_alpha)
-        else:
+        elif legacy_faces:
             cfrac_x = np.where(bar_x, float(culvert_alpha), 1.0).astype(np.float32)
             cfrac_y = np.where(bar_y, float(culvert_alpha), 1.0).astype(np.float32)
     else:
@@ -210,6 +296,11 @@ def run_2d_inertial_solver(
             cfrac_y = np.where(cb_y, np.minimum(cfrac_y, ay), cfrac_y)
             use_barrier = True
 
+    if use_barrier:
+        bi_x, bi_y = np.nonzero(bar_x), np.nonzero(bar_y)
+        z_max_bx, zc_bx, cf_bx = z_max_x[bi_x], zc_x[bi_x], cfrac_x[bi_x]
+        z_max_by, zc_by, cf_by = z_max_y[bi_y], zc_y[bi_y], cfrac_y[bi_y]
+
     inflow_mask = mesh["inflow_mask"]
     n_inflow = max(int(inflow_mask.sum()), 1)
     ocean_mask = mesh["ocean_mask"]
@@ -243,6 +334,8 @@ def run_2d_inertial_solver(
         rain_grid_ms = np.einsum("i,ijk->jk", rain_arr, w_idw) * np.float32(runoff_coeff / (1000.0 * rain_denom_s))
     rain_rate_ms = (runoff_coeff * (rain_24h_mm / 1000.0)) / rain_denom_s
     total_sec = sim_hours * 3600.0
+    if l1_tier is not None:
+        t_hyd, q_hyd = build_inflow_hydrograph_frac(total_sec, l1_tier)
     t = 0.0
     t_peak = 0.40 * total_sec
     cell_area = dx * dx
@@ -252,6 +345,9 @@ def run_2d_inertial_solver(
     vy = np.zeros_like(h)
     two_g = np.float32(2.0 * G)
     step_cnt = 0
+    l3_over_x = np.zeros(l3_ix[0].size, dtype=bool) if l3_active and l3_ix is not None else None
+    l3_over_y = np.zeros(l3_iy[0].size, dtype=bool) if l3_active and l3_iy is not None else None
+    l3_max_head = -999.0
 
     while t < total_sec:
         h_max_val = float(h.max())
@@ -261,7 +357,9 @@ def run_2d_inertial_solver(
         dt32 = np.float32(dt)
 
         t_eval = (t + 0.5 * dt) if dynamic_tide else t
-        if t_eval <= t_peak:
+        if l1_tier is not None:
+            q_frac = float(np.interp(t_eval, t_hyd, q_hyd))
+        elif t_eval <= t_peak:
             q_frac = 0.25 + 0.75 * (t_eval / max(t_peak, 1.0))
         else:
             q_frac = 1.0 - 0.55 * ((t_eval - t_peak) / max(total_sec - t_peak, 1.0))
@@ -281,6 +379,16 @@ def run_2d_inertial_solver(
 
         eta = z + h
 
+        if l3_active and l3_ix is not None and l3_iy is not None and l3_zc_x is not None and l3_zc_y is not None:
+            if l3_ix[0].size > 0 and l3_over_x is not None:
+                hx = np.maximum(eta[:, :-1][l3_ix], eta[:, 1:][l3_ix]) - l3_zc_x
+                l3_over_x |= hx > 0.0
+                l3_max_head = max(l3_max_head, float(hx.max()))
+            if l3_iy[0].size > 0 and l3_over_y is not None:
+                hy = np.maximum(eta[:-1, :][l3_iy], eta[1:, :][l3_iy]) - l3_zc_y
+                l3_over_y |= hy > 0.0
+                l3_max_head = max(l3_max_head, float(hy.max()))
+
         # X-faces
         eta_max_x = np.maximum(eta[:, :-1], eta[:, 1:])
         hf_x = np.maximum(0.0, eta_max_x - z_max_x)
@@ -289,10 +397,11 @@ def run_2d_inertial_solver(
         denom_x = 1.0 + np.float32(G) * dt32 * n2_x * np.abs(qx) / np.maximum(hf_x, 0.05) ** np.float32(7.0 / 3.0)
         qx_new = np.where(wet_x, (qx - np.float32(G) * hf_x * dt32 * deta_x) / denom_x, 0.0)
 
-        if use_barrier:
-            q_orifice = _culvert_flux(eta[:, :-1], eta[:, 1:], z_max_x, cfrac_x)
-            q_weir = _weir_flux(eta[:, :-1], eta[:, 1:], zc_x)
-            qx_new = np.where(bar_x, np.where(wet_x, q_orifice + q_weir, 0.0), qx_new)
+        if use_barrier and bi_x[0].size > 0:
+            left, right = eta[:, :-1][bi_x], eta[:, 1:][bi_x]
+            q_orifice = _culvert_flux(left, right, z_max_bx, cf_bx)
+            q_weir = _weir_flux(left, right, zc_bx)
+            qx_new[bi_x] = np.where(wet_x[bi_x], q_orifice + q_weir, 0.0)
 
         max_flux_x = np.float32(0.24 * dx) * np.where(qx_new >= 0, h[:, :-1], h[:, 1:]) / dt32
         qx = np.clip(qx_new, -max_flux_x, max_flux_x).astype(np.float32)
@@ -305,10 +414,11 @@ def run_2d_inertial_solver(
         denom_y = 1.0 + np.float32(G) * dt32 * n2_y * np.abs(qy) / np.maximum(hf_y, 0.05) ** np.float32(7.0 / 3.0)
         qy_new = np.where(wet_y, (qy - np.float32(G) * hf_y * dt32 * deta_y) / denom_y, 0.0)
 
-        if use_barrier:
-            q_orifice_y = _culvert_flux(eta[:-1, :], eta[1:, :], z_max_y, cfrac_y)
-            q_weir_y = _weir_flux(eta[:-1, :], eta[1:, :], zc_y)
-            qy_new = np.where(bar_y, np.where(wet_y, q_orifice_y + q_weir_y, 0.0), qy_new)
+        if use_barrier and bi_y[0].size > 0:
+            top, bottom = eta[:-1, :][bi_y], eta[1:, :][bi_y]
+            q_orifice_y = _culvert_flux(top, bottom, z_max_by, cf_by)
+            q_weir_y = _weir_flux(top, bottom, zc_by)
+            qy_new[bi_y] = np.where(wet_y[bi_y], q_orifice_y + q_weir_y, 0.0)
 
         max_flux_y = np.float32(0.24 * dx) * np.where(qy_new >= 0, h[:-1, :], h[1:, :]) / dt32
         qy = np.clip(qy_new, -max_flux_y, max_flux_y).astype(np.float32)
@@ -336,6 +446,11 @@ def run_2d_inertial_solver(
 
         step_cnt += 1
         t += dt
+
+    if l3_active and diagnostics is not None and l3_ix is not None and l3_iy is not None and l3_over_x is not None and l3_over_y is not None:
+        diagnostics["l3_overtopped_faces"] = int(l3_over_x.sum() + l3_over_y.sum())
+        diagnostics["l3_total_faces"] = int(l3_ix[0].size + l3_iy[0].size)
+        diagnostics["l3_max_head_m"] = round(float(l3_max_head), 3) if l3_max_head > -900.0 else None
 
     return h_max, dur_h, haz_max
 

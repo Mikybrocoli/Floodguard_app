@@ -200,6 +200,87 @@ def render_nested_30m_tile():
     return corners
 
 
+def _paper2_defense_cba(pilot, multistorm, firo, economic) -> dict:
+    """Keep source keys and summary metrics, omitting raw simulations and cell lists."""
+    def pick(row, *keys):
+        return {key: row[key] for key in keys if key in row}
+
+    summary = {}
+    if pilot:
+        calibration = pilot["stage0_calibration"]
+        candidates = {}
+        for name, row in pick(calibration["candidates"], "C0_uncal", "C4_d35_n025").items():
+            candidate = pick(row, "dz_carve_m", "n_chan", "selection_score", "nov21_all_valid_csi",
+                             "nov21_all_valid_bias", "nov21_open_sar_csi", "nov21_open_sar_bias")
+            box = row["channel_box_wc80"]
+            candidate["channel_box_wc80"] = {
+                **pick(box, "peak_lag_h_vs_0300", "peak_sim_time_ict", "peak_sim_wse_m"),
+                "variants": {"original": pick(
+                    box["variants"]["original"], "kendall_tau_b", "spearman_rho", "delta_error_mae_m",
+                    "delta_error_rmse_m", "delta_error_max_abs_m", "nov21_06h_obs_exc_m", "nov21_06h_sim_exc_m",
+                )},
+            }
+            candidates[name] = candidate
+        summary["stage0_calibration"] = {"selected_b0_cal": calibration["selected_b0_cal"], "candidates": candidates}
+        summary["stage1_ladder"] = pick(pilot.get("stage1_ladder", {}), "support", "risk_transfer_audit")
+
+    if multistorm:
+        summary.update(pick(multistorm, "metadata", "empirical_storage_2020_2025"))
+        tiers = multistorm["l1_analysis"]["storms"]["Storm_H"]["tiers"]
+        summary["l1_analysis"] = {"storms": {"Storm_H": {"tiers": {
+            name: pick(tier, "routed_peak_m3s", "routed_peak_hour", "dQ_peak_cut_m3s", "peak_reduction_pct",
+                       "vol_0_126h_routed_mod_Mm3", "vol_diff_pct") for name, tier in tiers.items()
+        }}}}
+        summary["culvert_configs"] = {
+            name: pick(config, "mode", "ct01_alphas", "rail_alpha", "ql1a_alpha", "culvert_added_span_m",
+                       "ql25_29_locked_alpha") for name, config in multistorm["culvert_configs"].items()
+        }
+        summary["l3_configs"] = {"l3_4km_080": pick(
+            multistorm["l3_configs"]["l3_4km_080"], "corridor", "crest_add_m", "n_total_cells", "weir_length_m",
+            "min_dist_built_m", "min_crop_frac",
+        )}
+        designs = []
+        for row in multistorm["tier_a_designs"]:
+            design = pick(row, "design_id", "label", "l1_tier", "l2_config", "l3_config", "operational_envelope",
+                          "within_range_by_scenario", "culvert_added_span_m", "weir_length_m", "equiv_cost_index_m",
+                          "E_dose_red_pct", "ZRT_major_storms", "ZRT_all_storms")
+            design["storms"] = {
+                storm: {"All_BuiltUp_WME": pick(zones["All_BuiltUp_WME"], "dose_change_pct")}
+                for storm, zones in row["storms"].items()
+            }
+            designs.append(design)
+        summary["tier_a_designs"] = designs
+        summary["pareto"] = pick(multistorm["pareto"], "zrt_major_operational_equiv_cost")
+
+    if firo:
+        zones = ("All_BuiltUp_WME", "Zone_W_BuiltUp", "Zone_M_BuiltUp", "Zone_E_BuiltUp")
+        lead_summary = {}
+        for storm, strategies in pick(firo["lead_time_summary"], "Storm_H", "Storm_X").items():
+            lead_summary[storm] = {}
+            for strategy, leads in strategies.items():
+                lead_summary[storm][strategy] = {
+                    lead: {zone: pick(metrics[zone], "dose_change_pct", "dh_mean_cm", "new_wet_pct",
+                                      "zone_mean_pass", "no_local_increase") for zone in zones}
+                    for lead, metrics in leads.items()
+                }
+        summary["lead_time_summary"] = lead_summary
+        summary["trigger_curve"] = pick(firo["trigger_curve"], "triggers_m3s", "n_mc",
+                                        "zone_m_FA_L1med_L2_15k_pct", "curves")
+
+    if economic:
+        cba = economic["cba"]
+        summary["cba"] = pick(cba, "assumptions", "baseline_Storm_H_damage_MUSD")
+        summary["cba"]["designs"] = {
+            name: pick(row, "label", "operational_envelope", "has_l1", "CAPEX_MUSD_central", "CAPEX_MUSD_p10_p90",
+                      "Event_Avoided_Storm_H_MUSD", "Event_Avoided_Storm_X_MUSD", "Event_Avoided_Storm_M_gated_MUSD",
+                      "Delta_EAD_gated_MUSD_yr", "PV30_Benefit_gated_MUSD_central", "NPV30_gated_MUSD_p50",
+                      "BCR_gated_p10_p50_p90", "BCR_uncond_p10_p50_p90", "BCR_central_r3_r7",
+                      "forecast_BCR_common_D08_rule", "Zone_Equity_Storm_H_MUSD")
+            for name, row in cba["designs"].items()
+        }
+    return summary
+
+
 def sync_lightweight_assets() -> dict:
     """Fast (<0.3s) sync of JSON metrics, OSM GeoJSONs, GPS checkpoints & filled field survey CSV."""
     if not has_external_research_sources():
@@ -366,7 +447,14 @@ def sync_lightweight_assets() -> dict:
             "lsg_v3_top15_features": lsg3_raw.get("lsg_v3_top15_features", []),
         }
 
+    paper2_defense_cba = _paper2_defense_cba(
+        _read_opt_json("integrated_5in1_pilot_results.json"),
+        _read_opt_json("paper2_multistorm_pareto_results.json"),
+        _read_opt_json("paper2_firo_uncertainty_results.json"),
+        _read_opt_json("paper2_economic_cba_results.json"),
+    )
     consolidated = _sanitize_json_numbers({
+        "paper2_defense_cba": paper2_defense_cba,
         "branch1_2021_baseline": b1,
         "nov2025_sar_did_shap": n25,
         "five_gaps_physics_surrogate": fg,
@@ -381,13 +469,14 @@ def sync_lightweight_assets() -> dict:
     })
     _atomic_write_text(
         DATA_SPATIAL / "research_metrics.json",
-        json.dumps(consolidated, ensure_ascii=False, indent=2, allow_nan=False),
+        json.dumps(consolidated, ensure_ascii=False, separators=(",", ":"), allow_nan=False),
     )
     return {
         "mode": "lightweight",
         "corridors": len(corridor_feats),
         "field_records": len(field_records),
         "has_admin_boundaries": admin_src.exists(),
+        "has_paper2_defense_cba": bool(paper2_defense_cba),
         "has_lsg_v3_bench": lsg_v3_benchmark is not None,
     }
 
@@ -455,12 +544,62 @@ def _build_carved_300m_mesh_no_torch(mesh_fine_v2: dict, mesh_300: dict) -> dict
     m["zc_S2_y"] = np.maximum(m["dem_S0"][:-1, :], m["dem_S0"][1:, :]) + np.maximum(emb_s2[:-1, :], emb_s2[1:, :])
     m["is_exp_face_x"] = (emb_exp[:, :-1] > 0) | (emb_exp[:, 1:] > 0)
     m["is_exp_face_y"] = (emb_exp[:-1, :] > 0) | (emb_exp[1:, :] > 0)
+    # Retain the exact pooled cell heights for the L3 crest calculation.
+    m["carved_emb_exp"] = emb_exp
+    m["carved_emb_ql1a"] = emb_ql1a
     return m
 
 
-def _export_carved_300m_mesh(mesh_carved: dict) -> None:
+def _add_paper2_corridor_and_l3_fields(mesh_300_target: dict, mesh_300_base: dict, pareto_json: dict | None) -> dict:
+    target = mesh_300_target
+    fp = (mesh_300_base["dem_bare"] < 25.0) & (mesh_300_base["bc_mask"] == 0)
+    m_ct = (mesh_300_base["exp_mask"] == 1) & fp
+    m_ql = (mesh_300_base["ql1a_mask"] == 1) & fp & ~m_ct
+    m_rail = (mesh_300_base["railway_mask"] == 1) & fp & ~m_ct & ~m_ql
+    target["is_ql1a_face_x"] = (m_ql[:, :-1] | m_ql[:, 1:]) & ~target["is_exp_face_x"]
+    target["is_ql1a_face_y"] = (m_ql[:-1, :] | m_ql[1:, :]) & ~target["is_exp_face_y"]
+    target["is_rail_face_x"] = (m_rail[:, :-1] | m_rail[:, 1:]) & ~target["is_exp_face_x"] & ~target["is_ql1a_face_x"]
+    target["is_rail_face_y"] = (m_rail[:-1, :] | m_rail[1:, :]) & ~target["is_exp_face_y"] & ~target["is_ql1a_face_y"]
+
+    target["zc_S2_l3_4km_x"] = target["zc_S2_x"].astype(np.float32, copy=True)
+    target["zc_S2_l3_4km_y"] = target["zc_S2_y"].astype(np.float32, copy=True)
+    cells = (pareto_json or {}).get("l3_configs", {}).get("l3_4km_080", {}).get("ct_cells", [])
+    if cells:
+        z = target["dem_S0"]
+        height, width = z.shape
+        fw_mask300 = np.zeros(z.shape, dtype=bool)
+        for cell in cells:
+            row = np.clip(cell["row"] // 2, 0, height - 1)
+            col = np.clip(cell["col"] // 2, 0, width - 1)
+            fw_mask300[row, col] = True
+        emb_exp = target["carved_emb_exp"].copy()
+        emb_ql1a = target["carved_emb_ql1a"].copy()
+        emb_exp[fw_mask300] = np.minimum(emb_exp[fw_mask300], 0.8)
+        emb_ql1a[fw_mask300] = np.minimum(emb_ql1a[fw_mask300], 0.8)
+        emb = np.maximum.reduce([emb_exp, emb_ql1a, target["emb_rail"], target["emb_ql25_29"]])
+        target["zc_S2_l3_4km_x"][:] = np.maximum(z[:, :-1], z[:, 1:]) + np.maximum(emb[:, :-1], emb[:, 1:])
+        target["zc_S2_l3_4km_y"][:] = np.maximum(z[:-1, :], z[1:, :]) + np.maximum(emb[:-1, :], emb[1:, :])
+    return target
+
+
+def _build_paper2_meshes(mesh_fine_v2: dict, mesh_300: dict) -> tuple[dict, dict, dict]:
+    pilot = importlib.import_module("40_integrated_5in1_flood_defense_pilot")
+    mesh_fine_c4 = pilot.make_carved_mesh(mesh_fine_v2, dz_carve=3.5, n_chan=0.025)
+    mesh_carved_300 = _build_carved_300m_mesh_no_torch(mesh_fine_v2, mesh_300)
+    mesh_300_c4 = _build_carved_300m_mesh_no_torch(mesh_fine_c4, mesh_300)
+    mesh_300_c4["manning"] = mesh_300["manning"].astype(np.float32, copy=True)
+    mesh_300_c4["manning"][(mesh_300["perm_water"] == 1) & ~mesh_300["ocean_mask"]] = 0.025
+
+    path = ROOT_XU_LY / "results" / "paper2_multistorm_pareto_results.json"
+    pareto_json = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    for target in (mesh_carved_300, mesh_300_c4):
+        _add_paper2_corridor_and_l3_fields(target, mesh_300, pareto_json)
+    return mesh_carved_300, mesh_fine_c4, mesh_300_c4
+
+
+def _export_carved_300m_mesh(mesh_carved: dict, filename: str = "webapp_coarse_300m_carved.npz") -> None:
     _atomic_save_npz(
-        DATA_SPATIAL / "webapp_coarse_300m_carved.npz",
+        DATA_SPATIAL / filename,
         dx=np.array([mesh_carved["dx"]], dtype=np.float32),
         mesh_xmin=np.array([mesh_carved["mesh_xmin"]], dtype=np.float64),
         mesh_ymax=np.array([mesh_carved["mesh_ymax"]], dtype=np.float64),
@@ -481,18 +620,16 @@ def _export_carved_300m_mesh(mesh_carved: dict) -> None:
         is_exp_face_y=mesh_carved["is_exp_face_y"].astype(bool),
         exp_seg_x=mesh_carved["exp_seg_x"].astype(np.int32),
         exp_seg_y=mesh_carved["exp_seg_y"].astype(np.int32),
+        **{key: mesh_carved[key] for key in (
+            "is_ql1a_face_x", "is_ql1a_face_y", "is_rail_face_x", "is_rail_face_y",
+            "zc_S2_l3_4km_x", "zc_S2_l3_4km_y",
+        ) if key in mesh_carved},
     )
 
 
-def _compute_lsg_v3_and_domain_arrays(sim_mod, mod20, mesh_fine_v2: dict, mesh_carved_300: dict, active_fp: np.ndarray) -> dict[str, np.ndarray]:
-    from affine import Affine
-    from rasterio.features import rasterize
-    from scipy import ndimage
-    from shapely.geometry import shape
-    from shapely.ops import transform as shp_transform
-
-    z_300 = mesh_carved_300["dem_S0"].astype(np.float32)
-    z_150 = mesh_fine_v2["dem_S0"].astype(np.float32)
+def _lsg_static_features(mesh_fine: dict, mesh_300: dict, active_fp: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    z_300 = mesh_300["dem_S0"].astype(np.float32)
+    z_150 = mesh_fine["dem_S0"].astype(np.float32)
     elev_gap_2d = (z_300.repeat(2, axis=0).repeat(2, axis=1) - z_150).astype(np.float32)
 
     static_names = [
@@ -501,8 +638,21 @@ def _compute_lsg_v3_and_domain_arrays(sim_mod, mod20, mesh_fine_v2: dict, mesh_c
         "railway_mask", "ql25_ql29_mask", "tpi", "lat", "lon",
     ]
     static_feats_v3 = np.column_stack(
-        [mesh_fine_v2[k][active_fp] for k in static_names] + [elev_gap_2d[active_fp]]
+        [mesh_fine[k][active_fp] for k in static_names] + [elev_gap_2d[active_fp]]
     ).astype(np.float32)
+    return elev_gap_2d, static_feats_v3
+
+
+def _compute_lsg_v3_and_domain_arrays(sim_mod, mod20, mesh_fine_v2: dict, mesh_carved_300: dict, active_fp: np.ndarray,
+                                     mesh_fine_c4: dict, mesh_300_c4: dict) -> dict[str, np.ndarray]:
+    from affine import Affine
+    from rasterio.features import rasterize
+    from scipy import ndimage
+    from shapely.geometry import shape
+    from shapely.ops import transform as shp_transform
+
+    elev_gap_2d, static_feats_v3 = _lsg_static_features(mesh_fine_v2, mesh_carved_300, active_fp)
+    elev_gap_c4_2d, static_feats_v3_c4 = _lsg_static_features(mesh_fine_c4, mesh_300_c4, active_fp)
 
     fp = mesh_fine_v2["dem_bare"] < 25.0
     no_bc = mesh_fine_v2["bc_mask"] == 0
@@ -522,6 +672,8 @@ def _compute_lsg_v3_and_domain_arrays(sim_mod, mod20, mesh_fine_v2: dict, mesh_c
     extras: dict[str, np.ndarray] = {
         "static_feats_v3": static_feats_v3,
         "elev_gap_2d": elev_gap_2d,
+        "elev_gap_c4_2d": elev_gap_c4_2d,
+        "static_feats_v3_c4": static_feats_v3_c4,
         "emb_S0_2d": emb_s0,
         "emb_S1_2d": emb_s1,
         "emb_S2_2d": emb_s2,
@@ -667,6 +819,9 @@ def _sync_lsg_weights() -> None:
         (results / "fastflood_lsg_v3_wse_12h.pkl", DATA_WEIGHTS / "webapp_lsg_v3_depth_lgbm.pkl"),
         (results / "fastflood_webapp_depth_12h_geom.pkl", DATA_WEIGHTS / "webapp_depth_3state_lgbm.pkl"),
         (results / "fastflood_webapp_duration_12h_geom.pkl", DATA_WEIGHTS / "webapp_duration_3state_lgbm.pkl"),
+        (results / "fastflood_lsg_v3_c4_12h.pkl", DATA_WEIGHTS / "webapp_lsg_v3_c4_depth_lgbm.pkl"),
+        (results / "fastflood_webapp_depth_12h_c4.pkl", DATA_WEIGHTS / "webapp_depth_3state_c4_lgbm.pkl"),
+        (results / "fastflood_webapp_duration_12h_c4.pkl", DATA_WEIGHTS / "webapp_duration_3state_c4_lgbm.pkl"),
     ]
     for src, dst in pairs:
         if src.exists():
@@ -691,7 +846,7 @@ def rebuild_full_bundle() -> dict:
     mesh_fine = sim_mod.build_mesh_at_pool(sim_mod.POOL_FINE)
     mesh_fine_v2 = mod20.build_expanded_mesh_at_pool(5)
     mesh_300 = mod20.build_expanded_mesh_at_pool(10)
-    mesh_carved_300 = _build_carved_300m_mesh_no_torch(mesh_fine_v2, mesh_300)
+    mesh_carved_300, mesh_fine_c4, mesh_300_c4 = _build_paper2_meshes(mesh_fine_v2, mesh_300)
     H, W = mesh_fine["dem_bare"].shape
     dx = mesh_fine["dx"]
     active_fp = (
@@ -719,7 +874,9 @@ def rebuild_full_bundle() -> dict:
     patch30_corners = render_nested_30m_tile() or []
     render_permanent_water_tile(sim_mod, mesh_fine)
     water_extras = _compute_surface_water_arrays(sim_mod, mesh_fine)
-    lsg_v3_extras = _compute_lsg_v3_and_domain_arrays(sim_mod, mod20, mesh_fine_v2, mesh_carved_300, active_fp)
+    lsg_v3_extras = _compute_lsg_v3_and_domain_arrays(
+        sim_mod, mod20, mesh_fine_v2, mesh_carved_300, active_fp, mesh_fine_c4, mesh_300_c4,
+    )
 
     _atomic_save_npz(
         DATA_SPATIAL / "webapp_grid_150m.npz",
@@ -749,6 +906,7 @@ def rebuild_full_bundle() -> dict:
 
     _export_coarse_600m_mesh(sim_mod)
     _export_carved_300m_mesh(mesh_carved_300)
+    _export_carved_300m_mesh(mesh_300_c4, "webapp_coarse_300m_c4.npz")
     _sync_lsg_weights()
 
     results = ROOT_XU_LY / "results"
@@ -838,7 +996,7 @@ def upgrade_bundle_assets() -> dict:
     mesh_fine = sim_mod.build_mesh_at_pool(sim_mod.POOL_FINE)
     mesh_fine_v2 = mod20.build_expanded_mesh_at_pool(5)
     mesh_300 = mod20.build_expanded_mesh_at_pool(10)
-    mesh_carved_300 = _build_carved_300m_mesh_no_torch(mesh_fine_v2, mesh_300)
+    mesh_carved_300, mesh_fine_c4, mesh_300_c4 = _build_paper2_meshes(mesh_fine_v2, mesh_300)
 
     sar_corners = render_sar_tiles()
     patch30_corners = render_nested_30m_tile() or []
@@ -846,12 +1004,15 @@ def upgrade_bundle_assets() -> dict:
     water_extras = _compute_surface_water_arrays(sim_mod, mesh_fine)
     _export_coarse_600m_mesh(sim_mod)
     _export_carved_300m_mesh(mesh_carved_300)
+    _export_carved_300m_mesh(mesh_300_c4, "webapp_coarse_300m_c4.npz")
     _sync_lsg_weights()
 
     with np.load(DATA_SPATIAL / "webapp_grid_150m.npz") as existing:
         existing_dict = {k: existing[k] for k in existing.files}
     active_fp = existing_dict["active_fp"].astype(bool)
-    lsg_v3_extras = _compute_lsg_v3_and_domain_arrays(sim_mod, mod20, mesh_fine_v2, mesh_carved_300, active_fp)
+    lsg_v3_extras = _compute_lsg_v3_and_domain_arrays(
+        sim_mod, mod20, mesh_fine_v2, mesh_carved_300, active_fp, mesh_fine_c4, mesh_300_c4,
+    )
     existing_dict["is_exp_face_x"] = mesh_fine["is_exp_face_x"].astype(bool)
     existing_dict["ocean_mask"] = mesh_fine["ocean_mask"].astype(bool)
     existing_dict["sar_corners_lonlat"] = np.array(sar_corners, dtype=np.float64)

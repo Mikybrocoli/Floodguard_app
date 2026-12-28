@@ -52,6 +52,12 @@ class PredictFloodRequest(BaseModel):
         description="Optional newly constructed road/dike barriers evaluated on carved 300m 2D physics + 150m LSG-v3",
     )
 
+    channel_profile: Literal["paper1_base", "c4_d35_n025"] = Field("c4_d35_n025", description="Channel conveyance profile: calibrated C4_d35_n025 (default)")
+    l1_tier: Optional[Literal["L1_low", "L1_med", "L1_high"]] = Field(None, description="Optional Layer 1 mass-conserving reservoir pre-release tier")
+    rail_alpha: float = Field(0.06, ge=0.01, le=0.40, description="North-South Railway culvert opening ratio (L2)")
+    ql1a_alpha: float = Field(0.06, ge=0.01, le=0.40, description="QL.1A culvert opening ratio (L2; QL.25/29 stays locked at 0.06)")
+    l3_floodway: bool = Field(False, description="Enable Layer 3 CT.01 cropland fuse-plug floodways (28 safe cells, +0.8 m crest)")
+
     @field_validator("downstream_rain_4zones_mm")
     @classmethod
     def validate_downstream_rain(cls, v: Optional[List[float]]) -> Optional[List[float]]:
@@ -103,10 +109,24 @@ class CrossSectionResponse(BaseModel):
     infra_state: str
     compare_baseline: str
     max_delta_h_m: float
+    min_delta_h_m: float = 0.0
     points: List[CrossSectionPoint]
 
 
 class PredictFloodResponse(BaseModel):
+    channel_profile_used: Literal["paper1_base", "c4_d35_n025"] = "c4_d35_n025"
+    l1_tier_applied: Optional[str] = None
+    effective_peak_discharge_m3s: Optional[float] = None
+    rail_alpha_applied: float = 0.06
+    ql1a_alpha_applied: float = 0.06
+    l3_floodway_applied: bool = False
+    seg_alphas_applied: Optional[List[float]] = None
+    l3_overtopped_faces: Optional[int] = None
+    l3_total_faces: Optional[int] = None
+    l3_max_head_m: Optional[float] = None
+    l3_status_note_vi: Optional[str] = None
+    operational_envelope_ok: bool = True
+    operational_envelope_warning_vi: Optional[str] = None
     data_version: int = 0
     inference_time_ms: float
     speedup_vs_physics: float
@@ -118,6 +138,7 @@ class PredictFloodResponse(BaseModel):
     max_flood_depth_m: float
     inundated_area_km2: float
     baseline_inundated_area_km2: float
+    inundated_area_delta_km2: float = 0.0
     gross_active_floodplain_wet_km2: float = 0.0
     permanent_water_inland_km2: float = 26.82
     permanent_water_wc80_inland_km2: float = 21.29
@@ -130,6 +151,9 @@ class PredictFloodResponse(BaseModel):
     backwater_delta_H_mean_m: float
     backwater_delta_H_p95_m: float
     backwater_delta_H_max_m: float
+    delta_H_p05_m: float = 0.0
+    east_delta_H_p05_m: float = 0.0
+    all_floodplain_delta_H_mean_m: float = 0.0
     hoa_thinh_p95_delta_H_m: float
     southern_west_strip_p95_delta_H_m: float = 0.0
     d8_connected_p95_delta_H_m: float = 0.0
@@ -137,6 +161,7 @@ class PredictFloodResponse(BaseModel):
     lsg_version: str = "lsg_v3_carved_300m_12h"
     stagnation_p95_hours: float
     extra_stagnation_p95_hours: float
+    extra_stagnation_p05_hours: float = 0.0
     lateral_thrust_p95_kn_m: float
     road_safe_pct: float
     road_caution_pct: float

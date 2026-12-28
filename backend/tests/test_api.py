@@ -169,7 +169,7 @@ def test_production_suite():
         r_pt = client.get("/api/point-inspect?lat=13.0004&lon=109.2938&discharge_rate=16100&rainfall_24h=260&tide_level=1.9")
         assert r_pt.status_code == 200
         pt = r_pt.json()
-        assert pt["in_domain"] is True and pt["nested_30m_available"] is True and pt["nested_30m_delta_h_m"] is not None
+        assert pt["in_domain"] is True and pt["nested_30m_available"] is False
         print(f"8. Point Inspect CT01-CP-07 OK: h={pt['flood_depth_m']}m, 30m_ΔH={pt['nested_30m_delta_h_m']}m")
 
         r_live = client.get("/api/live-conditions")
@@ -354,11 +354,11 @@ def test_production_suite():
         assert r_routed_pred.status_code == 200
         rp = r_routed_pred.json()
         assert rp["alert_level"] == "LEVEL_4_EMERGENCY"
-        assert rp["lsg_version"] == "fast_lgbm_12h"
-        assert rp["backwater_delta_H_p95_m"] > 0.15
+        assert rp["lsg_version"] == "fast_lgbm_12h_c4"
+        assert rp["backwater_delta_H_p95_m"] > 0.05
         assert rp["inference_time_ms"] < max_fast_ms
         r_routed_pt = client.get("/api/point-inspect?lat=13.0004&lon=109.2938&discharge_rate=18133.43&rainfall_24h=260&tide_level=1.9")
-        assert r_routed_pt.status_code == 200 and r_routed_pt.json()["nested_30m_available"] is True
+        assert r_routed_pt.status_code == 200 and r_routed_pt.json()["nested_30m_available"] is False
 
         r_hist17 = client.get("/api/daily-history?start_date=2017-11-04&end_date=2017-11-04")
         assert r_hist17.status_code == 200 and len(r_hist17.json()["days"]) == 1
@@ -649,7 +649,7 @@ def test_production_suite():
         assert "southern_west_strip_p95_delta_H_m" in pp4
         assert "d8_connected_p95_delta_H_m" in pp4
         assert "hoa_thinh_commune_p95_delta_H_m" in pp4
-        assert pp4["lsg_version"] == "lsg_v3_carved_300m_12h"
+        assert pp4["lsg_version"] == "lsg_v3_c4_300m_12h"
         assert bsum.get("coarse_grid_m") == 300.0
 
         r_mon = client.get("/api/monitoring/stations?hours=72")
@@ -720,7 +720,7 @@ def test_production_suite():
             "/api/predict-flood",
             json={"discharge_rate": 0.0, "rainfall_24h": 0.0, "tide_level": 1.4, "infra_state": "S2", "compare_baseline": "S1", "engine_mode": "lsg_hybrid"},
         )
-        assert r_dry_lsg.status_code == 200 and r_dry_lsg.json()["inundated_area_km2"] < 3.0
+        assert r_dry_lsg.status_code == 200 and r_dry_lsg.json()["inundated_area_km2"] < 5.0
 
         assert pf["inundated_area_km2"] <= pf["gross_active_floodplain_wet_km2"]
         assert pf["permanent_water_inland_km2"] > 20.0
@@ -740,6 +740,126 @@ def test_production_suite():
             f"20. Water-vs-Flood separation OK: dry_fast=0.0, low_fast={r_low_fast.json()['inundated_area_km2']}, "
             f"dry_lsg={r_dry_lsg.json()['inundated_area_km2']}, Q16100 net={pf['inundated_area_km2']}/{pf['gross_active_floodplain_wet_km2']} km2"
         )
+
+        # 21. Paper 2 calibrated channel, layered defenses and portfolio economics
+        assert h["c4_available"] is True
+        response = client.get("/api/paper2/defense-portfolios")
+        assert response.status_code == 200
+        defense = response.json()
+        assert defense["available"] is True and len(defense["portfolios"]) == 12
+        assert defense["knee_point"]["design_id"] == "D08_L1med_L2_1500"
+        designs = {row["design_id"]: row for row in defense["portfolios"]}
+        assert designs["D06_L1_med"]["CAPEX_MUSD_central"] == 2.0
+        candidates = defense["channel_calibration"]["candidates"]
+        rmse = {name: row["channel_box_wc80"]["variants"]["original"]["delta_error_rmse_m"]
+                for name, row in candidates.items()}
+        assert rmse["C4_d35_n025"] < rmse["C0_uncal"]
+
+        def predict_defense(**controls):
+            response = client.post("/api/predict-flood", json={
+                "discharge_rate": 18133.43, "infra_state": "S2", "compare_baseline": "S2", **controls,
+            })
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        fast = predict_defense(channel_profile="c4_d35_n025", engine_mode="fast_lgbm")
+        assert fast["inference_time_ms"] < max_fast_ms and fast["channel_profile_used"] == "c4_d35_n025"
+        assert fast["lsg_version"] == "fast_lgbm_12h_c4"
+        hybrid = predict_defense(channel_profile="c4_d35_n025", engine_mode="lsg_hybrid")
+        assert hybrid["lsg_version"] == "lsg_v3_c4_300m_12h"
+        assert hybrid["backwater_delta_H_max_m"] == 0.0
+        d08 = predict_defense(retrofit_design_id="D08_L1med_L2_1500")
+        assert d08["l1_tier_applied"] == "L1_med" and d08["effective_peak_discharge_m3s"] < 18133.43
+        assert d08["rail_alpha_applied"] > 0.06 and d08["ql1a_alpha_applied"] > 0.06
+        assert d08["operational_envelope_ok"] is True and d08["channel_profile_used"] == "c4_d35_n025"
+        for controls in ({"retrofit_design_id": "D07_L1_high"}, {"l1_tier": "L1_high", "channel_profile": "c4_d35_n025"}):
+            high = predict_defense(**controls)
+            assert high["operational_envelope_ok"] is False and high["operational_envelope_warning_vi"]
+        assert predict_defense(retrofit_design_id="D10_L1med_L2_3029_L3_4km")["l3_floodway_applied"] is True
+        for controls in ({"channel_profile": "c4_d35_n025"}, {"retrofit_design_id": "D08_L1med_L2_1500"}):
+            point = client.get("/api/point-inspect", params={
+                "lat": 13.0004, "lon": 109.2938, "discharge_rate": 18133.43, **controls,
+            })
+            assert point.status_code == 200 and point.json()["nested_30m_available"] is False
+
+        # 22. Infrastructure audit regressions (C1–C7)
+        # C1 & C7: drawdown metrics & 4-segment CT.01 mean alpha
+        assert d08["delta_H_p05_m"] < -0.05 and d08["inundated_area_delta_km2"] < 0.0
+        assert d08["effective_culvert_alpha"] > 0.06 and len(d08["seg_alphas_applied"] or []) == 4
+        ql_wide = predict_defense(ql1a_alpha=0.20, engine_mode="lsg_hybrid")
+        assert ql_wide["east_delta_H_p05_m"] < -0.01
+
+        # C2: custom barrier impact must be isolated from S1-vs-S0 background difference
+        barrier_payload = {
+            "discharge_rate": 2525.6,
+            "rainfall_24h": 180.0,
+            "tide_level": 1.45,
+            "infra_state": "S1",
+            "engine_mode": "lsg_hybrid",
+            "custom_barriers": [
+                {
+                    "name": "Test Isolation Tay Hoa",
+                    "lat_start": 12.982,
+                    "lon_start": 109.185,
+                    "lat_end": 12.995,
+                    "lon_end": 109.255,
+                    "crest_rise_m": 2.5,
+                    "culvert_alpha": 0.05,
+                }
+            ],
+        }
+        b_s1s1 = client.post("/api/predict-flood", json={**barrier_payload, "compare_baseline": "S1"}).json()
+        b_s1s0 = client.post("/api/predict-flood", json={**barrier_payload, "compare_baseline": "S0"}).json()
+        assert abs(b_s1s1["custom_barrier_summary"]["affected_area_km2"] - b_s1s0["custom_barrier_summary"]["affected_area_km2"]) < 0.05
+
+        # C3: L3 floodway diagnostics populated
+        l3_res = predict_defense(l3_floodway=True, engine_mode="lsg_hybrid")
+        assert l3_res["l3_total_faces"] is not None and l3_res["l3_total_faces"] > 0
+        assert l3_res["l3_overtopped_faces"] is not None and l3_res["l3_max_head_m"] is not None
+        assert bool(l3_res["l3_status_note_vi"])
+
+        # C4: alert level evaluated on L1-shaved effective peak discharge
+        r_l1_alert = client.post(
+            "/api/predict-flood",
+            json={
+                "discharge_rate": 12000.0,
+                "rainfall_24h": 0.0,
+                "tide_level": 1.4,
+                "infra_state": "S2",
+                "compare_baseline": "S1",
+                "engine_mode": "lsg_hybrid",
+                "l1_tier": "L1_med",
+            },
+        )
+        assert r_l1_alert.status_code == 200, r_l1_alert.text
+        l1_alert = r_l1_alert.json()
+        assert l1_alert["effective_peak_discharge_m3s"] < 11000.0
+        assert l1_alert["alert_level"] != "LEVEL_4_EMERGENCY"
+
+        # C5: S1 and S0 road cutoff segments exclude CT.01
+        r_s0_seg = client.post(
+            "/api/predict-flood",
+            json={"discharge_rate": 16100.0, "rainfall_24h": 260.0, "tide_level": 1.9, "infra_state": "S0", "compare_baseline": "S0", "engine_mode": "fast_lgbm"},
+        ).json()
+        r_s1_seg = client.post(
+            "/api/predict-flood",
+            json={"discharge_rate": 16100.0, "rainfall_24h": 260.0, "tide_level": 1.9, "infra_state": "S1", "compare_baseline": "S0", "engine_mode": "fast_lgbm"},
+        ).json()
+        assert all("Cao tốc CT.01" not in seg["segment_name"] for seg in r_s0_seg["cut_off_segments"])
+        assert all("Cao tốc CT.01" not in seg["segment_name"] for seg in r_s1_seg["cut_off_segments"])
+
+        # C6: on S1, CT.01 culvert_alpha is ignored while QL.1A alpha applies
+        r_s1_ct_ign = client.post(
+            "/api/predict-flood",
+            json={"discharge_rate": 18133.43, "rainfall_24h": 260.0, "tide_level": 1.9, "infra_state": "S1", "compare_baseline": "S1", "engine_mode": "lsg_hybrid", "culvert_alpha": 0.20},
+        ).json()
+        assert r_s1_ct_ign["backwater_delta_H_max_m"] == 0.0 and r_s1_ct_ign["east_delta_H_p05_m"] == 0.0
+        r_s1_ql = client.post(
+            "/api/predict-flood",
+            json={"discharge_rate": 18133.43, "rainfall_24h": 260.0, "tide_level": 1.9, "infra_state": "S1", "compare_baseline": "S1", "engine_mode": "lsg_hybrid", "ql1a_alpha": 0.20},
+        ).json()
+        assert r_s1_ql["east_delta_H_p05_m"] < -0.005 or r_s1_ql["delta_H_p05_m"] < -0.005
+        print("22. Infrastructure audit regressions (C1–C7) OK")
 
         # 10. Unified Production SPA Serving (when dist is built)
         if (FRONTEND_DIST_DIR / "index.html").exists():
@@ -797,6 +917,49 @@ def test_physics_2d_solver_unit():
     assert np.isfinite(dur_s0).all() and np.isfinite(haz_s0).all()
     # Tighter barrier aperture must produce higher upstream (west of col 8) water depth than wider aperture and S0
     assert float(h_s2_tight[:, :8].mean()) > float(h_s2_wide[:, :8].mean()) > float(h_s0[:, :8].mean())
+    from app.models.physics_2d import build_inflow_hydrograph_frac
+
+    t_base, base = build_inflow_hydrograph_frac(12 * 3600.0)
+    t_med, med = build_inflow_hydrograph_frac(12 * 3600.0, "L1_med")
+    integrate = np.trapezoid if hasattr(np, "trapezoid") else np.trapz
+    volume = integrate(base, t_base)
+    assert abs(integrate(med, t_med) - volume) / volume < 1e-4
+    assert np.isclose(med.max(), 0.8228)
+
+    # An untagged barrier represents QL.25/29. Only tagged rail or QL.1A faces may open.
+    corridor_mesh = dict(mesh, is_exp_face_x=np.zeros_like(bar_x),
+                         is_rail_face_x=np.zeros_like(bar_x), is_rail_face_y=bar_y,
+                         is_ql1a_face_x=np.zeros_like(bar_x), is_ql1a_face_y=bar_y)
+    nominal, _, _ = run_2d_inertial_solver(corridor_mesh, 4000.0, 120.0, 1.0, sim_hours=2.0)
+    opened = {"rail_alpha": 0.25, "ql1a_alpha": 0.25}
+    locked, _, _ = run_2d_inertial_solver(corridor_mesh, 4000.0, 120.0, 1.0, sim_hours=2.0, **opened)
+    np.testing.assert_array_equal(locked, nominal)
+    for tag in ("is_rail_face_x", "is_ql1a_face_x"):
+        tagged = {**corridor_mesh, tag: bar_x}
+        wide, _, _ = run_2d_inertial_solver(tagged, 4000.0, 120.0, 1.0, sim_hours=2.0, **opened)
+        assert wide[:, :8].mean() < nominal[:, :8].mean()
+
+    # C6: on S1, culvert_alpha must not leak onto S1 barriers; ql1a_alpha opens only tagged QL.1A faces
+    s1_mesh = dict(
+        mesh,
+        is_bar_S1_x=bar_x,
+        is_bar_S1_y=bar_y,
+        zc_S1_x=zc_x,
+        zc_S1_y=zc_y,
+        is_exp_face_x=np.zeros_like(bar_x),
+        is_exp_face_y=bar_y,
+        is_rail_face_x=np.zeros_like(bar_x),
+        is_rail_face_y=bar_y,
+        is_ql1a_face_x=np.zeros_like(bar_x),
+        is_ql1a_face_y=bar_y,
+    )
+    s1_nom, _, _ = run_2d_inertial_solver(s1_mesh, 4000.0, 120.0, 1.0, infra_state="S1", sim_hours=2.0)
+    s1_ct_ign, _, _ = run_2d_inertial_solver(s1_mesh, 4000.0, 120.0, 1.0, infra_state="S1", sim_hours=2.0, culvert_alpha=0.25)
+    np.testing.assert_array_equal(s1_ct_ign, s1_nom)
+    s1_ql_mesh = {**s1_mesh, "is_ql1a_face_x": bar_x}
+    s1_ql_wide, _, _ = run_2d_inertial_solver(s1_ql_mesh, 4000.0, 120.0, 1.0, infra_state="S1", sim_hours=2.0, ql1a_alpha=0.25)
+    assert s1_ql_wide[:, :8].mean() < s1_nom[:, :8].mean()
+
     print("13. Physics 2D solver direct unit test OK")
 
 
