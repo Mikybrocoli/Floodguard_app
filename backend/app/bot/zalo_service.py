@@ -32,7 +32,7 @@ from app.bot.flood_formatter import (
 from app.bot.gemini_fallback import ask_gemini_fallback
 from app.bot.telegram_service import TelegramBotService
 from app.core import config
-from app.services import live_weather, ops_db, photo_storage
+from app.services import evn_scada, live_weather, ops_db, photo_storage
 
 logger = logging.getLogger(__name__)
 
@@ -691,8 +691,27 @@ class ZaloBotService:
             return " ".join(parts)
         if live.get("valid_at"):
             parts.append(f"Thời điểm dữ liệu: {live['valid_at']}.")
-        if active_tel is None and live.get("glofas_cung_son_m3s") is not None:
-            parts.append(f"Lưu lượng sông mô phỏng GloFAS Củng Sơn {fmt_vi(live['glofas_cung_son_m3s'], 0)} m³/s.")
+        if active_tel is None:
+            scada_src: Optional[Dict[str, Any]] = None
+            evn_live = live.get("evn_scada") or {}
+            if evn_live.get("available"):
+                scada_src = evn_live
+            else:
+                try:
+                    scada_src = evn_scada.build_evn_scada_from_history(
+                        ops_db.list_scada_history(hours=336),
+                        max_age_hours=336.0,
+                    )
+                except Exception:
+                    scada_src = None
+            if scada_src is not None:
+                sbh = scada_src.get("sbh") or {}
+                sh = scada_src.get("song_hinh") or {}
+                parts.append(
+                    f"EVN SCADA gần nhất: SBH xả {fmt_vi(float(sbh.get('sum_qx_m3s') or 0.0), 1)} m³/s, "
+                    f"Sông Hinh xả {fmt_vi(float(sh.get('sum_qx_m3s') or 0.0), 1)} m³/s, "
+                    f"hợp lưu {fmt_vi(float(scada_src.get('routed_confluence_m3s') or 0.0), 1)} m³/s."
+                )
         for st in live.get("stations", [])[:4]:
             parts.append(f"Mưa 24h tới {st['name']}: {fmt_vi(st['rain_next_24h_mm'], 1)} mm.")
         return " ".join(parts)

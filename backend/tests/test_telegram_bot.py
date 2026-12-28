@@ -148,11 +148,12 @@ def test_two_tier_safety_background_watch_dry_and_live_official():
             bg_dry = await flood_formatter.inspect_location_two_tier(12.978, 109.245, "Xã Hòa Thịnh")
             assert bg_dry["mode"] == "BACKGROUND_WATCH"
             assert "chưa có Công điện xả đập chính thức" not in bg_dry["text"]
-            assert "Xả đập gần nhất" in bg_dry["text"]
+            assert "xả đập gần nhất" in bg_dry["text"].lower()
+            assert "EVN SCADA" in bg_dry["text"]
             assert "Tình trạng ngập hiện tại" in bg_dry["text"]
             assert "Hiện không ngập" in bg_dry["text"]
             assert "0,00 m" in bg_dry["text"]
-            assert "GloFAS" in bg_dry["text"]
+            assert "GloFAS" not in bg_dry["text"]
             _assert_all_callback_data_valid(bg_dry["reply_markup"])
             cbs = [b.get("callback_data", "") for row in bg_dry["reply_markup"]["inline_keyboard"] for b in row]
             assert not any(c.startswith("sim:") for c in cbs)

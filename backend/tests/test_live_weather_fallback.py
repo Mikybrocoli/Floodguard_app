@@ -342,15 +342,20 @@ def test_bot_formatter_shows_latest_scada_history_when_live_evn_missing():
             patch.object(ops_db, "get_active_dam_telemetry", return_value=None),
             patch.object(ops_db, "list_scada_history", return_value=hist_rows),
         ):
-            return await flood_formatter.inspect_location_two_tier(13.085, 109.305, "TP. Tuy Hòa & Trạm Phú Lâm")
+            loc = await flood_formatter.inspect_location_two_tier(13.085, 109.305, "TP. Tuy Hòa & Trạm Phú Lâm")
+            ov = await flood_formatter.build_basin_overview_reply()
+            return loc, ov
 
-    loc = asyncio.run(_run())
+    loc, ov = asyncio.run(_run())
     assert loc["mode"] == "BACKGROUND_WATCH"
     assert "chưa có Công điện xả đập chính thức" not in loc["text"]
     assert "Xả đập gần nhất (EVN SCADA" in loc["text"]
     assert "SBH xả <b>100,0</b>" in loc["text"]
     assert "Sông Hinh xả <b>25,0 m³/s</b>" in loc["text"]
     assert "Hợp lưu ước tính <b>120,0 m³/s</b>" in loc["text"]
+    assert "GloFAS" not in loc["text"]
+    assert "Xả đập gần nhất (EVN SCADA" in ov["text"]
+    assert "GloFAS" not in ov["text"]
 
 
 def test_postgres_dsn_normalization():

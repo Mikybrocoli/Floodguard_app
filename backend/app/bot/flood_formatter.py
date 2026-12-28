@@ -179,16 +179,25 @@ def _resolve_current_params(
 
     evn = live.get("evn_scada") or {}
     has_evn = bool(evn.get("available")) and live.get("effective_discharge_m3s") is not None
+    hist_evn: Optional[Dict[str, Any]] = None
     if has_evn:
         q = min(20000.0, max(0.0, float(live["effective_discharge_m3s"])))
     else:
-        q_raw = (pt_wx or {}).get("glofas_discharge_m3s")
-        if q_raw is None:
-            q_raw = live.get("glofas_cung_son_m3s")
-        if q_raw is None or (live.get("is_stale") and (pt_wx or {}).get("source_mode") == "offline_fallback"):
-            q = 0.0
+        try:
+            rows = ops_db.list_scada_history(hours=336)
+            hist_evn = evn_scada.build_evn_scada_from_history(rows, max_age_hours=336.0)
+        except Exception:
+            hist_evn = None
+        if hist_evn is not None and hist_evn.get("routed_confluence_m3s") is not None:
+            q = min(20000.0, max(0.0, float(hist_evn["routed_confluence_m3s"])))
         else:
-            q = min(20000.0, max(0.0, float(q_raw)))
+            q_raw = (pt_wx or {}).get("glofas_discharge_m3s")
+            if q_raw is None:
+                q_raw = live.get("glofas_cung_son_m3s")
+            if q_raw is None or (live.get("is_stale") and (pt_wx or {}).get("source_mode") == "offline_fallback"):
+                q = 0.0
+            else:
+                q = min(20000.0, max(0.0, float(q_raw)))
 
     r_raw = (pt_wx or {}).get("rain_last_24h_mm")
     if r_raw is None or (pt_wx or {}).get("source_mode") == "offline_fallback":
@@ -202,7 +211,9 @@ def _resolve_current_params(
     tide = min(3.0, max(0.0, float(tide_raw))) if tide_raw is not None else 1.4
     if has_evn:
         return q, r, tide, f"Hiện tại (EVN SCADA) • Q={fmt_vi(q, 0)} m³/s • Mưa 24h {fmt_vi(r, 0)} mm", None
-    return q, r, tide, f"Hiện tại (chưa có công điện) • GloFAS Q={fmt_vi(q, 0)} m³/s • Mưa 24h {fmt_vi(r, 0)} mm", None
+    if hist_evn is not None and hist_evn.get("routed_confluence_m3s") is not None:
+        return q, r, tide, f"Hiện tại (EVN SCADA gần nhất) • Q={fmt_vi(q, 0)} m³/s • Mưa 24h {fmt_vi(r, 0)} mm", None
+    return q, r, tide, f"Hiện tại (chưa có số đo SCADA mới) • Mưa 24h {fmt_vi(r, 0)} mm", None
 
 
 def _run_point_pair(
@@ -275,7 +286,6 @@ def _format_latest_discharge_line(
     live: Dict[str, Any],
     evn: Dict[str, Any],
     has_evn: bool,
-    glofas_q: Any,
 ) -> str:
     if has_evn:
         sbh = evn.get("sbh") or {}
@@ -342,12 +352,7 @@ def _format_latest_discharge_line(
             f"Sông Ba Hạ <b>{fmt_vi(float(tel.get('discharge_rate') or 0.0), 0)} m³/s</b>{src_note}"
         )
 
-    if glofas_q is not None:
-        return (
-            f"💧 <b>Xả đập gần nhất:</b> Chưa có số đo SCADA/công điện — "
-            f"tạm tham chiếu lưu lượng sông GloFAS <b>{fmt_vi(float(glofas_q), 0)} m³/s</b>."
-        )
-    return "<i>Chưa có số liệu xả đập gần nhất từ EVN SCADA hoặc công điện.</i>"
+    return "<i>Chưa có số liệu xả đập gần nhất từ EVN SCADA (Thủy điện Sông Ba Hạ &amp; Sông Hinh).</i>"
 
 
 async def inspect_location_two_tier(
@@ -450,7 +455,6 @@ async def inspect_location_two_tier(
             if rain_next >= config.TELEGRAM_EARLY_RAIN_MM
             else ""
         )
-        glofas_q = pt_wx.get("glofas_discharge_m3s") or live.get("glofas_cung_son_m3s")
         is_dry_now = worst_tier == "SAFE" and p_worst.flood_depth_m < 0.15
         flood_status_line = (
             f"Tình trạng ngập hiện tại: <b>{badge}</b> — Hiện không ngập (<b>{fmt_vi(p_nom.flood_depth_m, 2)} m</b>)"
@@ -459,7 +463,7 @@ async def inspect_location_two_tier(
         )
         lines = [
             f"⏳ <b>THEO DÕI NỀN — {esc_name}</b>",
-            _format_latest_discharge_line(live, evn, has_evn, glofas_q),
+            _format_latest_discharge_line(live, evn, has_evn),
         ]
         lines.extend([
             "",
@@ -477,11 +481,6 @@ async def inspect_location_two_tier(
             f"🌧️ Dự báo mưa 24h tới: <b>{fmt_vi(rain_next, 1)} mm</b>{rain_warn}",
             f"🌧️ Mưa 24h qua: <b>{fmt_vi(pt_wx['rain_last_24h_mm'], 1)} mm</b> • Gió tối đa: <b>{fmt_vi(pt_wx['wind_max_kmh'], 1)} km/h</b>",
         ])
-        if not has_evn and glofas_q is not None:
-            lines.append(
-                f"🌊 Lưu lượng sông mô phỏng GloFAS: <b>{fmt_vi(float(glofas_q), 0)} m³/s</b> "
-                "<i>(mô phỏng ngày, chưa phải số đo xả đập)</i>"
-            )
         lines.append(f"\n<i>{SAFETY_DISCLAIMER_VI}</i>")
         return {
             "text": "\n".join(lines),
@@ -740,10 +739,7 @@ async def build_basin_overview_reply() -> Dict[str, Any]:
             f"({route_lbl}){sync_note}"
         )
     else:
-        mode_line = (
-            f"⏳ <b>THEO DÕI NỀN</b> — Chưa có công điện xả đập chính thức "
-            f"(GloFAS Củng Sơn: <b>{fmt_vi(live.get('glofas_cung_son_m3s', 0), 0)} m³/s</b>, chỉ mô phỏng ngày)"
-        )
+        mode_line = _format_latest_discharge_line(live, {}, False)
 
     lines = [
         "📊 <b>TỔNG QUAN HẠ DU SÔNG BA HẠ</b>",
