@@ -43,6 +43,10 @@ import type {
 } from "../types/flood";
 import { MapView } from "./MapView";
 import { StationChartModal } from "./StationChartModal";
+import { TutorialChatbot } from "./TutorialChatbot";
+import { TutorialSpotlight } from "./TutorialSpotlight";
+import type { TutorialPanelAction } from "../tutorial/tutorialConfig";
+import { useTutorialController } from "../tutorial/useTutorialController";
 
 interface Props {
   uiTheme: UiTheme;
@@ -134,6 +138,13 @@ export function CitizenView({
   const [repDesc, setRepDesc] = useState("");
   const [repSubmitting, setRepSubmitting] = useState(false);
   const [repFeedback, setRepFeedback] = useState<{ text: string; failed: boolean } | null>(null);
+  const [tourTargetRect, setTourTargetRect] = useState<DOMRect | null>(null);
+
+  const handleTutorialPanelAction = useCallback((action: TutorialPanelAction) => {
+    if (action === "citizen_panel_open") setPanelOpen(true);
+    else if (action === "citizen_panel_close") setPanelOpen(false);
+  }, []);
+  const tutorial = useTutorialController("citizen", handleTutorialPanelAction);
 
   const loadData = useCallback((force = false) => {
     setRefreshing(true);
@@ -241,6 +252,10 @@ export function CitizenView({
   const evn = publicStatus?.live_conditions.evn_scada;
   const activeTel = publicStatus?.active_telemetry;
   const uncertainty = publicStatus?.uncertainty_summary;
+  const usesFieldCulverts = publicStatus?.baseline_prediction?.active_retrofit_design === "FIELD_VERIFIED";
+  const culvertPercent = (alpha: number) => (100 * alpha).toLocaleString(
+    uiLang === "vi" ? "vi-VN" : "en-US", { maximumFractionDigits: 2 },
+  );
 
   const alertItems: Array<{ id: string; severity: string; title: string; detail: string }> = [];
   if (isOfficialLive && activeTel) {
@@ -416,6 +431,7 @@ export function CitizenView({
             </div>
           </div>
           <span
+            data-tour-id="citizen-status-badge"
             className={`ml-1 inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
               isOfficialLive
                 ? "bg-rose-100 text-rose-800 dark:bg-rose-500/20 dark:text-rose-200"
@@ -442,7 +458,7 @@ export function CitizenView({
             <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin text-sky-500" : ""}`} />
           </button>
 
-          <div ref={alertsRef} className="relative">
+          <div data-tour-id="citizen-alerts-btn" ref={alertsRef} className="relative">
             <button
               type="button"
               onClick={() => setAlertsOpen((v) => !v)}
@@ -497,6 +513,7 @@ export function CitizenView({
             )}
           </div>
 
+          <div data-tour-id="citizen-header-prefs" className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => onChangeLang(uiLang === "vi" ? "en" : "vi")}
@@ -516,8 +533,10 @@ export function CitizenView({
           >
             {uiTheme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </button>
+          </div>
 
           <button
+            data-tour-id="citizen-expert-btn"
             type="button"
             onClick={onSwitchToDss}
             aria-label={uiLang === "vi" ? "Chế độ chuyên gia" : "Expert mode"}
@@ -533,7 +552,7 @@ export function CitizenView({
 
       {/* Full-Height Map Stage + Floating Citizen Card */}
       <div className="citizen-stage relative min-h-0 flex-1">
-        <div className="map-stage h-full w-full">
+        <div data-tour-id="citizen-map-stage" className="map-stage h-full w-full">
           <MapView
             uiLang={uiLang}
             metadata={null}
@@ -579,7 +598,7 @@ export function CitizenView({
         </div>
 
         {/* Floating Citizen Card */}
-        <aside className="citizen-panel map-surface absolute left-3 top-[68px] z-20 flex max-h-[calc(100%-112px)] w-[min(360px,calc(100vw-24px))] flex-col overflow-hidden text-xs">
+        <aside data-tour-id="citizen-panel" className="citizen-panel map-surface absolute left-3 top-[68px] z-20 flex max-h-[calc(100%-112px)] w-[min(360px,calc(100vw-24px))] flex-col overflow-hidden text-xs">
           <div className="flex items-center justify-between border-b border-[var(--popup-border)] px-3 py-2">
             <span className="flex items-center gap-1.5 font-semibold">
               <ShieldCheck className="h-4 w-4 text-sky-600 dark:text-sky-400" />
@@ -608,7 +627,7 @@ export function CitizenView({
               )}
 
               {/* Search + GPS */}
-              <div ref={searchRef} className="relative flex gap-1.5">
+              <div data-tour-id="citizen-search-gps" ref={searchRef} className="relative flex gap-1.5">
                 <div className="relative flex-1">
                   <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[var(--popup-muted)]" />
                   <input
@@ -655,7 +674,7 @@ export function CitizenView({
 
               {/* Official EVN SCADA Summary */}
               {evn?.available && (
-                <div className="rounded-lg border border-[var(--popup-border)] bg-sky-500/5 p-2.5">
+                <div data-tour-id="citizen-evn-card" className="rounded-lg border border-[var(--popup-border)] bg-sky-500/5 p-2.5">
                   <div className="flex items-center justify-between gap-2 font-semibold">
                     <span className="inline-flex items-center gap-1.5">
                       <Droplets className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
@@ -668,8 +687,8 @@ export function CitizenView({
                   <div className="mt-1 flex items-center justify-between text-[11px] text-[var(--popup-muted)]">
                     <span>
                       {evn.routing_method === "vpmc_4reach"
-                        ? uiLang === "vi" ? "Định tuyến: VPMC 4 đoạn" : "Routing: 4-Reach VPMC"
-                        : uiLang === "vi" ? "Hệ số dự phòng: 0,96×" : "Fallback factor: 0.96×"}
+                        ? uiLang === "vi" ? "Tính truyền lũ qua 4 đoạn sông" : "4-reach river routing"
+                        : uiLang === "vi" ? "Hệ số ước tính dự phòng: 0,96×" : "Fallback factor: 0.96×"}
                     </span>
                     {monitoringStations?.reservoirs?.[0] && (
                       <button
@@ -696,23 +715,28 @@ export function CitizenView({
               )}
 
               {/* Uncertainty Band when LIVE_OFFICIAL */}
-              {isOfficialLive && uncertainty && (
+              {isOfficialLive && uncertainty && uncertainty.worst_case_alpha === 0.02 && (
                 <div className="rounded-lg border border-rose-400/50 bg-rose-500/10 p-2.5">
                   <div className="font-semibold text-rose-800 dark:text-rose-200">
                     {uiLang === "vi"
-                      ? "Khoảng bất định khẩu độ cống (α=6% vs α=2%)"
-                      : "Culvert Uncertainty Band (α=6% vs α=2%)"}
+                      ? "So sánh kịch bản độ mở cống"
+                      : "Culvert opening scenarios"}
                   </div>
                   <div className="mt-1 grid grid-cols-2 gap-2 font-mono text-[11px]">
                     <div>
-                      <div className="text-[var(--popup-muted)]">Chuẩn (α=6%)</div>
+                      <div className="text-[var(--popup-muted)]">
+                        {usesFieldCulverts
+                          ? (uiLang === "vi" ? "Theo khảo sát · trung bình" : "Field profile · mean")
+                          : (uiLang === "vi" ? "Bình thường" : "Normal")}{" "}
+                        ({culvertPercent(uncertainty.nominal_alpha)}%)
+                      </div>
                       <div className="font-semibold">{uncertainty.nominal_area_km2.toFixed(1)} km²</div>
-                      <div>Max {uncertainty.nominal_max_depth_m.toFixed(2)} m</div>
+                      <div>{uiLang === "vi" ? "Sâu nhất" : "Deepest"} {uncertainty.nominal_max_depth_m.toFixed(2)} m</div>
                     </div>
                     <div>
-                      <div className="text-[var(--popup-muted)]">Tắc cống (α=2%)</div>
+                      <div className="text-[var(--popup-muted)]">{uiLang === "vi" ? "Tắc rác (2%)" : "Clogged (2%)"}</div>
                       <div className="font-semibold text-rose-700 dark:text-rose-300">{uncertainty.worst_case_area_km2.toFixed(1)} km²</div>
-                      <div>Max {uncertainty.worst_case_max_depth_m.toFixed(2)} m</div>
+                      <div>{uiLang === "vi" ? "Sâu nhất" : "Deepest"} {uncertainty.worst_case_max_depth_m.toFixed(2)} m</div>
                     </div>
                   </div>
                 </div>
@@ -749,8 +773,8 @@ export function CitizenView({
                   )}
                   {isOfficialLive && inspectedPoint?.in_active_floodplain && (
                     <div className="mt-1.5 grid grid-cols-2 gap-2 font-mono text-[11px]">
-                      <span>Sâu ngập: <b>{inspectedPoint.flood_depth_m.toFixed(2)} m</b></span>
-                      <span>Dềnh ΔH: <b>{inspectedPoint.delta_h_m >= 0 ? "+" : ""}{inspectedPoint.delta_h_m.toFixed(3)} m</b></span>
+                      <span>{uiLang === "vi" ? "Sâu ngập:" : "Depth:"} <b>{inspectedPoint.flood_depth_m.toFixed(2)} m</b></span>
+                      <span>{uiLang === "vi" ? "Dâng thêm:" : "Extra rise:"} <b>{inspectedPoint.delta_h_m >= 0 ? "+" : ""}{inspectedPoint.delta_h_m.toFixed(3)} m</b></span>
                     </div>
                   )}
                   <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--popup-muted)]">
@@ -762,7 +786,7 @@ export function CitizenView({
               )}
 
               {/* Quick Citizen Flood Report */}
-              <div className="border-t border-[var(--popup-border)] pt-2">
+              <div data-tour-id="citizen-report-section" className="border-t border-[var(--popup-border)] pt-2">
                 <button
                   type="button"
                   aria-expanded={reportFormOpen}
@@ -844,6 +868,24 @@ export function CitizenView({
         station={selectedStation}
         allRainSubzones={monitoringStations?.rain_subzones ?? []}
         onClose={() => setSelectedStation(null)}
+      />
+
+      <TutorialSpotlight
+        active={tutorial.phase === "active" && !tutorial.hubOpen}
+        suppressed={Boolean(selectedStation)}
+        targetId={tutorial.currentStep?.targetId}
+        fallbackTargetId={tutorial.currentStep?.fallbackTargetId}
+        onTargetRectChange={setTourTargetRect}
+      />
+
+      <TutorialChatbot
+        portal="citizen"
+        uiLang={uiLang}
+        controller={tutorial}
+        targetRect={tourTargetRect}
+        suppressed={Boolean(selectedStation)}
+        liveModeLabel={isOfficialLive ? "LIVE_OFFICIAL" : "BACKGROUND_WATCH"}
+        uiContextSummary={`panelOpen=${panelOpen}, alerts=${alertItems.length}, evnAvailable=${Boolean(evn?.available)}, selectedPoint=${Boolean(selectedLocation)}`}
       />
     </div>
   );

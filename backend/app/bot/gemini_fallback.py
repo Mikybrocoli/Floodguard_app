@@ -278,3 +278,87 @@ async def classify_incident_spam_with_gemini(
     except (ValueError, json.JSONDecodeError) as exc:
         logger.warning("Gemini spam triage returned invalid JSON (%s)", type(exc).__name__)
         return None
+
+
+_TUTORIAL_ASSISTANT_INSTRUCTION_VI = (
+    "Bạn là Trợ lý hướng dẫn thân thiện (trình độ lớp 12, dễ hiểu, ngắn gọn dưới 140 từ) "
+    "tích hợp ngay trên WebGIS BaHa-FloodGuard (hạ du Thủy điện Sông Ba Hạ, Phú Yên / Đắk Lắk). "
+    "Cách trả lời: đi thẳng vào ý chính, có thể dùng 1 ví dụ đời thường ngắn gọn nếu giải thích thuật ngữ "
+    "(như S0/S1/S2, Δh, m³/s, SAR, LSG 2D vs AI nhanh), chia ý ngắn rõ ràng. "
+    "QUY TẮC AN TOÀN BẮT BUỘC: "
+    "1) Chỉ nêu trạng thái dữ liệu từ bối cảnh được cung cấp (phân biệt rõ Cảnh báo xả đập Live với Theo dõi nền); "
+    "2) TUYỆT ĐỐI KHÔNG tự bịa độ sâu ngập, lưu lượng xả, mực nước hồ hay lệnh sơ tán; "
+    "3) Nếu người dùng hỏi mức ngập tại một nhà/xã cụ thể mà chưa có số liệu, hãy hướng dẫn họ dùng ô Tìm kiếm, nút GPS hoặc chạm trực tiếp lên bản đồ; "
+    "4) Không tự xưng là cơ quan chức năng hay thay thế lệnh của Ban Chỉ huy PCTT."
+)
+
+_TUTORIAL_ASSISTANT_INSTRUCTION_EN = (
+    "You are a friendly built-in guide assistant (plain high-school level, clear, under 140 words) "
+    "for BaHa-FloodGuard WebGIS (lower Song Ba Ha hydropower floodplain, Phu Yen / Dak Lak, Vietnam). "
+    "Lead with the practical answer, use a short everyday analogy if explaining technical terms "
+    "(like S0/S1/S2, Δh, m³/s, SAR, LSG 2D vs Fast AI), and keep bullet points concise. "
+    "MANDATORY SAFETY RULES: "
+    "1) Only state live status from the provided context (clearly distinguish Live Dam Alert from Background Watch); "
+    "2) NEVER invent flood depths, reservoir release rates, water levels, or evacuation orders; "
+    "3) If asked about flooding at a specific house or commune without data, guide the user to Search, GPS, or clicking the map; "
+    "4) Never claim to replace official disaster-management authorities."
+)
+
+
+async def ask_webgis_tutorial_assistant(
+    user_text: str,
+    *,
+    portal: str,
+    lang: str,
+    live_context: str,
+    group_title: Optional[str] = None,
+    step_title: Optional[str] = None,
+    step_summary: Optional[str] = None,
+    ui_context: Optional[str] = None,
+    history: Optional[List[Dict[str, str]]] = None,
+) -> Optional[str]:
+    """Answer free-text WebGIS tutorial questions via Gemini using the current UI context."""
+    clean_text = (user_text or "").strip()
+    if not clean_text or not config.GEMINI_API_KEY:
+        return None
+
+    is_en = (lang or "vi").strip().lower() == "en"
+    instruction = _TUTORIAL_ASSISTANT_INSTRUCTION_EN if is_en else _TUTORIAL_ASSISTANT_INSTRUCTION_VI
+    portal_label = (
+        ("Expert DSS Portal (/dss)" if is_en else "Cổng Chuyên gia (/dss)")
+        if portal == "dss"
+        else ("Citizen Flood Watch Portal (/)" if is_en else "Cổng Người dân (/)")
+    )
+
+    context_lines = [
+        f"Portal: {portal_label}",
+        f"Live status: {live_context}",
+    ]
+    if group_title:
+        context_lines.append(f"Current tutorial group: {group_title[:160]}")
+    if step_title:
+        context_lines.append(f"Current tutorial step: {step_title[:160]}")
+    if step_summary:
+        context_lines.append(f"Step summary: {step_summary[:400]}")
+    if ui_context:
+        context_lines.append(f"UI state: {ui_context[:400]}")
+
+    contents: List[Dict[str, Any]] = []
+    if history:
+        for item in history[-6:]:
+            role = "model" if item.get("role") == "assistant" else "user"
+            text = str(item.get("text") or "").strip()[:600]
+            if text:
+                contents.append({"role": role, "parts": [{"text": text}]})
+
+    user_prompt = (
+        f"[Context]\n" + "\n".join(context_lines) + f"\n\n[User question]\n{clean_text[:600]}"
+    )
+    contents.append({"role": "user", "parts": [{"text": user_prompt}]})
+
+    payload = {
+        "system_instruction": {"parts": [{"text": instruction}]},
+        "contents": contents,
+        "generationConfig": {"temperature": 0.25, "maxOutputTokens": 320},
+    }
+    return await _post_gemini_generate(payload, timeout_s=15.0)

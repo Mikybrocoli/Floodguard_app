@@ -26,10 +26,12 @@ from app.core.config import (
 )
 from app.models.auto_sync import sync_manager
 from app.bot import flood_formatter, telegram_bot, zalo_bot
-from app.bot.gemini_fallback import classify_incident_spam_with_gemini
+from app.bot.gemini_fallback import ask_webgis_tutorial_assistant, classify_incident_spam_with_gemini
 from app.core.request_limits import limits
 from app.models.surrogate_engine import get_engine
 from app.schemas.flood import (
+    AssistantChatRequest,
+    AssistantChatResponse,
     BulletinCreate,
     CrossSectionResponse,
     CustomBarrierSpec,
@@ -61,7 +63,7 @@ def _require_operator_key(x_api_key: Optional[str]) -> None:
 
 def _prediction_slot(request: Request):
     limits.check(f"predict:{request.client.host if request.client else 'unknown'}", 120, 60)
-    with limits.slot("prediction", maximum=2, wait_s=8.0):
+    with limits.slot("prediction", maximum=2, wait_s=25.0, retry_after_s=4):
         yield
 
 
@@ -476,8 +478,8 @@ async def get_public_live_status(force_refresh: bool = Query(False)):
 
     base_pred, worst_pred = await asyncio.to_thread(_run_uncertainty_pair)
     unc_summary = PublicUncertaintySummary(
-        nominal_alpha=0.06,
-        worst_case_alpha=0.02,
+        nominal_alpha=base_pred.effective_culvert_alpha,
+        worst_case_alpha=worst_pred.effective_culvert_alpha,
         nominal_area_km2=base_pred.inundated_area_km2,
         worst_case_area_km2=worst_pred.inundated_area_km2,
         nominal_max_depth_m=base_pred.max_flood_depth_m,
@@ -757,7 +759,13 @@ async def zalo_webhook(
     x_bot_api_secret_token: Optional[str] = Header(default=None, alias="X-Bot-Api-Secret-Token"),
 ):
     secret = core_config.ZALO_WEBHOOK_SECRET
-    if secret and (not x_bot_api_secret_token or not secrets.compare_digest(x_bot_api_secret_token, secret)):
+    if not secret:
+        if core_config.ENV_MODE == "production":
+            raise HTTPException(
+                status_code=503,
+                detail="Zalo webhook secret is not configured in production",
+            )
+    elif not x_bot_api_secret_token or not secrets.compare_digest(x_bot_api_secret_token, secret):
         raise HTTPException(status_code=401, detail="Invalid or missing X-Bot-Api-Secret-Token")
     payload = await request.json()
     await zalo_bot.handle_update(payload)
@@ -1176,3 +1184,111 @@ def post_paper2_forecast_envelope(req: ForecastEnvelopeRequest):
         raise HTTPException(409, "Research data changed; retry forecast envelope")
     resp.balance_24h_prediction.data_version = version
     return resp
+
+
+def _build_assistant_fallback_reply(
+    req: AssistantChatRequest,
+    has_active_dispatch: bool,
+) -> AssistantChatResponse:
+    is_en = req.lang == "en"
+    q = req.message.lower()
+    is_dss = req.portal == "dss"
+
+    followups = (
+        ["What do S0/S1/S2 mean?", "Why is no flood layer shown?", "How to pause/resume?"]
+        if is_en
+        else (
+            ["S0/S1/S2 là gì?", "LSG 2D khác AI Nhanh ra sao?", "Cách xuất báo cáo?"]
+            if is_dss
+            else ["Sao chưa thấy màu ngập?", "Cách tra cứu quanh nhà?", "Tạm dừng hướng dẫn?"]
+        )
+    )
+
+    if any(k in q for k in ("s0", "s1", "s2", "hạ tầng", "cao tốc", "expressway", "ct.01")):
+        reply = (
+            "Think of 3 snapshots of the same floodplain: S0 is natural ground with no roads blocking water, S1 adds older roads/rail (pre-expressway), and S2 adds the North–South Expressway CT.01. Comparing S2 − S1 shows extra water backed up by the expressway."
+            if is_en
+            else "Hãy hình dung 3 bức ảnh chụp cùng một cánh đồng lũ: S0 là đất tự nhiên chưa có đường chắn, S1 là khi có đường cũ (trước cao tốc), còn S2 là khi thêm cao tốc CT.01. So sánh S2 − S1 giúp thấy phần nước dâng thêm do cao tốc."
+        )
+    elif any(k in q for k in ("delta", "Δh", "dâng", "backwater", "extra rise")):
+        reply = (
+            "Δh (extra rise) is the difference in water depth between two infrastructure states, like two bowls filled with the same water but one has a narrower drain. A positive Δh means deeper water due to blockage; negative means relief after widening culverts."
+            if is_en
+            else "Δh (nước dâng thêm) là độ chênh mực nước giữa hai trạng thái hạ tầng — giống như hai chậu nước cùng lượng nước nhưng một chậu bị hẹp cống thoát. Số dương là bị dâng thêm, số âm là đã giảm ngập."
+        )
+    elif any(k in q for k in ("m3", "m³", "lưu lượng", "discharge", "xả")):
+        reply = (
+            "m³/s measures how many cubic meters of water pass a river section every second — imagine 1 cubic meter as a large 1,000-liter rooftop water tank. Higher release means more water entering the lower plain."
+            if is_en
+            else "m³/s là số mét khối nước chảy qua mặt cắt sông trong 1 giây — hãy tưởng tượng 1 m³ giống một bồn nước inox 1.000 lít trên sân thượng. Số càng lớn thì nước đổ về hạ du càng mạnh."
+        )
+    elif any(k in q for k in ("lsg", "fast", "ai nhanh", "chi tiết", "2d", "sar", "vệ tinh")):
+        reply = (
+            "Fast AI gives quick estimates from learned patterns (great for rapid checks), while LSG 2D calculates water movement cell-by-cell like pouring water over a 3D terrain tray. SAR overlays show real Sentinel-1 satellite radar images captured through clouds."
+            if is_en
+            else "AI Nhanh ước tính tức thì theo mẫu đã học để xem nhanh, còn LSG 2D mô phỏng nước chảy từng ô địa hình giống như rót nước lên sa bàn 3D. Lớp SAR là ảnh vệ tinh radar Sentinel-1 thật, chụp xuyên qua mây."
+        )
+    elif any(k in q for k in ("màu ngập", "không thấy", "theo dõi nền", "background", "chưa có ngập", "flood color", "no flood")):
+        status_note = (
+            ("Currently an official release dispatch is active." if has_active_dispatch else "Currently the system is in Background Watch mode (no active dam release alert).")
+            if is_en
+            else ("Hiện đang có công điện xả đập hoạt động." if has_active_dispatch else "Hiện hệ thống đang ở chế độ Theo dõi nền (chưa có công điện xả đập khẩn).")
+        )
+        reply = (
+            f"{status_note} The Citizen Portal never fakes flood colors — flood overlays and depth alerts only appear when an official release dispatch is live. You can still search your area, view EVN data, or check the Expert Portal for scenarios."
+            if is_en
+            else f"{status_note} Cổng Người dân giữ 100% dữ liệu thật, không vẽ màu ngập giả. Vùng ngập chỉ hiện khi có công điện xả đập chính thức; lúc bình thường bạn vẫn có thể tìm địa danh, xem biểu đồ EVN hoặc mở Cổng Chuyên gia để chạy kịch bản."
+        )
+    elif any(k in q for k in ("tạm dừng", "tiếp tục", "pause", "resume", "hướng dẫn", "tutorial")):
+        reply = (
+            "Tap Pause anytime to explore freely — the spotlight clears and a small Resume pill stays in the corner remembering your exact group and step, even after refreshing or switching portals."
+            if is_en
+            else "Bạn bấm 'Tạm dừng' bất cứ lúc nào để tự dùng web — lớp mờ sẽ tắt và còn thanh nhỏ 'Tiếp tục hướng dẫn' ở góc màn hình. Vị trí học được lưu lại kể cả khi tải lại trang hoặc chuyển cổng."
+        )
+    else:
+        step_hint = (
+            (f" Right now you are on: {req.step_title}." if req.step_title else "")
+            if is_en
+            else (f" Hiện bạn đang ở mục: {req.step_title}." if req.step_title else "")
+        )
+        reply = (
+            f"The live AI service is currently unavailable, so I am answering with built-in help.{step_hint} "
+            f"Use Next / Back / Pause to walk through the screen, or try searching a location, toggling overlays, or asking about S0/S1/S2, Δh, m³/s, or SAR."
+            if is_en
+            else f"Hiện trợ lý AI trực tuyến tạm chưa kết nối được nên mình hỗ trợ bằng kho giải đáp sẵn.{step_hint} "
+            f"Bạn có thể bấm Tiếp theo / Quay lại / Tạm dừng để xem từng mục, hoặc hỏi nhanh về S0/S1/S2, Δh, m³/s, SAR, cách tra cứu và cách báo cáo ngập."
+        )
+    return AssistantChatResponse(reply=reply, source="fallback", suggested_followups=followups)
+
+
+@router.post("/assistant/chat", response_model=AssistantChatResponse)
+async def assistant_chat(request: Request, req: AssistantChatRequest):
+    limits.check(f"assistant:{request.client.host if request.client else 'unknown'}", 20, 60)
+    active_tel = ops_db.get_active_dam_telemetry()
+    has_dispatch = active_tel is not None
+    if active_tel is not None:
+        live_context = (
+            f"LIVE_OFFICIAL dispatch active (Q={active_tel['discharge_rate']} m3/s, ref={active_tel['source_ref']})"
+        )
+    else:
+        live_context = f"{req.live_mode or 'BACKGROUND_WATCH'} (no active official dam release dispatch in DB)"
+
+    reply = await ask_webgis_tutorial_assistant(
+        req.message,
+        portal=req.portal,
+        lang=req.lang,
+        live_context=live_context,
+        group_title=req.group_title,
+        step_title=req.step_title,
+        step_summary=req.step_summary,
+        ui_context=req.ui_context,
+        history=[item.model_dump() for item in req.history],
+    )
+    if reply:
+        followups = (
+            ["Explain this step simpler", "What should I click next?"]
+            if req.lang == "en"
+            else ["Giải thích bước này dễ hiểu hơn", "Bước tiếp theo nên thử gì?"]
+        )
+        return AssistantChatResponse(reply=reply, source="gemini", suggested_followups=followups)
+    return _build_assistant_fallback_reply(req, has_dispatch)

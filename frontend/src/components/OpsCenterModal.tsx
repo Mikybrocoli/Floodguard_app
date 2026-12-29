@@ -187,6 +187,7 @@ export function OpsCenterModal({
   if (!open) return null;
 
   const verifiedCount = fieldSurveys.filter((f) => f.survey_status === "VERIFIED").length;
+  const fieldCulvertReady = Boolean(fieldCalibration?.ready_for_simulation);
 
   const handleRecordTelemetry = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -201,7 +202,7 @@ export function OpsCenterModal({
           operator: telOperator,
           ttl_hours: Number(telTtlHours) || 6,
           notes: telNotes,
-          use_field_verified_culverts: telUseFieldCulverts,
+          use_field_verified_culverts: fieldCulvertReady && telUseFieldCulverts,
         },
         apiKey
       );
@@ -787,16 +788,16 @@ export function OpsCenterModal({
                   <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
                     <input
                       type="checkbox"
-                      checked={telUseFieldCulverts}
+                      checked={fieldCulvertReady && telUseFieldCulverts}
                       onChange={(e) => setTelUseFieldCulverts(e.target.checked)}
-                      disabled={!fieldCalibration || fieldCalibration.n_verified_surveys === 0}
+                      disabled={!fieldCulvertReady}
                       className="accent-emerald-600"
                     />
                     <span>
-                      Áp dụng khẩu độ cống thực địa đã VERIFIED (
-                      {fieldCalibration && fieldCalibration.n_verified_surveys > 0
-                        ? `${fieldCalibration.n_verified_surveys} điểm`
-                        : "chưa có điểm VERIFIED"}
+                      Áp dụng dữ liệu cống thực địa (
+                      {fieldCalibration && fieldCulvertReady
+                        ? `${fieldCalibration.n_verified_culverts} điểm có dữ liệu cống xác minh`
+                        : "chưa có dữ liệu cống xác minh"}
                       )
                     </span>
                   </label>

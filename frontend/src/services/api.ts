@@ -35,11 +35,12 @@ import type {
 const DEFAULT_FETCH_TIMEOUT_MS = 25_000;
 const PREDICT_FAST_TIMEOUT_MS = 35_000;
 const PREDICT_LSG_TIMEOUT_MS = 65_000;
+const FORECAST_ENVELOPE_TIMEOUT_MS = 180_000;
 
 const RAW_APP_SCOPE = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env?.VITE_SCOPE
   ?.trim()
   .toLowerCase();
-export const IS_PAPER1_ONLY: boolean = RAW_APP_SCOPE !== "full";
+export const IS_PAPER1_ONLY: boolean = RAW_APP_SCOPE === "paper1";
 export const DEFAULT_CHANNEL_PROFILE: ChannelProfile = IS_PAPER1_ONLY ? "paper1_base" : "c4_d35_n025";
 
 export interface RetryInfo {
@@ -112,8 +113,9 @@ async function fetchJson<T>(
       const res = await fetch(url, { ...init, signal: ctrl.signal });
       if (res.status === 429 && attempt < maxRetries) {
         const rawRa = Number(res.headers.get("Retry-After"));
-        const parsedMs = Number.isFinite(rawRa) && rawRa > 0 ? rawRa * 1000 : 2000 * (attempt + 1);
-        const waitMs = Math.min(6000, Math.max(1500, parsedMs));
+        const headerMs = Number.isFinite(rawRa) && rawRa > 0 ? rawRa * 1000 : 0;
+        const backoffMs = 2500 * (attempt + 1);
+        const waitMs = Math.min(10_000, Math.max(1500, headerMs, backoffMs));
         retryOpts?.onRetry?.({ attempt: attempt + 1, maxAttempts: maxRetries, waitMs });
         window.clearTimeout(timer);
         extSignal?.removeEventListener("abort", onExtAbort);
@@ -165,7 +167,7 @@ export function predictFlood(
       signal,
     },
     timeoutMs,
-    { maxRetries: 2, onRetry }
+    { maxRetries: 3, onRetry }
   );
 }
 
@@ -596,7 +598,46 @@ export function postForecastEnvelope(
       body: JSON.stringify(payload),
       signal,
     },
-    PREDICT_LSG_TIMEOUT_MS,
+    FORECAST_ENVELOPE_TIMEOUT_MS,
     { maxRetries: 2 }
+  );
+}
+
+export interface AssistantChatHistoryItem {
+  role: "user" | "assistant";
+  text: string;
+}
+
+export interface AssistantChatRequest {
+  message: string;
+  portal: "citizen" | "dss";
+  lang: "vi" | "en";
+  group_title?: string;
+  step_title?: string;
+  step_summary?: string;
+  live_mode?: string;
+  ui_context?: string;
+  history?: AssistantChatHistoryItem[];
+}
+
+export interface AssistantChatResponse {
+  reply: string;
+  source: "gemini" | "fallback";
+  suggested_followups: string[];
+}
+
+export function askTutorialAssistant(
+  payload: AssistantChatRequest,
+  signal?: AbortSignal
+): Promise<AssistantChatResponse> {
+  return fetchJson<AssistantChatResponse>(
+    "/api/assistant/chat",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal,
+    },
+    15_000
   );
 }

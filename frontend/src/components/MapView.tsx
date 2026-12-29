@@ -138,6 +138,9 @@ export function MapView({
   const t = UI_TEXT[uiLang].map;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
+  const crossingPopupRef = useRef<maplibregl.Popup | null>(null);
+  const uiLangRef = useRef(uiLang);
+  uiLangRef.current = uiLang;
   const [mapLoaded, setMapLoaded] = useState(false);
   const [clickMode, setClickMode] = useState<"inspect" | "transect">("inspect");
   const [legendOpen, setLegendOpen] = useState(() =>
@@ -298,6 +301,7 @@ export function MapView({
         id: "bridges-culverts-layer",
         type: "circle",
         source: "bridges-culverts",
+        layout: { visibility: "none" },
         paint: {
           "circle-radius": ["match", ["get", "kind"], "culvert", 3.6, 2.4],
           "circle-color": ["match", ["get", "kind"], "culvert", "#22d3ee", "#94a3b8"],
@@ -503,8 +507,8 @@ export function MapView({
         const sv = surveysRef.current.find((s) => s.checkpoint_id === cid);
         const hwmText =
           sv && sv.observed_delta_h_m !== null
-            ? `HWM đã nhập (${sv.survey_status}): ${sv.observed_delta_h_m} m (${sv.structure_type || "Đã khảo sát"})`
-            : "Chưa nhập số đo thực địa HWM (Mở Trung tâm Hiện trường để cập nhật)";
+            ? `Vết lũ đã nhập (${sv.survey_status}): ${sv.observed_delta_h_m} m (${sv.structure_type || "Đã khảo sát"})`
+            : "Chưa nhập số đo thực tế tại mốc này (Mở Trung tâm Hiện trường để cập nhật)";
 
         new maplibregl.Popup({ closeButton: true, maxWidth: "295px" })
           .setLngLat(coords)
@@ -545,7 +549,7 @@ export function MapView({
         }
       });
 
-      for (const lyr of ["checkpoints-layer", "incidents-layer", "monitoring-stations-layer"]) {
+      for (const lyr of ["checkpoints-layer", "incidents-layer", "monitoring-stations-layer", "bridges-culverts-layer"]) {
         map.on("mouseenter", lyr, () => {
           map.getCanvas().style.cursor = "pointer";
         });
@@ -569,6 +573,23 @@ export function MapView({
           layers: ["checkpoints-layer", "incidents-layer", "monitoring-stations-layer"],
         });
         if (hits.length > 0) return;
+        const [crossing] = map.queryRenderedFeatures(e.point, { layers: ["bridges-culverts-layer"] });
+        if (crossing?.geometry.type === "Point") {
+          const [lng, lat] = crossing.geometry.coordinates;
+          const vi = uiLangRef.current === "vi";
+          const kind = crossing.properties.kind === "culvert" ? (vi ? "Cống" : "Culvert") : (vi ? "Cầu" : "Bridge");
+          const name = String(crossing.properties.name ?? "").trim();
+          crossingPopupRef.current?.remove();
+          crossingPopupRef.current = new maplibregl.Popup({ closeButton: true, maxWidth: "295px" })
+            .setLngLat([lng, lat])
+            .setDOMContent(popupContent([
+              { text: name ? `${kind} · ${name}` : kind, className: "baha-popup-title-amber" },
+              { text: `${vi ? "Tọa độ" : "Coordinates"} ${lat.toFixed(5)}°N, ${lng.toFixed(5)}°E` },
+              { text: "OpenStreetMap" },
+            ]))
+            .addTo(map);
+          return;
+        }
         if (clickModeRef.current === "transect") {
           const clampedLat = Math.min(13.165, Math.max(12.895, lat));
           onSelectLatRef.current?.(Number(clampedLat.toFixed(4)));
@@ -748,10 +769,15 @@ export function MapView({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !mapLoaded || !bridgesCulverts) return;
+    if (!map || !mapLoaded) return;
     const src = map.getSource("bridges-culverts") as maplibregl.GeoJSONSource | undefined;
-    if (src) src.setData(bridgesCulverts);
-    map.setLayoutProperty("bridges-culverts-layer", "visibility", showCulverts ? "visible" : "none");
+    if (src) src.setData(bridgesCulverts ?? { type: "FeatureCollection", features: [] });
+    const visible = showCulverts && Boolean(bridgesCulverts?.features.length);
+    map.setLayoutProperty("bridges-culverts-layer", "visibility", visible ? "visible" : "none");
+    if (!visible) {
+      crossingPopupRef.current?.remove();
+      crossingPopupRef.current = null;
+    }
   }, [bridgesCulverts, showCulverts, mapLoaded]);
 
   useEffect(() => {
@@ -1051,7 +1077,7 @@ export function MapView({
       </div>
 
       {!drawingBarrierMode && !pickingLocationMode && clickMode !== "transect" && (
-        <div className="map-surface basemaps" role="group" aria-label={uiLang === "vi" ? "Bản đồ nền" : "Basemap"}>
+        <div data-tour-id="map-basemaps" className="map-surface basemaps" role="group" aria-label={uiLang === "vi" ? "Bản đồ nền" : "Basemap"}>
           {(["dark", "satellite", "topo"] as const).map((bmId) => (
             <button
               key={bmId}
@@ -1154,7 +1180,7 @@ export function MapView({
                     {inspectedPoint.nested_30m_delta_h_m >= 0 ? "+" : ""}
                     {inspectedPoint.nested_30m_delta_h_m.toFixed(3)} m
                   </b>{" "}
-                  (DEM 30m: {inspectedPoint.nested_30m_dem_m?.toFixed(2)} m)
+                  (Nền 30 m: {inspectedPoint.nested_30m_dem_m?.toFixed(2)} m)
                 </div>
               )}
 
@@ -1220,7 +1246,7 @@ export function MapView({
         )}
         {isHotspot && metadata?.hotspot_30m_meta && (
           <p className="mt-1 text-[var(--muted)]">
-            {uiLang === "vi" ? "ΔH cực đại" : "Peak ΔH"} · {decimal(metadata.hotspot_30m_meta.max_delta_h_m)} m
+            {uiLang === "vi" ? "Dâng cao nhất" : "Peak extra rise"} · {decimal(metadata.hotspot_30m_meta.max_delta_h_m)} m
           </p>
         )}
         {overlayMode === "duration" && (

@@ -350,9 +350,23 @@ class ForecastEnvelopeRequest(BaseModel):
     downstream_rain_4zones_mm: Optional[List[float]] = None
     tide_level: float = Field(1.5, ge=0.0, le=3.0)
     infra_state: Literal["S0", "S1", "S2"] = "S2"
+    compare_baseline: Optional[Literal["S0", "S1", "S2"]] = None
+    engine_mode: Optional[Literal["fast_lgbm", "lsg_hybrid"]] = None
     culvert_alpha: float = Field(0.06, ge=0.01, le=0.40)
+    retrofit_design_id: Optional[str] = None
+    seg_alphas: Optional[List[float]] = None
+    channel_profile: Literal["paper1_base", "c4_d35_n025"] = "c4_d35_n025"
+    l1_tier: Optional[Literal["L1_low", "L1_med", "L1_high"]] = None
+    rail_alpha: float = Field(0.06, ge=0.01, le=0.40)
+    ql1a_alpha: float = Field(0.06, ge=0.01, le=0.40)
+    l3_floodway: bool = False
     scada_lag_h: int = Field(1, ge=0, le=3)
     custom_barriers: Optional[List[CustomBarrierSpec]] = Field(None, max_length=5)
+
+    @field_validator("seg_alphas")
+    @classmethod
+    def validate_envelope_segments(cls, v: Optional[List[float]]) -> Optional[List[float]]:
+        return PredictFloodRequest.validate_seg_alphas(v)
 
     @field_validator("downstream_rain_4zones_mm")
     @classmethod
@@ -390,3 +404,26 @@ class ForecastEnvelopeResponse(BaseModel):
     short_lead_096_q_m3s: float
     horizons: List[ForecastHorizonPoint]
     balance_24h_prediction: PredictFloodResponse
+
+
+class AssistantChatHistoryItem(BaseModel):
+    role: Literal["user", "assistant"]
+    text: str = Field(..., min_length=1, max_length=600)
+
+
+class AssistantChatRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=600)
+    portal: Literal["citizen", "dss"] = "citizen"
+    lang: Literal["vi", "en"] = "vi"
+    group_title: Optional[str] = Field(default=None, max_length=160)
+    step_title: Optional[str] = Field(default=None, max_length=160)
+    step_summary: Optional[str] = Field(default=None, max_length=400)
+    live_mode: Optional[str] = Field(default=None, max_length=40)
+    ui_context: Optional[str] = Field(default=None, max_length=400)
+    history: List[AssistantChatHistoryItem] = Field(default_factory=list, max_length=6)
+
+
+class AssistantChatResponse(BaseModel):
+    reply: str
+    source: Literal["gemini", "fallback"]
+    suggested_followups: List[str] = Field(default_factory=list)

@@ -1,0 +1,38 @@
+{
+  "decision": "Research evaluation only. Operational warning time remains unidentified.",
+  "nwp_windows": {
+    "W6": {
+      "cycles": 82,
+      "lag48_h": {
+        "min": 6.453333333333333,
+        "median": 7.0119444444444445,
+        "p95": 7.5697222222222225,
+        "max": 7.57
+      }
+    },
+    "W7": {
+      "cycles": 26,
+      "lag48_h": {
+        "min": 6.451944444444444,
+        "median": 7.568611111111111,
+        "p95": 15.757777777777775,
+        "max": 25.209722222222222
+      },
+      "delayed_cycles": 3
+    }
+  },
+  "joint_ood": {
+    "S2_pure_code_locked": {
+      "csi_015m": 0.33346205831241554
+    },
+    "S2_pure_geometry_locked": {
+      "csi_015m": 0.3408519688084037
+    },
+    "S2_locked_conserved": {
+      "csi_015m": 0.05703069236259815
+    },
+    "S2_unprojected_raw": {
+      "csi_015m": 0.27171166378507783
+    }
+  }
+}

@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 
-from app.core.config import BASE_DIR, evaluate_operational_alert
+from app.core.config import BASE_DIR, SPATIAL_DIR, evaluate_operational_alert
 from app.models.surrogate_engine import SurrogateEngine
 from app.schemas.flood import (
     ForecastEnvelopeRequest,
@@ -49,6 +49,7 @@ def load_paper2_defense_cba_summary(eng: Optional[SurrogateEngine] = None) -> Di
         "available": bool(portfolios),
         "c4_available": bool(eng and eng.c4_available),
         "channel_calibration": data.get("stage0_calibration", {}),
+        "stage1_ladder": data.get("stage1_ladder", {}),
         "empirical_storage_2020_2025": data.get("empirical_storage_2020_2025", {}),
         "l1_storm_h_tiers": data.get("l1_analysis", {}).get("storms", {}).get("Storm_H", {}).get("tiers", {}),
         "l3_summary": data.get("l3_configs", {}).get("l3_4km_080", {}),
@@ -70,13 +71,36 @@ def load_paper2_defense_cba_summary(eng: Optional[SurrogateEngine] = None) -> Di
     }
 
 
+def _read_bundled_predictability() -> Optional[Dict[str, Any]]:
+    path = SPATIAL_DIR / "paper2_predictability_bundle.json"
+    if not path.is_file():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    except Exception:
+        return None
+
+
 def load_paper2_predictability_summary() -> Dict[str, Any]:
     """Return locked Paper 2 predictability limits, NWP S3 latencies, and zero-S2 ablations."""
-    p2_summary = _read_optional_json("paper2_multizone_ood_2025_2026_results.json")
-    p2_ablation = _read_optional_json("paper2_phase1_projection_ablation.json")
-    p2_v2 = _read_optional_json("paper2_phase0d_v2_audit.json")
+    bundle = _read_bundled_predictability()
+    p2_summary = None if (bundle and "decision" in bundle) else _read_optional_json("paper2_multizone_ood_2025_2026_results.json")
+    p2_ablation = None if (bundle and "joint_ood" in bundle) else _read_optional_json("paper2_phase1_projection_ablation.json")
+    p2_v2 = None if (bundle and "nwp_windows" in bundle) else _read_optional_json("paper2_phase0d_v2_audit.json")
 
-    if p2_v2 and "nwp" in p2_v2:
+    if bundle and "nwp_windows" in bundle:
+        w6_nwp = bundle["nwp_windows"]["W6"]
+        w7_nwp = bundle["nwp_windows"]["W7"]
+        s3_latency = {
+            "w6_cycles": w6_nwp["cycles"],
+            "w6_lag48_median_h": round(w6_nwp["lag48_h"]["median"], 3),
+            "w6_lag48_max_h": round(w6_nwp["lag48_h"]["max"], 3),
+            "w7_cycles": w7_nwp["cycles"],
+            "w7_lag48_median_h": round(w7_nwp["lag48_h"]["median"], 3),
+            "w7_lag48_max_h": round(w7_nwp["lag48_h"]["max"], 3),
+            "w7_delayed_cycles": w7_nwp["delayed_cycles"],
+        }
+    elif p2_v2 and "nwp" in p2_v2:
         w6_nwp = p2_v2["nwp"]["windows"]["W6"]
         w7_nwp = p2_v2["nwp"]["windows"]["W7"]
         s3_latency = {
@@ -99,7 +123,15 @@ def load_paper2_predictability_summary() -> Dict[str, Any]:
             "w7_delayed_cycles": 3,
         }
 
-    if p2_ablation and "phase1b" in p2_ablation:
+    if bundle and "joint_ood" in bundle:
+        c16 = bundle["joint_ood"]
+        zero_s2_ood = {
+            "pure_code_csi_015m": round(c16["S2_pure_code_locked"]["csi_015m"], 4),
+            "pure_geometry_csi_015m": round(c16["S2_pure_geometry_locked"]["csi_015m"], 4),
+            "lsg_conserved_csi_015m": round(c16["S2_locked_conserved"]["csi_015m"], 4),
+            "lsg_raw_csi_015m": round(c16["S2_unprojected_raw"]["csi_015m"], 4),
+        }
+    elif p2_ablation and "phase1b" in p2_ablation:
         c16 = p2_ablation["phase1b"]["cases"]["joint_ood"]
         zero_s2_ood = {
             "pure_code_csi_015m": round(c16["S2_pure_code_locked"]["csi_015m"], 4),
@@ -115,26 +147,36 @@ def load_paper2_predictability_summary() -> Dict[str, Any]:
             "lsg_raw_csi_015m": 0.2717,
         }
 
+    decision_text = (
+        bundle["decision"]
+        if (bundle and bundle.get("decision"))
+        else (
+            p2_summary.get("decision")
+            if p2_summary
+            else "Research evaluation only. Operational warning time remains unidentified."
+        )
+    )
+
     return {
-        "decision": p2_summary.get("decision") if p2_summary else "Research evaluation only. Operational warning time remains unidentified.",
+        "decision": decision_text,
         "regimes": [
             {
                 "id": "ROUTING_0_2H",
                 "horizon_h": "0–2 h",
-                "title_vi": "Chặng truyền sóng cửa đập (0–2 giờ)",
-                "summary_vi": "Dòng chảy phụ thuộc nước đã xả khỏi Sông Ba Hạ và Sông Hinh (0,96 × tổng xả đạt MAE 1h = 97,84 m³/s khi lag 0h; 326,59 m³/s khi lag 1h).",
+                "title_vi": "Nước đã xả từ đập chảy xuống (0–2 giờ)",
+                "summary_vi": "Lượng nước về hạ du phụ thuộc chủ yếu vào nước vừa xả khỏi 2 hồ Sông Ba Hạ và Sông Hinh (sai số 1 giờ khoảng 98 m³/s khi số liệu kịp thời, ~327 m³/s khi trễ 1 giờ).",
             },
             {
                 "id": "AUTOREGRESSIVE_3_12H",
                 "horizon_h": "3–12 h",
-                "title_vi": "Chặng sườn lũ lên & trí nhớ đồng bằng (3–12 giờ)",
-                "summary_vi": "Trên lũ 2026 (W7), ΔQ-LightGBM chỉ dùng SCADA cải thiện 18,3–20,0% sườn lũ lên (3–6h SBH) và giảm trễ đỉnh 2–3 giờ; bộ giải 600 m + LSG_raw giữ tín hiệu công trình mới.",
+                "title_vi": "Lũ đang lên & độ đọng nước đồng bằng (3–12 giờ)",
+                "summary_vi": "Trong đợt lũ 11/2026, mô hình AI dự báo giúp tăng độ chính xác 18–20% khi lũ đang lên (3–6 giờ) và báo sớm đỉnh lũ hơn 2–3 giờ.",
             },
             {
                 "id": "ENVELOPE_12_24H",
                 "horizon_h": "12–24 h",
-                "title_vi": "Chặng phân kỳ vận hành hồ & độ trễ NWP (12–24 giờ)",
-                "summary_vi": "Thắng bản đồ tĩnh +3,70 đến +6,89 điểm % CSI ở hạn 24h, nhưng bị giới hạn bởi biên độ mở cửa xả hồ và độ trễ công bố bản tin ECMWF IFS (7,0–7,6 h thực tế, tới 25,21 h).",
+                "title_vi": "Biên độ xả đập & độ trễ tin mưa (12–24 giờ)",
+                "summary_vi": "Chính xác hơn bản đồ cố định khoảng +3,7 đến +6,9 điểm %, nhưng phụ thuộc nhiều vào lịch mở cửa xả của hồ và độ trễ phát hành tin dự báo mưa quốc tế (7,0–7,6 giờ, có lúc tới 25,2 giờ).",
             },
         ],
         "s3_nwp_latency": s3_latency,
@@ -165,13 +207,33 @@ def compute_forecast_envelope(req: ForecastEnvelopeRequest, eng: SurrogateEngine
     )
 
     has_custom = bool(req.custom_barriers)
-    # Use carved 300 m LSG-v3 hybrid when custom barriers, 4-zone rain, or non-nominal culverts are present
-    step_engine = (
+    step_engine = req.engine_mode or (
         "lsg_hybrid"
         if (has_custom or req.downstream_rain_4zones_mm is not None or abs(req.culvert_alpha - 0.06) > 1e-4)
         else "fast_lgbm"
     )
-    compare_base = req.infra_state if has_custom else ("S1" if req.infra_state == "S2" else "S0")
+    compare_base = req.compare_baseline or (req.infra_state if has_custom else ("S1" if req.infra_state == "S2" else "S0"))
+    scenario_options = dict(
+        infra_state=req.infra_state,
+        compare_baseline=compare_base,
+        engine_mode=step_engine,
+        culvert_alpha=req.culvert_alpha,
+        retrofit_design_id=req.retrofit_design_id,
+        seg_alphas=req.seg_alphas,
+        channel_profile=req.channel_profile,
+        l1_tier=req.l1_tier,
+        rail_alpha=req.rail_alpha,
+        ql1a_alpha=req.ql1a_alpha,
+        l3_floodway=req.l3_floodway,
+        custom_barriers=req.custom_barriers,
+    )
+
+    def forecast_depth(q: float, rain: float, rain4: Optional[List[float]]) -> np.ndarray:
+        return eng.predict_grids(
+            q, rain, tide=req.tide_level,
+            downstream_rain_4zones_mm=rain4,
+            **scenario_options,
+        )[0]
 
     horizons: List[ForecastHorizonPoint] = []
     q_balance_24 = short_lead_q
@@ -198,29 +260,20 @@ def compute_forecast_envelope(req: ForecastEnvelopeRequest, eng: SurrogateEngine
         )
 
         # Evaluate Hold and Balance (reuse grid if discharges are identical)
-        h_hold, _, _, _, _, _, _, _ = eng.predict_grids(
-            q_hold, r_step, req.tide_level, req.infra_state, compare_base,
-            step_engine, req.culvert_alpha, None, None, rain4_step, req.custom_barriers,
-        )
+        h_hold = forecast_depth(q_hold, r_step, rain4_step)
         area_hold = round(float(eng.land_frac[eng.active_fp & (h_hold >= 0.15)].sum() * eng.cell_area_km2), 2)
         max_hold = round(float(h_hold[eng.active_fp].max()), 2) if eng.active_fp.any() else 0.0
 
         if abs(q_trend - q_hold) < 5.0:
             area_trend = area_hold
         else:
-            h_trend, _, _, _, _, _, _, _ = eng.predict_grids(
-                q_trend, r_step, req.tide_level, req.infra_state, compare_base,
-                step_engine, req.culvert_alpha, None, None, rain4_step, req.custom_barriers,
-            )
+            h_trend = forecast_depth(q_trend, r_step, rain4_step)
             area_trend = round(float(eng.land_frac[eng.active_fp & (h_trend >= 0.15)].sum() * eng.cell_area_km2), 2)
 
         if abs(q_bal - q_hold) < 5.0:
             area_bal, max_bal = area_hold, max_hold
         else:
-            h_bal, _, _, _, _, _, _, _ = eng.predict_grids(
-                q_bal, r_step, req.tide_level, req.infra_state, compare_base,
-                step_engine, req.culvert_alpha, None, None, rain4_step, req.custom_barriers,
-            )
+            h_bal = forecast_depth(q_bal, r_step, rain4_step)
             area_bal = round(float(eng.land_frac[eng.active_fp & (h_bal >= 0.15)].sum() * eng.cell_area_km2), 2)
             max_bal = round(float(h_bal[eng.active_fp].max()), 2) if eng.active_fp.any() else 0.0
 
@@ -247,33 +300,29 @@ def compute_forecast_envelope(req: ForecastEnvelopeRequest, eng: SurrogateEngine
         discharge_rate=q_balance_24,
         rainfall_24h=round(rain_mean, 1),
         tide_level=req.tide_level,
-        infra_state=req.infra_state,
-        compare_baseline=compare_base,  # type: ignore[arg-type]
-        engine_mode=step_engine,  # type: ignore[arg-type]
-        culvert_alpha=req.culvert_alpha,
         downstream_rain_4zones_mm=req.downstream_rain_4zones_mm,
-        custom_barriers=req.custom_barriers,
+        **scenario_options,
     )
     balance_24h_pred = eng.predict_scenario(bal_req)
 
     engine_note_vi = (
-        "bộ giải 300 m + LSG-v3"
-        if step_engine == "lsg_hybrid"
-        else "bộ suy luận nhanh fast_lgbm (chuyển sang LSG-v3 khi có công trình mới/mưa 4 vùng/cống khác chuẩn)"
+        "chế độ mô phỏng dòng chảy chi tiết"
+        if balance_24h_pred.engine_mode_used == "lsg_hybrid"
+        else "chế độ Nhanh (AI; tự chuyển sang chi tiết khi bạn vẽ công trình mới, nhập mưa riêng 4 vùng hoặc đổi độ mở cống)"
     )
     return ForecastEnvelopeResponse(
         methodology_note_vi=(
-            f"Dự báo điều kiện Paper 2 (trễ SCADA {req.scada_lag_h} h): Hạn 0–2 h dùng truyền sóng xả đập "
-            f"0,96 × (SBH + SH) = {short_lead_q:,.2f} m³/s; hạn 3–24 h biểu diễn dải giữa Giữ xả (Hold) "
-            f"và Xả cân bằng nước về (Balance, Q_xả = Q̂_về), chạy trên {engine_note_vi}."
+            f"Dự báo tham khảo trong 1–24 giờ tới (độ trễ số liệu hồ {req.scada_lag_h} giờ): "
+            f"2 giờ đầu ước tính từ lượng nước đang xả (~{short_lead_q:,.0f} m³/s); "
+            f"3–24 giờ sau thể hiện khoảng giữa 'Giữ nguyên mức xả' và 'Xả bằng lượng nước về hồ', chạy bằng {engine_note_vi}."
         ),
         nwp_latency_warning_vi=(
-            "Lưu ý bản tin mưa ECMWF IFS 0.25°: độ trễ phát hành thực tế trên AWS S3 là 6,45–7,57 giờ "
-            "(từng ghi nhận trễ bù tới +25,21 giờ ngày 30/11/2026); không giả định có ngay sau 4–6 giờ."
+            "Lưu ý bản tin dự báo mưa quốc tế: thường được phát hành chậm khoảng 6,5–7,6 giờ "
+            "(từng chậm tới hơn 25 giờ ngày 30/11/2026), nên không nên giả định luôn có ngay tức thì."
         ),
         disclaimer_vi=(
-            "Chỉ tiêu nghiên cứu & tham khảo sàng lọc (Paper 2: operational warning time remains unidentified). "
-            "Chưa có chuỗi mực nước giờ trạm và bản vẽ hoàn công cống; luôn tuân thủ lệnh sơ tán của Ban Chỉ huy PCTT."
+            "Số liệu chỉ mang tính tham khảo nghiên cứu (chưa xác định chính thức thời gian cảnh báo sớm vận hành). "
+            "Luôn tuân theo lệnh sơ tán và thông báo của Ban Chỉ huy Phòng chống thiên tai địa phương."
         ),
         scada_lag_h=req.scada_lag_h,
         short_lead_096_q_m3s=short_lead_q,

@@ -471,12 +471,61 @@ def sync_lightweight_assets() -> dict:
         DATA_SPATIAL / "research_metrics.json",
         json.dumps(consolidated, ensure_ascii=False, separators=(",", ":"), allow_nan=False),
     )
+
+    def _read_opt_json_sig(filename: str):
+        p = results / filename
+        if not p.exists():
+            return None
+        try:
+            return json.loads(p.read_text(encoding="utf-8-sig"))
+        except Exception:
+            return None
+
+    p2_summary = _read_opt_json_sig("paper2_multizone_ood_2025_2026_results.json")
+    p2_ablation = _read_opt_json_sig("paper2_phase1_projection_ablation.json")
+    p2_v2 = _read_opt_json_sig("paper2_phase0d_v2_audit.json")
+    predictability_bundle: dict[str, Any] = {}
+    if p2_summary and p2_summary.get("decision"):
+        predictability_bundle["decision"] = p2_summary["decision"]
+    if p2_v2 and "nwp" in p2_v2 and "windows" in p2_v2["nwp"]:
+        windows = p2_v2["nwp"]["windows"]
+        if "W6" in windows and "W7" in windows:
+            predictability_bundle["nwp_windows"] = {
+                "W6": {
+                    "cycles": windows["W6"]["cycles"],
+                    "lag48_h": windows["W6"]["lag48_h"],
+                },
+                "W7": {
+                    "cycles": windows["W7"]["cycles"],
+                    "lag48_h": windows["W7"]["lag48_h"],
+                    "delayed_cycles": windows["W7"]["delayed_cycles"],
+                },
+            }
+    if p2_ablation and "phase1b" in p2_ablation:
+        c16 = p2_ablation["phase1b"].get("cases", {}).get("joint_ood")
+        if isinstance(c16, dict):
+            predictability_bundle["joint_ood"] = {
+                k: {"csi_015m": c16[k]["csi_015m"]}
+                for k in (
+                    "S2_pure_code_locked",
+                    "S2_pure_geometry_locked",
+                    "S2_locked_conserved",
+                    "S2_unprojected_raw",
+                )
+                if k in c16 and "csi_015m" in c16[k]
+            }
+    if predictability_bundle:
+        _atomic_write_text(
+            DATA_SPATIAL / "paper2_predictability_bundle.json",
+            json.dumps(_sanitize_json_numbers(predictability_bundle), ensure_ascii=False, indent=2, allow_nan=False),
+        )
     return {
         "mode": "lightweight",
         "corridors": len(corridor_feats),
         "field_records": len(field_records),
         "has_admin_boundaries": admin_src.exists(),
         "has_paper2_defense_cba": bool(paper2_defense_cba),
+        "has_paper2_predictability_bundle": bool(predictability_bundle),
         "has_lsg_v3_bench": lsg_v3_benchmark is not None,
     }
 

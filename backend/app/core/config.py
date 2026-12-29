@@ -93,8 +93,6 @@ def validate_operator_config() -> None:
             or key in ("baha-ops-2026", "CHANGE_ME", "01101101011010010110101101111001")
         ):
             raise RuntimeError("Production requires a private BAHA_OPERATOR_API_KEY of at least 32 characters")
-        if not EXPERT_ACCESS_PASSWORD.strip():
-            raise RuntimeError("Production requires a non-empty BAHA_EXPERT_ACCESS_PASSWORD")
 
 
 PHYSICS_MEAN_MS = 40003.32
@@ -111,8 +109,8 @@ CORS_ORIGINS: List[str] = [
 PRESET_SCENARIOS = [
     {
         "id": "nov2025_superflood",
-        "name": "Đại hồng thủy 19/11/2025 (18.133 m³/s hợp lưu)",
-        "subtitle": "Hợp lưu VPMC 4 đoạn từ SCADA EVN: Sông Ba Hạ (16.100) + Sông Hinh (2.756; tổng tức thời 18.856, đỉnh định tuyến 18.133,43 m³/s) + CT.01",
+        "name": "Siêu lũ lịch sử 19/11/2025 (18.133 m³/s)",
+        "subtitle": "Tổng nước xả từ hồ Sông Ba Hạ (16.100 m³/s) và Sông Hinh (2.756 m³/s) sau khi hợp lưu về hạ du, kèm tuyến cao tốc CT.01",
         "discharge_rate": 18133.43,
         "rainfall_24h": 260.0,
         "tide_level": 1.9,
@@ -122,19 +120,19 @@ PRESET_SCENARIOS = [
     },
     {
         "id": "nov2026_double_pulse",
-        "name": "Lũ kép sau thông xe CT.01 ngày 28–30/11/2026 (2.526 m³/s)",
-        "subtitle": "2 xung xả liên hồ dưới QĐ 2136/QĐ-TTg (Xung 1: 2.525,6 m³/s tối 28/11; Xung 2: 2.369,3 m³/s trưa 30/11) + mưa hạ du 224–319 mm",
+        "name": "Lũ kép sau thông xe CT.01 (28–30/11/2026 · 2.526 m³/s)",
+        "subtitle": "2 đợt xả nối tiếp nhau (2.526 m³/s tối 28/11 và 2.369 m³/s trưa 30/11) kèm mưa lớn hạ du 224–319 mm",
         "discharge_rate": 2525.6,
         "rainfall_24h": 155.0,
         "tide_level": 1.5,
         "infra_state": "S2",
         "compare_baseline": "S1",
-        "badge": "2026 · W7",
+        "badge": "2026",
     },
     {
         "id": "nov2025_recession",
-        "name": "Ngâm lũ rút chậm 28/11/2025 (1.190 m³/s)",
-        "subtitle": "Hậu đỉnh 9 ngày — Đối chứng Sentinel-1A vùng đọng Bàn Thạch / Đông Hòa",
+        "name": "Nước rút chậm 28/11/2025 (1.190 m³/s)",
+        "subtitle": "9 ngày sau đỉnh lũ — so sánh ảnh vệ tinh vùng nước còn đọng tại Bàn Thạch / Đông Hòa",
         "discharge_rate": 1190.0,
         "rainfall_24h": 10.0,
         "tide_level": 1.4,
@@ -144,8 +142,8 @@ PRESET_SCENARIOS = [
     },
     {
         "id": "nov2025_onset",
-        "name": "Khởi phát mưa lũ 16/11/2025 (1.037 m³/s)",
-        "subtitle": "3 ngày trước đỉnh lũ — Hợp lưu SCADA (SBH + Sông Hinh) + mưa Hòa Thịnh + CT.01",
+        "name": "Bắt đầu mưa lũ 16/11/2025 (1.037 m³/s)",
+        "subtitle": "3 ngày trước đỉnh lũ — nước xả 2 hồ kết hợp mưa lớn tại Hòa Thịnh khi có cao tốc CT.01",
         "discharge_rate": 1036.74,
         "rainfall_24h": 72.0,
         "tide_level": 1.5,
@@ -155,8 +153,8 @@ PRESET_SCENARIOS = [
     },
     {
         "id": "nov2026_moderate",
-        "name": "Đợt mưa lũ & sạt lở Ô Loan 12/11/2026 (1.840 m³/s)",
-        "subtitle": "Xả điều tiết vừa + sạt lở ta-luy Km1287–Km1288 & xói Cầu Suối Máng",
+        "name": "Mưa lũ & sạt lở Ô Loan 12/11/2026 (1.840 m³/s)",
+        "subtitle": "Xả điều tiết mức vừa kèm sạt lở taluy Km1287–Km1288 và xói Cầu Suối Máng",
         "discharge_rate": 1840.0,
         "rainfall_24h": 74.0,
         "tide_level": 1.4,
@@ -166,8 +164,8 @@ PRESET_SCENARIOS = [
     },
     {
         "id": "nov2021_historic",
-        "name": "Lũ lớn 30/11/2021 — Trước CT.01 (2.692 m³/s)",
-        "subtitle": "Hiện trạng tiền cao tốc (chỉ QL.1A) — SCADA hợp lưu (SBH 2.200 + SH 1.064) & SAR",
+        "name": "Lũ lớn 30/11/2021 — Trước cao tốc (2.692 m³/s)",
+        "subtitle": "Thời điểm chưa có CT.01 (chỉ có QL.1A) — đối chiếu số liệu xả 2 hồ và ảnh vệ tinh",
         "discharge_rate": 2692.25,
         "rainfall_24h": 180.0,
         "tide_level": 1.6,
@@ -177,8 +175,8 @@ PRESET_SCENARIOS = [
     },
     {
         "id": "nov2021_early",
-        "name": "Mưa lũ đợt 1 ngày 18/11/2021 — Trước CT.01 (2.827 m³/s)",
-        "subtitle": "Tiền cao tốc (chỉ QL.1A) — SCADA hợp lưu (SBH 1.400 + SH 1.555) & SAR (29,85 km²)",
+        "name": "Mưa lũ đợt 1 ngày 18/11/2021 — Trước cao tốc (2.827 m³/s)",
+        "subtitle": "Thời điểm chưa có CT.01 (chỉ có QL.1A) — vùng ngập vệ tinh ghi nhận 29,85 km²",
         "discharge_rate": 2827.25,
         "rainfall_24h": 55.0,
         "tide_level": 1.4,
@@ -188,8 +186,8 @@ PRESET_SCENARIOS = [
     },
     {
         "id": "nov2020_storm12",
-        "name": "Lũ bão số 12 ngày 11/11/2020 — Trước CT.01 (3.615 m³/s)",
-        "subtitle": "Tiền cao tốc (chỉ QL.1A) — SCADA hợp lưu (SBH 3.500 + SH 255) & SAR (39,96 km²)",
+        "name": "Lũ bão số 12 ngày 11/11/2020 — Trước cao tốc (3.615 m³/s)",
+        "subtitle": "Thời điểm chưa có CT.01 (chỉ có QL.1A) — vùng ngập vệ tinh ghi nhận 39,96 km²",
         "discharge_rate": 3615.44,
         "rainfall_24h": 167.0,
         "tide_level": 1.5,
@@ -199,8 +197,8 @@ PRESET_SCENARIOS = [
     },
     {
         "id": "nov2020_late",
-        "name": "Mưa lũ cuối tháng 29/11/2020 — Trước CT.01 (894 m³/s)",
-        "subtitle": "Tiền cao tốc (chỉ QL.1A) — SCADA hợp lưu (SBH 389 + SH 728) & SAR (27,54 km²)",
+        "name": "Mưa lũ cuối tháng 29/11/2020 — Trước cao tốc (894 m³/s)",
+        "subtitle": "Thời điểm chưa có CT.01 (chỉ có QL.1A) — vùng ngập vệ tinh ghi nhận 27,54 km²",
         "discharge_rate": 893.7,
         "rainfall_24h": 58.0,
         "tide_level": 1.4,
@@ -210,8 +208,8 @@ PRESET_SCENARIOS = [
     },
     {
         "id": "nov2019_nakri",
-        "name": "Lũ bão số 6 Nakri 11/11/2019 — Trước CT.01 (1.878 m³/s)",
-        "subtitle": "Tiền cao tốc (chỉ QL.1A) — Ảnh SAR 11/11/2019 (55,69 km²)",
+        "name": "Lũ bão số 6 Nakri 11/11/2019 — Trước cao tốc (1.878 m³/s)",
+        "subtitle": "Thời điểm chưa có CT.01 (chỉ có QL.1A) — vùng ngập vệ tinh ghi nhận 55,69 km²",
         "discharge_rate": 1878.0,
         "rainfall_24h": 156.0,
         "tide_level": 1.5,
@@ -221,14 +219,14 @@ PRESET_SCENARIOS = [
     },
     {
         "id": "design_compound_q5000",
-        "name": "Lũ thiết kế mưa nội đồng cực đại (5.000 m³/s)",
-        "subtitle": "Mưa đồng bằng 300 mm/24h + triều cường + CT.01",
+        "name": "Kịch bản giả định mưa lớn & triều cường (5.000 m³/s)",
+        "subtitle": "Mưa đồng bằng 300 mm/24h kết hợp triều cường cao và tuyến cao tốc CT.01",
         "discharge_rate": 5000.0,
         "rainfall_24h": 300.0,
         "tide_level": 1.8,
         "infra_state": "S2",
         "compare_baseline": "S0",
-        "badge": "THIẾT KẾ",
+        "badge": "GIẢ ĐỊNH",
     },
 ]
 

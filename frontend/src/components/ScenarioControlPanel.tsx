@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Calendar,
   ChevronDown,
@@ -14,7 +14,13 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { UI_TEXT, type UiLang } from "../i18n";
+import {
+  UI_TEXT,
+  friendlyInfraLabel,
+  friendlyL1Label,
+  friendlyPortfolioLabel,
+  type UiLang,
+} from "../i18n";
 import { IS_PAPER1_ONLY } from "../services/api";
 import type {
   BaselineState,
@@ -127,6 +133,7 @@ interface Props {
   onToggleStations?: () => void;
   onToggleAdminBoundary?: () => void;
   onTogglePermanentWater?: () => void;
+  tutorialExpandSection?: { section: string; seq: number } | null;
 }
 
 const GROUP_ICONS: Record<FloatingControlGroup, typeof Waves> = {
@@ -211,10 +218,15 @@ export function ScenarioControlPanel({
   onToggleStations,
   onToggleAdminBoundary,
   onTogglePermanentWater,
+  tutorialExpandSection = null,
 }: Props) {
+  const expandSeq = (section: string) =>
+    tutorialExpandSection?.section === section ? tutorialExpandSection.seq : 0;
   const [selectedWeatherStationId, setSelectedWeatherStationId] = useState("Hoa_Thinh");
   const draftCrestRiseM = draftBarrierStyle?.crestRiseM ?? 2.5;
   const draftCulvertAlpha = draftBarrierStyle?.culvertAlpha ?? 0.05;
+  const fieldCulvertReady = Boolean(fieldCalibration?.ready_for_simulation);
+  const fieldCulvertSelected = retrofitDesignId === "FIELD_VERIFIED" && fieldCulvertReady && lsgAvailable;
   const maxBarriersReached = customBarriers.length >= 5;
   const L1_PEAK_FACTORS: Record<L1Tier, number> = { L1_low: 0.9022, L1_med: 0.8228, L1_high: 0.7751 };
   const previewPeakDischarge = l1Tier
@@ -232,7 +244,7 @@ export function ScenarioControlPanel({
   const paper2Quick: Paper2DefensePortfolioItem[] = [
     {
       design_id: "D00_B0",
-      label: uiLang === "vi" ? "D00 Hiện trạng" : "D00 Baseline",
+      label: friendlyPortfolioLabel("D00_B0", uiLang, true),
       l1_tier: null,
       l2_config: "none",
       l3_config: null,
@@ -244,7 +256,7 @@ export function ScenarioControlPanel({
     },
     {
       design_id: "D06_L1_med",
-      label: "D06 FIRO",
+      label: friendlyPortfolioLabel("D06_L1_med", uiLang, true),
       l1_tier: "L1_med",
       l2_config: "none",
       l3_config: null,
@@ -256,7 +268,7 @@ export function ScenarioControlPanel({
     },
     {
       design_id: "D08_L1med_L2_1500",
-      label: "D08 Knee",
+      label: friendlyPortfolioLabel("D08_L1med_L2_1500", uiLang, true),
       l1_tier: "L1_med",
       l2_config: "l2_1500_50_20_30",
       l3_config: null,
@@ -269,7 +281,7 @@ export function ScenarioControlPanel({
     },
     {
       design_id: "D10_L1med_L2_3029_L3_4km",
-      label: `D10 ${td.threeLayers}`,
+      label: friendlyPortfolioLabel("D10_L1med_L2_3029_L3_4km", uiLang, true),
       l1_tier: "L1_med",
       l2_config: "l2_3029_50_20_30",
       l3_config: "l3_4km_080",
@@ -283,20 +295,26 @@ export function ScenarioControlPanel({
   ];
 
   return (
-    <aside className="scenario-panel no-print" aria-label={t.groups[activeGroup]}>
+    <aside data-tour-id={`dss-${activeGroup}-panel`} className="scenario-panel no-print" aria-label={t.groups[activeGroup]}>
       <div className="panel-heading">
         <HeaderIcon aria-hidden="true" />
         <h2>{t.groups[activeGroup]}</h2>
         {!autoLiveMode && activeGroup !== "layers" && (
           <button type="button" disabled={running} onClick={onRunModel}
-            title={(uiLang === "vi" ? "Chạy " : "Run ") + (effectiveMode === "lsg_hybrid" ? "LSG-LightGBM" : "LightGBM")}
+            title={
+              effectiveMode === "lsg_hybrid"
+                ? (uiLang === "vi" ? "Chạy mô phỏng chi tiết" : "Run detailed simulation")
+                : (uiLang === "vi" ? "Chạy chế độ nhanh (AI)" : "Run fast mode (AI)")
+            }
             className={`shrink-0 whitespace-nowrap rounded px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-50 ${
               hasPendingChanges
                 ? "bg-amber-600 ring-2 ring-amber-400/80 hover:bg-amber-500"
                 : "bg-sky-700 hover:bg-sky-600"
             }`}>
             {running ? (uiLang === "vi" ? "Đang chạy…" : "Running…") :
-              (uiLang === "vi" ? "Chạy " : "Run ") + (effectiveMode === "lsg_hybrid" ? "LSG" : "AI")}
+              effectiveMode === "lsg_hybrid"
+                ? (uiLang === "vi" ? "Chạy chi tiết" : "Run detailed")
+                : (uiLang === "vi" ? "Chạy nhanh" : "Run fast")}
           </button>
         )}
         <button type="button" onClick={onClose} title={t.closeTitle} aria-label={t.closeAria} className="tool-btn">
@@ -352,7 +370,7 @@ export function ScenarioControlPanel({
             </div>
 
             {/* Always visible: Preset Scenarios */}
-            <div>
+            <div data-tour-id="dss-scenario-presets">
               <label htmlFor="scenario-preset" className="mb-2 block font-medium">{t.presetsLabel(presets.length)}</label>
               <div className="preset-picker">
                 <span aria-hidden="true">{activePreset?.name ?? t.presetsPlaceholder}</span>
@@ -379,7 +397,7 @@ export function ScenarioControlPanel({
             </div>
 
             {/* Always visible: 3 Core Hydrology Sliders */}
-            <div className="hydro-fields">
+            <div data-tour-id="dss-scenario-sliders" className="hydro-fields">
               <SliderField
                 label={t.qLabel}
                 description={uiLang === "vi" ? "Ba Hạ + Sông Hinh" : "Ba Ha + Song Hinh"}
@@ -430,8 +448,10 @@ export function ScenarioControlPanel({
 
             {/* Accordion 1: Live Hydro-Meteo Forecast & EVN SCADA */}
             {liveConditions && (
+              <div data-tour-id="dss-scenario-live-weather">
               <AccordionSection
                 title={t.liveTitle}
+                forceOpenSignal={expandSeq("live_weather")}
                 badge={
                   liveConditions.evn_scada?.available && liveConditions.effective_discharge_m3s != null
                     ? `EVN ${liveConditions.effective_discharge_m3s.toFixed(0)} m³/s`
@@ -500,8 +520,8 @@ export function ScenarioControlPanel({
                           }`}
                         >
                           {liveConditions.evn_scada.routing_method === "vpmc_4reach"
-                            ? uiLang === "vi" ? "VPMC 4 đoạn" : "4-Reach VPMC"
-                            : uiLang === "vi" ? "0,96× dự phòng" : "0.96× fallback"}
+                            ? uiLang === "vi" ? "Truyền lũ 4 đoạn" : "4-Reach Routing"
+                            : uiLang === "vi" ? "Ước tính dự phòng (0,96×)" : "Fallback (0.96×)"}
                         </span>
                       </span>
                       {liveConditions.evn_scada.sync_info && <span>{liveConditions.evn_scada.sync_info}</span>}
@@ -592,10 +612,12 @@ export function ScenarioControlPanel({
                   {t.applyLiveBtn}
                 </button>
               </AccordionSection>
+              </div>
             )}
 
             {/* Accordion 2: 4-Zone IDW Rain */}
-            <AccordionSection title={t.idwTitle} badge={use4ZoneRain ? t.idwActiveBadge : undefined}>
+            <div data-tour-id="dss-scenario-4zone-rain">
+            <AccordionSection title={t.idwTitle} forceOpenSignal={expandSeq("rain_4zone")} badge={use4ZoneRain ? t.idwActiveBadge : undefined}>
               <label className="flex cursor-pointer items-center justify-between gap-2 text-xs">
                 <span className="font-medium text-zinc-800 dark:text-[#ededef]">
                   {t.idwToggle}
@@ -616,9 +638,11 @@ export function ScenarioControlPanel({
                 </div>
               )}
             </AccordionSection>
+            </div>
 
             {/* Accordion 3: Key Locations & Daily Flood History */}
-            <AccordionSection title={t.locationsHistoryTitle}>
+            <div data-tour-id="dss-scenario-locations">
+            <AccordionSection title={t.locationsHistoryTitle} forceOpenSignal={expandSeq("locations_history")}>
               {keyLocations.length > 0 && (
                 <div>
                   <label className="mb-1 flex items-center gap-1.5 text-xs font-medium text-zinc-600 dark:text-[#a1a5b0]">
@@ -655,36 +679,31 @@ export function ScenarioControlPanel({
                 <span>{t.openHistoryBtn}</span>
               </button>
             </AccordionSection>
+            </div>
           </>
         )}
 
         {activeGroup === "infra" && (
           <>
             {/* Always visible: 3-State Infrastructure Toggle */}
-            <div>
+            <div data-tour-id="dss-infra-states">
               <label className="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-[#a1a5b0]">
                 {t.infraTimelineLabel}
               </label>
-              <div className="grid grid-cols-3 gap-1 rounded-lg border border-zinc-200/90 bg-zinc-100/80 p-0.5 font-mono text-xs dark:border-white/[0.08] dark:bg-[#0f1114]/80">
-                {(
-                  [
-                    { id: "S0", label: "S0 · 1993" },
-                    { id: "S1", label: "S1 · 2021" },
-                    { id: "S2", label: "S2 · 2025" },
-                  ] as const
-                ).map((st) => (
+              <div className="grid grid-cols-3 gap-1 rounded-lg border border-zinc-200/90 bg-zinc-100/80 p-0.5 text-[11px] dark:border-white/[0.08] dark:bg-[#0f1114]/80">
+                {(["S0", "S1", "S2"] as const).map((sid) => (
                   <button
-                    key={st.id}
+                    key={sid}
                     type="button"
-                    aria-pressed={infraState === st.id}
-                    onClick={() => onChangeParams({ infraState: st.id })}
+                    aria-pressed={infraState === sid}
+                    onClick={() => onChangeParams({ infraState: sid })}
                     className={`rounded-md py-1.5 text-center font-medium transition-colors ${
-                      infraState === st.id
+                      infraState === sid
                         ? "border border-sky-500/40 bg-sky-50 text-sky-800 dark:border-sky-400/40 dark:bg-sky-500/15 dark:text-sky-200"
                         : "text-zinc-600 hover:text-zinc-900 dark:text-[#a5afbc] dark:hover:text-[#ededef]"
                     }`}
                   >
-                    {st.label}
+                    {friendlyInfraLabel(sid, uiLang, true)}
                   </button>
                 ))}
               </div>
@@ -692,12 +711,12 @@ export function ScenarioControlPanel({
 
             {/* Calibrated C4 Channel & 3-Layer Defense (L1 / L2 / L3) */}
             {!IS_PAPER1_ONLY && (
-            <div className="space-y-2.5 rounded-lg border border-zinc-200/90 bg-zinc-50/80 p-2.5 dark:border-white/[0.08] dark:bg-[#14161a]/90">
+            <div data-tour-id="dss-infra-defense" className="space-y-2.5 rounded-lg border border-zinc-200/90 bg-zinc-50/80 p-2.5 dark:border-white/[0.08] dark:bg-[#14161a]/90">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-zinc-900 dark:text-[#ededef]">{td.title}</span>
                 {c4Available ? (
-                  <span className="rounded bg-emerald-100 px-1.5 py-0.5 font-mono text-[11px] font-medium text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200">
-                    C4_d35_n025
+                  <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[11px] font-medium text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200">
+                    {td.base}
                   </span>
                 ) : (
                   <span className="text-[11px] text-amber-700 dark:text-amber-300">{td.unavailable}</span>
@@ -738,35 +757,28 @@ export function ScenarioControlPanel({
                   )}
                 </div>
                 <div className="grid grid-cols-4 gap-0.5 rounded-md border border-zinc-200 bg-white p-0.5 text-[11px] dark:border-white/[0.08] dark:bg-[#0f1114]">
-                  {(
-                    [
-                      { id: null, label: td.off },
-                      { id: "L1_low", label: "L1_low" },
-                      { id: "L1_med", label: "L1_med" },
-                      { id: "L1_high", label: "L1_high*" },
-                    ] as const
-                  ).map((opt) => (
+                  {([null, "L1_low", "L1_med", "L1_high"] as const).map((tierId) => (
                     <button
-                      key={opt.label}
+                      key={tierId ?? "off"}
                       type="button"
-                      aria-pressed={l1Tier === opt.id}
-                      disabled={!lsgAvailable && opt.id !== null}
+                      aria-pressed={l1Tier === tierId}
+                      disabled={!lsgAvailable && tierId !== null}
                       onClick={() =>
                         onChangeParams({
-                          l1Tier: opt.id,
+                          l1Tier: tierId,
                           retrofitDesignId: retrofitDesignId?.startsWith("D") ? null : retrofitDesignId,
-                          engineMode: opt.id ? "lsg_hybrid" : engineMode,
+                          engineMode: tierId ? "lsg_hybrid" : engineMode,
                         })
                       }
                       className={`truncate whitespace-nowrap rounded px-1 py-1 font-medium transition-colors disabled:opacity-40 ${
-                        l1Tier === opt.id
-                          ? opt.id === "L1_high"
+                        l1Tier === tierId
+                          ? tierId === "L1_high"
                             ? "bg-amber-600 text-white"
                             : "bg-sky-700 text-white"
                           : "text-zinc-600 dark:text-[#a5afbc]"
                       }`}
                     >
-                      {opt.label}
+                      {friendlyL1Label(tierId, uiLang)}
                     </button>
                   ))}
                 </div>
@@ -782,7 +794,8 @@ export function ScenarioControlPanel({
                 {segAlphas && segAlphas.length === 4 && (
                   <div className="flex items-center justify-between gap-1 rounded border border-emerald-300/70 bg-emerald-50/70 px-2 py-1 font-mono text-[11px] text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200">
                     <span className="truncate">
-                      CT.01 (4đ): [{segAlphas.map((v) => `${(v * 100).toFixed(1)}%`).join(", ")}]
+                      {uiLang === "vi" ? "Cống CT.01 (4 đoạn):" : "CT.01 Culverts (4 sec):"}{" "}
+                      [{segAlphas.map((v) => `${(v * 100).toFixed(1)}%`).join(", ")}]
                     </span>
                     <button
                       type="button"
@@ -868,9 +881,15 @@ export function ScenarioControlPanel({
             )}
 
             {/* Accordion 1: AI Engine & Baseline ΔH */}
+            <div data-tour-id="dss-infra-engine">
             <AccordionSection
               title={t.engineBaselineTitle}
-              badge={effectiveMode === "lsg_hybrid" ? "LSG" : "LightGBM"}
+              forceOpenSignal={expandSeq("engine_baseline")}
+              badge={
+                effectiveMode === "lsg_hybrid"
+                  ? (uiLang === "vi" ? "Chi tiết" : "Detailed")
+                  : (uiLang === "vi" ? "Nhanh" : "Fast")
+              }
             >
               <div>
                 <span className="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-[#a1a5b0]">
@@ -918,8 +937,8 @@ export function ScenarioControlPanel({
                 {engineMode === "fast_lgbm" && effectiveMode === "lsg_hybrid" && (
                   <p className="mt-1.5 text-[11px] leading-snug text-amber-700 dark:text-amber-300">
                     {uiLang === "vi"
-                      ? `Tự động nâng lên LSG vật lý do đang bật can thiệp (${use4ZoneRain ? "mưa 4 vùng IDW / " : ""}L1–L3 / cống / công trình mới).`
-                      : `Auto-upgraded to LSG physics because active overrides (${use4ZoneRain ? "4-zone IDW rain / " : ""}L1–L3 / culverts / barriers) require 2D simulation.`}
+                      ? `Tự động chuyển sang Chế độ Chi tiết vì bạn đang bật tùy chọn (${use4ZoneRain ? "mưa riêng 4 vùng / " : ""}giải pháp 3 lớp / cống / công trình tự vẽ).`
+                      : `Auto-switched to Detailed Flow Mode because active options (${use4ZoneRain ? "4-area rain / " : ""}3-layer plan / culverts / custom barrier) require 2D flow simulation.`}
                   </p>
                 )}
               </div>
@@ -969,18 +988,21 @@ export function ScenarioControlPanel({
                 </div>
               </div>
             </AccordionSection>
+            </div>
 
             {/* Accordion 2: Culvert Aperture & Field Calibration */}
+            <div data-tour-id="dss-infra-culvert">
             <AccordionSection
               title={t.culvertTitle}
+              forceOpenSignal={expandSeq("culvert_aperture")}
               badge={
                 infraState !== "S2"
                   ? "—"
                   : retrofitDesignId === "FIELD_VERIFIED"
-                    ? t.culvertFieldBadge
+                    ? (fieldCulvertSelected ? t.culvertFieldBadge : "6%")
                     : segAlphas && segAlphas.length === 4
-                      ? `α=${Math.round((segAlphas.reduce((a, b) => a + b, 0) / 4) * 100)}% (4đ)`
-                      : `α=${Math.round(culvertAlpha * 100)}%`
+                      ? `${Math.round((segAlphas.reduce((a, b) => a + b, 0) / 4) * 100)}% (4 ${uiLang === "vi" ? "đoạn" : "sec"})`
+                      : `${Math.round(culvertAlpha * 100)}%`
               }
             >
               {infraState === "S2" && lsgAvailable ? (
@@ -1014,8 +1036,8 @@ export function ScenarioControlPanel({
                   </div>
                   <button
                     type="button"
-                    aria-pressed={retrofitDesignId === "FIELD_VERIFIED"}
-                    disabled={!fieldCalibration?.ready_for_simulation}
+                    aria-pressed={fieldCulvertSelected}
+                    disabled={!fieldCulvertReady}
                     onClick={() =>
                       onChangeParams({
                         engineMode: "lsg_hybrid",
@@ -1024,7 +1046,7 @@ export function ScenarioControlPanel({
                       })
                     }
                     className={`mt-2 w-full rounded-md border px-2.5 py-1.5 text-left text-xs font-medium transition-colors disabled:opacity-50 ${
-                      retrofitDesignId === "FIELD_VERIFIED"
+                      fieldCulvertSelected
                         ? "border-sky-500/60 bg-sky-50 text-sky-900 dark:border-sky-400/50 dark:bg-sky-500/15 dark:text-sky-200"
                         : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100 dark:border-white/[0.08] dark:bg-[#0f1114] dark:text-[#a1a5b0]"
                     }`}
@@ -1032,16 +1054,19 @@ export function ScenarioControlPanel({
                     <div className="flex items-center justify-between gap-1">
                       <span>{t.fieldVerified}</span>
                       <span className="font-mono text-xs">
-                        {fieldCalibration && fieldCalibration.n_verified_surveys > 0
-                          ? `${t.fieldPoints(fieldCalibration.n_verified_surveys)}${
-                              fieldCalibration.mae_m !== null ? ` · MAE ${fieldCalibration.mae_m.toFixed(2)} m` : ""
-                            }`
-                          : t.fieldPending}
+                        {fieldCalibration && fieldCulvertReady
+                          ? t.fieldPoints(fieldCalibration.n_verified_culverts)
+                          : (uiLang === "vi" ? "Chưa có số đo cống" : "No verified culvert data")}
                       </span>
                     </div>
-                    {fieldCalibration && fieldCalibration.n_verified_surveys > 0 && (
+                    {fieldCalibration && fieldCulvertReady && (
                       <div className="mt-0.5 font-mono text-xs opacity-80">
-                        {t.fieldSegAlphas} [{fieldCalibration.seg_alphas.map((v) => `${(v * 100).toFixed(1)}%`).join(", ")}]
+                        {t.fieldSegAlphas} [{fieldCalibration.seg_alphas.map((value, index) =>
+                          `${(value * 100).toFixed(1)}%${fieldCalibration.segment_sample_counts[index] ? "" : "*"}`
+                        ).join(", ")}]
+                        {fieldCalibration.segment_sample_counts.some((count) => count === 0) && (
+                          <div>{uiLang === "vi" ? "* Mặc định tại đoạn thiếu số đo" : "* Default for unmeasured sections"}</div>
+                        )}
                       </div>
                     )}
                   </button>
@@ -1066,10 +1091,13 @@ export function ScenarioControlPanel({
                 </div>
               )}
             </AccordionSection>
+            </div>
 
             {/* Accordion 3: Custom New Construction Sandbox */}
+            <div data-tour-id="dss-infra-sandbox">
             <AccordionSection
               title={t.sandboxTitle}
+              forceOpenSignal={expandSeq("custom_barrier")}
               badge={customBarriers.length > 0 ? `${customBarriers.length}/5` : undefined}
             >
               <div className="flex items-center justify-between gap-1.5">
@@ -1180,7 +1208,7 @@ export function ScenarioControlPanel({
                       <div className="min-w-0">
                         <div className="truncate font-medium text-zinc-900 dark:text-[#ededef]">{b.name}</div>
                         <div className="font-mono text-xs text-zinc-500 dark:text-[#a1a5b0]">
-                          +{b.crest_rise_m.toFixed(1)}m · α={Math.round(b.culvert_alpha * 100)}%
+                          +{b.crest_rise_m.toFixed(1)} m · {uiLang === "vi" ? "cống" : "culvert"} {Math.round(b.culvert_alpha * 100)}%
                         </div>
                       </div>
                       <button
@@ -1204,21 +1232,22 @@ export function ScenarioControlPanel({
                   <div className="mt-1 grid grid-cols-2 gap-1 font-mono text-xs text-zinc-700 dark:text-zinc-300">
                     <span>{t.barrierCells(customBarrierSummary.coarse_grid_m ?? 300)} {customBarrierSummary.rasterized_600m_cells}</span>
                     <span>{t.barrierArea} {customBarrierSummary.affected_area_km2.toFixed(2)} km²</span>
-                    <span>P95 ΔH: +{customBarrierSummary.p95_delta_h_m.toFixed(2)} m</span>
+                    <span>{uiLang === "vi" ? "Dâng cao:" : "High rise:"} +{customBarrierSummary.p95_delta_h_m.toFixed(2)} m</span>
                     <span className="font-semibold text-rose-700 dark:text-rose-300">
-                      Max ΔH: +{customBarrierSummary.max_delta_h_m.toFixed(2)} m
+                      {uiLang === "vi" ? "Cao nhất:" : "Peak:"} +{customBarrierSummary.max_delta_h_m.toFixed(2)} m
                     </span>
                   </div>
                 </div>
               )}
             </AccordionSection>
+            </div>
           </>
         )}
 
         {activeGroup === "layers" && (
           <>
             {/* Always visible: AI Flood Overlays + 30m Hotspot */}
-            <div>
+            <div data-tour-id="dss-layers-overlays">
               <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-zinc-800 dark:text-[#ededef]">
                 <Layers className="h-3.5 w-3.5 text-zinc-500 dark:text-[#a5afbc]" />
                 <span>{t.aiOverlaysTitle}</span>
@@ -1342,8 +1371,10 @@ export function ScenarioControlPanel({
             </div>
 
             {/* Accordion: Sentinel-1 SAR Overlays */}
+            <div data-tour-id="dss-layers-sar">
             <AccordionSection
               title={t.sarTitle}
+              forceOpenSignal={expandSeq("sar_overlays")}
               badge={overlayMode.startsWith("sar_") ? t.sarActive : t.sarCount(sarOverlays.length)}
             >
               <div className="grid gap-1">
@@ -1364,6 +1395,7 @@ export function ScenarioControlPanel({
                 ))}
               </div>
             </AccordionSection>
+            </div>
           </>
         )}
       </div>
@@ -1382,13 +1414,19 @@ export function ScenarioControlPanel({
 function AccordionSection({
   title,
   badge,
+  forceOpenSignal = 0,
   children,
 }: {
   title: string;
   badge?: string;
+  forceOpenSignal?: number;
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (forceOpenSignal > 0) setOpen(true);
+  }, [forceOpenSignal]);
 
   return (
     <div className="disclosure">

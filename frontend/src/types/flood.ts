@@ -692,6 +692,29 @@ export interface Paper2PredictabilityRegime {
 
 type BcrQuantiles = [number, number, number];
 
+export interface Paper2ZoneEquity {
+  Zone_W_BuiltUp?: number;
+  Zone_M_BuiltUp?: number;
+  Zone_E_BuiltUp?: number;
+  hoa_thinh_total?: number;
+  crop_total?: number;
+  all_built_plus_crop?: number;
+}
+
+export interface Paper2FiroZoneMetrics {
+  dose_change_pct?: number;
+  dh_mean_cm?: number;
+  new_wet_pct?: number;
+  zone_mean_pass?: boolean;
+  no_local_increase?: boolean;
+}
+
+export interface Paper2RiskTransferRow {
+  zone_mean_pass?: boolean;
+  no_local_increase?: boolean;
+  ddose_by_zone_mh?: Record<string, number>;
+}
+
 export interface Paper2DefensePortfolioItem {
   design_id: string;
   label: string;
@@ -705,6 +728,9 @@ export interface Paper2DefensePortfolioItem {
   operational_envelope: boolean;
   E_dose_red_pct: number;
   CAPEX_MUSD_central?: number;
+  NPV30_gated_MUSD_p50?: number | null;
+  Delta_EAD_gated_MUSD_yr?: number | null;
+  Zone_Equity_Storm_H_MUSD?: Paper2ZoneEquity | null;
   BCR_gated_p10_p50_p90?: BcrQuantiles | null;
   forecast_BCR_common_D08_rule?: Partial<Record<`sigma_${10 | 20 | 30}pct`, {
     Q_trigger_m3s: number;
@@ -728,6 +754,9 @@ export interface Paper2DefensePortfolioSummary {
     selected_b0_cal?: string;
     candidates?: Partial<Record<"C0_uncal" | "C4_d35_n025", ChannelCalibrationCandidate>>;
   };
+  stage1_ladder?: {
+    risk_transfer_audit?: Record<string, Paper2RiskTransferRow>;
+  } | null;
   empirical_storage_2020_2025: Record<string, unknown>;
   l1_storm_h_tiers: Record<string, Record<string, number>>;
   l3_summary: Record<string, unknown>;
@@ -736,12 +765,12 @@ export interface Paper2DefensePortfolioSummary {
   knee_point: { design_id: string; chord_distance_norm: number } | null;
   firo_uncertainty: {
     lead_time_summary: Record<string, Record<string, Partial<Record<
-      `lead_${0 | 18 | 30 | 42}h`, Record<string, unknown>
+      `lead_${0 | 18 | 30 | 42}h`, Record<string, Paper2FiroZoneMetrics>
     >>>>;
     trigger_curve: Record<string, unknown>;
   };
   cba_assumptions: Record<string, unknown>;
-  baseline_storm_h_damage_musd: Record<string, number> | null;
+  baseline_storm_h_damage_musd: { All_BuiltUp?: number; Total_Crop?: number } | null;
 }
 
 export interface Paper2PredictabilitySummary {
@@ -764,19 +793,15 @@ export interface Paper2PredictabilitySummary {
   };
 }
 
-export interface ForecastEnvelopeRequest {
+export interface ForecastEnvelopeRequest extends Omit<PredictFloodRequest, "discharge_rate" | "cross_section_lat" | "engine_mode" | "compare_baseline"> {
   sbh_release_m3s: number;
   sh_release_m3s: number;
   sbh_inflow_m3s?: number | null;
   sh_inflow_m3s?: number | null;
   inflow_trend_m3s_per_h?: number;
-  rainfall_24h: number;
-  downstream_rain_4zones_mm?: number[] | null;
-  tide_level: number;
-  infra_state: InfraState;
-  culvert_alpha: number;
+  engine_mode?: EngineMode;
+  compare_baseline?: BaselineState;
   scada_lag_h: number;
-  custom_barriers?: CustomBarrierSpec[];
 }
 
 export interface ForecastHorizonPoint {

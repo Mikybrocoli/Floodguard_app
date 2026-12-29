@@ -397,6 +397,109 @@ class SecurityRegressions(unittest.TestCase):
         self.assertEqual(len(res["downstream_rain_4zones_last24h_mm"]), 4)
         self.assertEqual(res["glofas_tuy_hoa_m3s"], round(120.62 * 1.12, 1))
 
+    def test_surrogate_state_coalescing_deduplicates_inflight_and_propagates_errors(self):
+        from collections import OrderedDict
+        from app.models.surrogate_engine import EngineeringParams
+
+        def _make_engine(predict_fn):
+            eng = SurrogateEngine.__new__(SurrogateEngine)
+            eng._cache_lock = threading.Lock()
+            eng._state_cache = OrderedDict()
+            eng._inflight_states = {}
+            eng.c4_lsg_available = False
+            eng.c4_fast_available = False
+            eng.lsg_v3_available = False
+            eng.coarse_mesh = None
+            eng.lsg_depth_model = None
+            eng.lsg_dur_model = None
+            eng.depth_schema = "pure"
+            eng.dur_schema = "pure"
+            eng.low_flow_power = 1.0
+            eng.static_feats = np.zeros((4, 8), dtype=np.float32)
+            eng.static_feats_v3 = None
+            eng.depth_model = SimpleNamespace(predict=predict_fn)
+            eng.dur_model = SimpleNamespace(predict=lambda x: np.full(x.shape[0], 2.0, dtype=np.float32))
+            return eng
+
+        # Case 1: deduplicate concurrent identical requests
+        entered = threading.Event()
+        release = threading.Event()
+        call_count = 0
+        count_lock = threading.Lock()
+
+        def _slow_predict(x):
+            nonlocal call_count
+            with count_lock:
+                call_count += 1
+            entered.set()
+            release.wait(timeout=2.0)
+            return np.full(x.shape[0], 1.25, dtype=np.float32)
+
+        eng = _make_engine(_slow_predict)
+        params = EngineeringParams()
+        results = []
+        errors = []
+
+        def _worker(q_val):
+            try:
+                results.append(eng._predict_single_state(q_val, 330.0, 1.6, "S2", "fast_lgbm", params, None, None, None))
+            except BaseException as exc:
+                errors.append(exc)
+
+        t1 = threading.Thread(target=_worker, args=(12800.0,))
+        t2 = threading.Thread(target=_worker, args=(12800.0,))
+        t1.start()
+        self.assertTrue(entered.wait(timeout=2.0))
+        t2.start()
+        threading.Event().wait(0.05)
+        self.assertTrue(t2.is_alive())
+        release.set()
+        t1.join(timeout=2.0)
+        t2.join(timeout=2.0)
+
+        self.assertEqual(errors, [])
+        self.assertEqual(call_count, 1)
+        self.assertEqual(len(results), 2)
+        self.assertIs(results[0], results[1])
+        self.assertEqual(eng._inflight_states, {})
+
+        # Case 2: propagate owner failure to waiters and clear inflight entry
+        entered2 = threading.Event()
+        release2 = threading.Event()
+        err_calls = 0
+
+        def _failing_predict(_x):
+            nonlocal err_calls
+            with count_lock:
+                err_calls += 1
+            entered2.set()
+            release2.wait(timeout=2.0)
+            raise RuntimeError("synthetic solver failure")
+
+        eng_err = _make_engine(_failing_predict)
+        err_results = []
+
+        def _worker_err():
+            try:
+                eng_err._predict_single_state(12800.0, 330.0, 1.6, "S2", "fast_lgbm", params, None, None, None)
+            except BaseException as exc:
+                err_results.append(exc)
+
+        te1 = threading.Thread(target=_worker_err)
+        te2 = threading.Thread(target=_worker_err)
+        te1.start()
+        self.assertTrue(entered2.wait(timeout=2.0))
+        te2.start()
+        threading.Event().wait(0.05)
+        release2.set()
+        te1.join(timeout=2.0)
+        te2.join(timeout=2.0)
+
+        self.assertEqual(err_calls, 1)
+        self.assertEqual(len(err_results), 2)
+        self.assertTrue(all(isinstance(e, RuntimeError) and "synthetic solver failure" in str(e) for e in err_results))
+        self.assertEqual(eng_err._inflight_states, {})
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

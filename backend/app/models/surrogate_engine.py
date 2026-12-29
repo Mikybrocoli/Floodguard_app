@@ -462,6 +462,7 @@ class SurrogateEngine:
 
         self._cache_lock = threading.Lock()
         self._state_cache: OrderedDict[tuple, Tuple[np.ndarray, np.ndarray, float, Dict[str, Any]]] = OrderedDict()
+        self._inflight_states: Dict[tuple, Tuple[threading.Event, List[Any]]] = {}
 
         # Warm up LightGBM thread pool once at startup (per-model feature schema)
         _wd = (
@@ -542,14 +543,15 @@ class SurrogateEngine:
                 ql1a_alpha = portfolio["ql1a_alpha"]
                 l3_floodway = portfolio["l3_floodway"]
                 envelope_ok = portfolio["operational_envelope"]
+            elif retrofit_design_id == "FIELD_VERIFIED":
+                cal = ops_db.compute_field_calibration_profile()
+                eff_alpha = 0.06
+                if cal["ready_for_simulation"]:
+                    resolved_seg = tuple(float(x) for x in cal["seg_alphas"])
+                    resolved_design = "FIELD_VERIFIED"
             elif seg_alphas is not None and len(seg_alphas) == 4:
                 resolved_seg = tuple(round(float(x), 4) for x in seg_alphas)
                 resolved_design = retrofit_design_id or "CUSTOM"
-            elif retrofit_design_id == "FIELD_VERIFIED":
-                cal = ops_db.compute_field_calibration_profile()
-                if cal["n_verified_surveys"] > 0:
-                    resolved_seg = tuple(float(x) for x in cal["seg_alphas"])
-                    resolved_design = "FIELD_VERIFIED"
             elif retrofit_design_id and retrofit_design_id in self.retrofit_designs:
                 resolved_seg = tuple(self.retrofit_designs[retrofit_design_id])
                 resolved_design = retrofit_design_id
@@ -617,184 +619,212 @@ class SurrogateEngine:
             if cached is not None:
                 self._state_cache.move_to_end(state_key)
                 return cached
+            inflight_map = getattr(self, "_inflight_states", None)
+            if inflight_map is None:
+                self._inflight_states = {}
+                inflight_map = self._inflight_states
+            inflight = inflight_map.get(state_key)
+            if inflight is not None:
+                ev, holder = inflight
+                is_owner = False
+            else:
+                ev = threading.Event()
+                holder = [None, None]
+                inflight_map[state_key] = (ev, holder)
+                is_owner = True
 
-        state_id = STATE_TO_ID[state]
-        t0 = time.perf_counter()
-        diag: Dict[str, Any] = {}
-        use_c4_lsg = params.channel_profile_eff == "c4_d35_n025" and self.c4_lsg_available
-        use_c4_fast = params.channel_profile_eff == "c4_d35_n025" and self.c4_fast_available
-        if mode_used == "lsg_hybrid" and (use_c4_lsg or self.lsg_v3_available):
-            mesh = self.coarse_300m_c4_mesh if use_c4_lsg else self.coarse_300m_mesh
-            static = self.static_feats_v3_c4 if use_c4_lsg else self.static_feats_v3
-            gap = self.elev_gap_c4_2d if use_c4_lsg else self.elev_gap_2d
-            lsg_model = self.lsg_v3_c4_depth_model if use_c4_lsg else self.lsg_v3_depth_model
-            hc_300, dur_300, _ = run_2d_inertial_solver(
-                mesh,
-                q,
-                r_eff,
-                tide,
-                infra_state=state,
-                sim_hours=12.0,
-                culvert_alpha=norm_alpha,
-                seg_alphas=norm_seg,
-                rail_alpha=norm_rail,
-                ql1a_alpha=norm_ql1a,
-                l3_floodway=norm_l3,
-                l1_tier=params.l1_tier,
-                dt_max=18.0,
-                downstream_rain_4zones_mm=norm_rain4,
-                custom_barriers=custom_barriers,
-                runoff_coeff=0.72,
-                dynamic_tide=True,
-                rain_rate_per_24h=True,
-                diagnostics=diag if norm_l3 else None,
-            )
-            wse_mat, hc_bilin_v = _compute_wse_features_v3(hc_300, gap, self.active_fp)
-            l3_needs_bgeom = (
-                norm_l3
-                and int(diag.get("l3_overtopped_faces") or 0) > 0
-                and self.l3_ct01_mask_150 is not None
-                and bool(self.l3_ct01_mask_150.any())
-            )
-            if (custom_barriers or l3_needs_bgeom) and state in self.emb_2d_by_state and state in self.west_bar_2d_by_state:
-                emb_dyn = self.emb_2d_by_state[state].copy()
-                if l3_needs_bgeom and self.l3_ct01_mask_150 is not None:
-                    emb_dyn[self.l3_ct01_mask_150] = np.minimum(emb_dyn[self.l3_ct01_mask_150], 0.8)
-                if custom_barriers:
-                    fine_meta = {
-                        "dem_bare": self.dem_bare,
-                        "dx": self.dx,
-                        "mesh_xmin": self.mesh_xmin,
-                        "mesh_ymax": self.mesh_ymax,
-                        "ocean_mask": self.dem_bare <= 0.0,
-                    }
-                    c_mask150, c_rise150, _, _ = rasterize_custom_barriers(fine_meta, custom_barriers)
-                    emb_dyn = np.maximum(emb_dyn, np.where(c_mask150, c_rise150, 0.0)).astype(np.float32)
-                dist_emb = (
-                    np.minimum(ndimage.distance_transform_edt(emb_dyn <= 0) * self.dx, 5000.0).astype(np.float32)
-                    if np.any(emb_dyn > 0)
-                    else np.full_like(emb_dyn, 5000.0, dtype=np.float32)
+        if not is_owner:
+            ev.wait()
+            if holder[1] is not None:
+                raise holder[1]
+            return holder[0]
+
+        try:
+            state_id = STATE_TO_ID[state]
+            t0 = time.perf_counter()
+            diag: Dict[str, Any] = {}
+            use_c4_lsg = params.channel_profile_eff == "c4_d35_n025" and self.c4_lsg_available
+            use_c4_fast = params.channel_profile_eff == "c4_d35_n025" and self.c4_fast_available
+            if mode_used == "lsg_hybrid" and (use_c4_lsg or self.lsg_v3_available):
+                mesh = self.coarse_300m_c4_mesh if use_c4_lsg else self.coarse_300m_mesh
+                static = self.static_feats_v3_c4 if use_c4_lsg else self.static_feats_v3
+                gap = self.elev_gap_c4_2d if use_c4_lsg else self.elev_gap_2d
+                lsg_model = self.lsg_v3_c4_depth_model if use_c4_lsg else self.lsg_v3_depth_model
+                hc_300, dur_300, _ = run_2d_inertial_solver(
+                    mesh,
+                    q,
+                    r_eff,
+                    tide,
+                    infra_state=state,
+                    sim_hours=12.0,
+                    culvert_alpha=norm_alpha,
+                    seg_alphas=norm_seg,
+                    rail_alpha=norm_rail,
+                    ql1a_alpha=norm_ql1a,
+                    l3_floodway=norm_l3,
+                    l1_tier=params.l1_tier,
+                    dt_max=18.0,
+                    downstream_rain_4zones_mm=norm_rain4,
+                    custom_barriers=custom_barriers,
+                    runoff_coeff=0.72,
+                    dynamic_tide=True,
+                    rain_rate_per_24h=True,
+                    diagnostics=diag if norm_l3 else None,
                 )
-                emb_m3 = ndimage.uniform_filter(emb_dyn, 3, mode="constant").astype(np.float32)
-                emb_m9 = ndimage.uniform_filter(emb_dyn, 9, mode="constant").astype(np.float32)
-                b_geom = np.column_stack([
-                    emb_dyn[self.active_fp],
-                    dist_emb[self.active_fp],
-                    emb_m3[self.active_fp],
-                    emb_m9[self.active_fp],
-                    self.west_bar_2d_by_state[state][self.active_fp],
-                ]).astype(np.float32)
-            else:
-                b_geom = self.barrier_geom_by_state[state]
+                wse_mat, hc_bilin_v = _compute_wse_features_v3(hc_300, gap, self.active_fp)
+                l3_needs_bgeom = (
+                    norm_l3
+                    and int(diag.get("l3_overtopped_faces") or 0) > 0
+                    and self.l3_ct01_mask_150 is not None
+                    and bool(self.l3_ct01_mask_150.any())
+                )
+                if (custom_barriers or l3_needs_bgeom) and state in self.emb_2d_by_state and state in self.west_bar_2d_by_state:
+                    emb_dyn = self.emb_2d_by_state[state].copy()
+                    if l3_needs_bgeom and self.l3_ct01_mask_150 is not None:
+                        emb_dyn[self.l3_ct01_mask_150] = np.minimum(emb_dyn[self.l3_ct01_mask_150], 0.8)
+                    if custom_barriers:
+                        fine_meta = {
+                            "dem_bare": self.dem_bare,
+                            "dx": self.dx,
+                            "mesh_xmin": self.mesh_xmin,
+                            "mesh_ymax": self.mesh_ymax,
+                            "ocean_mask": self.dem_bare <= 0.0,
+                        }
+                        c_mask150, c_rise150, _, _ = rasterize_custom_barriers(fine_meta, custom_barriers)
+                        emb_dyn = np.maximum(emb_dyn, np.where(c_mask150, c_rise150, 0.0)).astype(np.float32)
+                    dist_emb = (
+                        np.minimum(ndimage.distance_transform_edt(emb_dyn <= 0) * self.dx, 5000.0).astype(np.float32)
+                        if np.any(emb_dyn > 0)
+                        else np.full_like(emb_dyn, 5000.0, dtype=np.float32)
+                    )
+                    emb_m3 = ndimage.uniform_filter(emb_dyn, 3, mode="constant").astype(np.float32)
+                    emb_m9 = ndimage.uniform_filter(emb_dyn, 9, mode="constant").astype(np.float32)
+                    b_geom = np.column_stack([
+                        emb_dyn[self.active_fp],
+                        dist_emb[self.active_fp],
+                        emb_m3[self.active_fp],
+                        emb_m9[self.active_fp],
+                        self.west_bar_2d_by_state[state][self.active_fp],
+                    ]).astype(np.float32)
+                else:
+                    b_geom = self.barrier_geom_by_state[state]
 
-            if use_c4_lsg:
-                lifted_depth = hc_300.repeat(2, axis=0).repeat(2, axis=1) + gap
-            else:
-                z_300 = mesh["dem_S0"].astype(np.float32)
-                lifted_depth = (z_300 + hc_300).repeat(2, axis=0).repeat(2, axis=1) - self.dem_S0
-            wet300_lift = (hc_300 > 0.02).repeat(2, axis=0).repeat(2, axis=1)
-            h_hydro_v = np.where(wet300_lift, np.maximum(0.0, lifted_depth), 0.0).astype(np.float32)[self.active_fp]
-            r_peak_eff = max(norm_rain4) if norm_rain4 is not None else r_eff
+                if use_c4_lsg:
+                    lifted_depth = hc_300.repeat(2, axis=0).repeat(2, axis=1) + gap
+                else:
+                    z_300 = mesh["dem_S0"].astype(np.float32)
+                    lifted_depth = (z_300 + hc_300).repeat(2, axis=0).repeat(2, axis=1) - self.dem_S0
+                wet300_lift = (hc_300 > 0.02).repeat(2, axis=0).repeat(2, axis=1)
+                h_hydro_v = np.where(wet300_lift, np.maximum(0.0, lifted_depth), 0.0).astype(np.float32)[self.active_fp]
+                r_peak_eff = max(norm_rain4) if norm_rain4 is not None else r_eff
 
-            if is_dry_forcing:
-                h_v = h_hydro_v
-            elif q < 1000.0 and r_peak_eff < 50.0:
-                w = float(np.clip(max((q - 800.0) / 200.0, (r_peak_eff - 30.0) / 20.0), 0.0, 1.0))
-                if w <= 0.0:
+                if is_dry_forcing:
                     h_v = h_hydro_v
+                elif q < 1000.0 and r_peak_eff < 50.0:
+                    w = float(np.clip(max((q - 800.0) / 200.0, (r_peak_eff - 30.0) / 20.0), 0.0, 1.0))
+                    if w <= 0.0:
+                        h_v = h_hydro_v
+                    else:
+                        dyn = np.broadcast_to(np.array([r_eff, tide, 0.72], dtype=np.float32), (static.shape[0], 3))
+                        X_v3 = np.hstack([dyn, static, b_geom, wse_mat])
+                        h_lsg = np.clip(hc_bilin_v + lsg_model.predict(X_v3), 0.0, None).astype(np.float32)
+                        h_v = ((1.0 - w) * h_hydro_v + w * h_lsg).astype(np.float32)
                 else:
                     dyn = np.broadcast_to(np.array([r_eff, tide, 0.72], dtype=np.float32), (static.shape[0], 3))
                     X_v3 = np.hstack([dyn, static, b_geom, wse_mat])
-                    h_lsg = np.clip(hc_bilin_v + lsg_model.predict(X_v3), 0.0, None).astype(np.float32)
-                    h_v = ((1.0 - w) * h_hydro_v + w * h_lsg).astype(np.float32)
-            else:
-                dyn = np.broadcast_to(np.array([r_eff, tide, 0.72], dtype=np.float32), (static.shape[0], 3))
-                X_v3 = np.hstack([dyn, static, b_geom, wse_mat])
-                h_v = np.clip(hc_bilin_v + lsg_model.predict(X_v3), 0.0, None).astype(np.float32)
-            dur_up = ndimage.zoom(dur_300, (2, 2), order=1).astype(np.float32)[self.active_fp]
-            d_v = np.where(h_v < 0.05, 0.0, np.clip(dur_up, 0.0, 12.0)).astype(np.float32)
-            inf_ms = (time.perf_counter() - t0) * 1000.0
-        elif (
-            mode_used == "lsg_hybrid"
-            and self.coarse_mesh is not None
-            and self.lsg_depth_model is not None
-            and self.lsg_dur_model is not None
-        ):
-            Hc, Wc = self.coarse_mesh["dem_bare"].shape
-            zf = (self.H / Hc, self.W / Wc)
-            hc, _, _ = run_2d_inertial_solver(
-                self.coarse_mesh,
-                q,
-                r_eff,
-                tide,
-                infra_state=state,
-                sim_hours=8.0,
-                culvert_alpha=norm_alpha,
-                seg_alphas=norm_seg,
-                rail_alpha=norm_rail,
-                ql1a_alpha=norm_ql1a,
-                l3_floodway=norm_l3,
-                l1_tier=params.l1_tier,
-                dt_max=24.0,
-                downstream_rain_4zones_mm=norm_rain4,
-                custom_barriers=custom_barriers,
-                diagnostics=diag if norm_l3 else None,
-            )
-            hc_up = ndimage.zoom(hc, zf, order=1).astype(np.float32)[self.active_fp]
-            X_lsg = _build_lsg_features(self.static_feats, q, r_eff, tide, state_id, hc_up)
-            # Paper 2 post-lock finding: avoid clamping dry 600 m parents (LSG_raw recovers overbank storage)
-            if is_dry_forcing:
-                h_v = np.clip(hc_up, 0.0, None).astype(np.float32)
-            else:
-                h_v = np.clip(hc_up + self.lsg_depth_model.predict(X_lsg), 0.0, None).astype(np.float32)
-            d_v = np.where(
-                h_v < 0.05, 0.0, np.clip(self.lsg_dur_model.predict(X_lsg), 0.0, 12.0)
-            ).astype(np.float32)
-            inf_ms = (time.perf_counter() - t0) * 1000.0
-        else:
-            if is_dry_forcing:
-                h_v = np.zeros(self.static_feats.shape[0], dtype=np.float32)
-                d_v = np.zeros(self.static_feats.shape[0], dtype=np.float32)
+                    h_v = np.clip(hc_bilin_v + lsg_model.predict(X_v3), 0.0, None).astype(np.float32)
+                dur_up = ndimage.zoom(dur_300, (2, 2), order=1).astype(np.float32)[self.active_fp]
+                d_v = np.where(h_v < 0.05, 0.0, np.clip(dur_up, 0.0, 12.0)).astype(np.float32)
+                inf_ms = (time.perf_counter() - t0) * 1000.0
+            elif (
+                mode_used == "lsg_hybrid"
+                and self.coarse_mesh is not None
+                and self.lsg_depth_model is not None
+                and self.lsg_dur_model is not None
+            ):
+                Hc, Wc = self.coarse_mesh["dem_bare"].shape
+                zf = (self.H / Hc, self.W / Wc)
+                hc, _, _ = run_2d_inertial_solver(
+                    self.coarse_mesh,
+                    q,
+                    r_eff,
+                    tide,
+                    infra_state=state,
+                    sim_hours=8.0,
+                    culvert_alpha=norm_alpha,
+                    seg_alphas=norm_seg,
+                    rail_alpha=norm_rail,
+                    ql1a_alpha=norm_ql1a,
+                    l3_floodway=norm_l3,
+                    l1_tier=params.l1_tier,
+                    dt_max=24.0,
+                    downstream_rain_4zones_mm=norm_rain4,
+                    custom_barriers=custom_barriers,
+                    diagnostics=diag if norm_l3 else None,
+                )
+                hc_up = ndimage.zoom(hc, zf, order=1).astype(np.float32)[self.active_fp]
+                X_lsg = _build_lsg_features(self.static_feats, q, r_eff, tide, state_id, hc_up)
+                # Paper 2 post-lock finding: avoid clamping dry 600 m parents (LSG_raw recovers overbank storage)
+                if is_dry_forcing:
+                    h_v = np.clip(hc_up, 0.0, None).astype(np.float32)
+                else:
+                    h_v = np.clip(hc_up + self.lsg_depth_model.predict(X_lsg), 0.0, None).astype(np.float32)
+                d_v = np.where(
+                    h_v < 0.05, 0.0, np.clip(self.lsg_dur_model.predict(X_lsg), 0.0, 12.0)
+                ).astype(np.float32)
                 inf_ms = (time.perf_counter() - t0) * 1000.0
             else:
-                depth_model = self.depth_c4_model if use_c4_fast else self.depth_model
-                dur_model = self.dur_c4_model if use_c4_fast else self.dur_model
-                depth_schema = "pure_geom_12h" if use_c4_fast else self.depth_schema
-                dur_schema = "pure_geom_12h" if use_c4_fast else self.dur_schema
-                low_pow = self.low_flow_power_c4 if use_c4_fast else self.low_flow_power
-                static = self.static_feats_v3_c4 if use_c4_fast else self.static_feats_v3
-                X_d = (
-                    self._build_pure_geom_12h_features(q, r, tide, state, static_feats=static)
-                    if depth_schema == "pure_geom_12h"
-                    else _build_pure_features(self.static_feats, q, r, tide, state_id)
-                )
-                X_t = (
-                    X_d
-                    if dur_schema == depth_schema
-                    else (
+                if is_dry_forcing:
+                    h_v = np.zeros(self.static_feats.shape[0], dtype=np.float32)
+                    d_v = np.zeros(self.static_feats.shape[0], dtype=np.float32)
+                    inf_ms = (time.perf_counter() - t0) * 1000.0
+                else:
+                    depth_model = self.depth_c4_model if use_c4_fast else self.depth_model
+                    dur_model = self.dur_c4_model if use_c4_fast else self.dur_model
+                    depth_schema = "pure_geom_12h" if use_c4_fast else self.depth_schema
+                    dur_schema = "pure_geom_12h" if use_c4_fast else self.dur_schema
+                    low_pow = self.low_flow_power_c4 if use_c4_fast else self.low_flow_power
+                    static = self.static_feats_v3_c4 if use_c4_fast else self.static_feats_v3
+                    X_d = (
                         self._build_pure_geom_12h_features(q, r, tide, state, static_feats=static)
-                        if dur_schema == "pure_geom_12h"
+                        if depth_schema == "pure_geom_12h"
                         else _build_pure_features(self.static_feats, q, r, tide, state_id)
                     )
-                )
-                if q < 1000.0 and r < 50.0:
-                    scale = float(np.clip(max(q / 1000.0, r / 50.0), 0.0, 1.0) ** low_pow)
-                    h_v = (np.clip(depth_model.predict(X_d), 0.0, None) * scale).astype(np.float32)
-                    inf_ms = (time.perf_counter() - t0) * 1000.0
-                    d_raw = np.clip(dur_model.predict(X_t), 0.0, 12.0) * scale
-                    d_v = np.where(h_v < 0.05, 0.0, d_raw).astype(np.float32)
-                else:
-                    h_v = np.clip(depth_model.predict(X_d), 0.0, None).astype(np.float32)
-                    inf_ms = (time.perf_counter() - t0) * 1000.0
-                    d_v = np.clip(dur_model.predict(X_t), 0.0, 12.0).astype(np.float32)
+                    X_t = (
+                        X_d
+                        if dur_schema == depth_schema
+                        else (
+                            self._build_pure_geom_12h_features(q, r, tide, state, static_feats=static)
+                            if dur_schema == "pure_geom_12h"
+                            else _build_pure_features(self.static_feats, q, r, tide, state_id)
+                        )
+                    )
+                    if q < 1000.0 and r < 50.0:
+                        scale = float(np.clip(max(q / 1000.0, r / 50.0), 0.0, 1.0) ** low_pow)
+                        h_v = (np.clip(depth_model.predict(X_d), 0.0, None) * scale).astype(np.float32)
+                        inf_ms = (time.perf_counter() - t0) * 1000.0
+                        d_raw = np.clip(dur_model.predict(X_t), 0.0, 12.0) * scale
+                        d_v = np.where(h_v < 0.05, 0.0, d_raw).astype(np.float32)
+                    else:
+                        h_v = np.clip(depth_model.predict(X_d), 0.0, None).astype(np.float32)
+                        inf_ms = (time.perf_counter() - t0) * 1000.0
+                        d_v = np.clip(dur_model.predict(X_t), 0.0, 12.0).astype(np.float32)
 
-        entry = (h_v, d_v, inf_ms, diag)
-        with self._cache_lock:
-            self._state_cache[state_key] = entry
-            self._state_cache.move_to_end(state_key)
-            if len(self._state_cache) > MAX_STATE_CACHE_ENTRIES:
-                self._state_cache.popitem(last=False)
-        return entry
+            entry = (h_v, d_v, inf_ms, diag)
+            with self._cache_lock:
+                self._state_cache[state_key] = entry
+                self._state_cache.move_to_end(state_key)
+                if len(self._state_cache) > MAX_STATE_CACHE_ENTRIES:
+                    self._state_cache.popitem(last=False)
+            holder[0] = entry
+            return entry
+        except BaseException as exc:
+            holder[1] = exc
+            raise
+        finally:
+            with self._cache_lock:
+                inflight_map.pop(state_key, None)
+            ev.set()
 
     def predict_grids(
         self,
@@ -872,7 +902,11 @@ class SurrogateEngine:
         if c4_requested and not c4_supported:
             params = replace(params, channel_profile_eff="paper1_base")
         if needs_physics and not physics_available:
-            params = replace(params, l1_tier=None, rail_alpha=0.06, ql1a_alpha=0.06, l3_floodway=False)
+            params = replace(
+                params, culvert_alpha=0.06, seg_alphas=None,
+                design_id="P-01" if params.design_id == "P-01" else None,
+                l1_tier=None, rail_alpha=0.06, ql1a_alpha=0.06, l3_floodway=False,
+            )
         elif params.rail_alpha != 0.06 or params.ql1a_alpha != 0.06 or params.l3_floodway:
             # Older meshes cannot distinguish rail and QL.1A from the locked QL.25/29 faces.
             mesh = self.coarse_300m_mesh if self.lsg_v3_available else self.coarse_mesh

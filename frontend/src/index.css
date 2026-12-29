@@ -882,3 +882,518 @@ dialog.dialog-backdrop::backdrop { background: transparent; }
     color: #0f172a !important;
   }
 }
+
+/* Integrated Interactive Tutorial Spotlight & Chatbot */
+.tutorial-spotlight-strip {
+  position: fixed;
+  z-index: 60;
+  background: rgb(8 14 24 / 52%);
+  pointer-events: auto;
+  transition: top 160ms ease, left 160ms ease, width 160ms ease, height 160ms ease;
+}
+.tutorial-spotlight-ring {
+  position: fixed;
+  z-index: 61;
+  border-radius: 10px;
+  border: 2px solid rgb(56 189 248);
+  box-shadow: 0 0 0 2px rgb(14 165 233 / 28%), 0 0 22px rgb(56 189 248 / 45%);
+  pointer-events: none;
+  transition: top 160ms ease, left 160ms ease, width 160ms ease, height 160ms ease;
+  animation: tutorial-ring-pulse 2s ease-in-out infinite;
+}
+@keyframes tutorial-ring-pulse {
+  0%, 100% { box-shadow: 0 0 0 2px rgb(14 165 233 / 28%), 0 0 16px rgb(56 189 248 / 38%); }
+  50% { box-shadow: 0 0 0 5px rgb(14 165 233 / 18%), 0 0 26px rgb(56 189 248 / 58%); }
+}
+.tutorial-chatbot {
+  width: min(360px, calc(100vw - 24px));
+  max-height: min(460px, calc(100dvh - 140px));
+}
+@media (max-width: 639px) {
+  .tutorial-chatbot {
+    width: auto;
+    max-height: 44dvh;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tutorial-spotlight-strip,
+  .tutorial-spotlight-ring {
+    transition: none;
+    animation: none;
+  }
+}
+
+/* Phao BaHa Chatbot Theme & Workplace-Calm Animations */
+:root,
+[data-theme="dark"] {
+  --phao-ink: #e7f2ef;
+  --phao-deep: #0d2f38;
+  --phao-deep-hover: #164855;
+  --phao-aqua: #90e7d0;
+  --phao-line: rgba(144, 231, 208, 0.14);
+  --phao-border: rgba(144, 231, 208, 0.24);
+  --phao-paper: #131b1f;
+  --phao-quiet: #9bb5b2;
+  --phao-seal-bg: #1b3f3e;
+  --phao-suggest-bg: #19252a;
+  --phao-suggest-border: rgba(144, 231, 208, 0.16);
+  --phao-suggest-hover: #213238;
+  --phao-bot-bg: #1b282d;
+  --phao-user-bg: #185661;
+  --phao-foot-bg: #0f171b;
+  --phao-input-bg: #162227;
+  --phao-input-border: rgba(144, 231, 208, 0.22);
+  --phao-input-focus: #5db8a6;
+  --phao-launcher-bg: #16363d;
+  --phao-launcher-hover: #1e4850;
+  --phao-launcher-border: #4a857e;
+  --phao-shadow: 0 18px 48px rgb(0 0 0 / 50%), 0 3px 10px rgb(0 0 0 / 28%);
+}
+
+[data-theme="light"] {
+  --phao-ink: #183f47;
+  --phao-deep: #103d47;
+  --phao-deep-hover: #1a5460;
+  --phao-aqua: #90e7d0;
+  --phao-line: #dae6e2;
+  --phao-border: #a6bdb2;
+  --phao-paper: #fcfefa;
+  --phao-quiet: #506b6d;
+  --phao-seal-bg: #d7efdc;
+  --phao-suggest-bg: #f2f7ef;
+  --phao-suggest-border: #d6e3d7;
+  --phao-suggest-hover: #e4f2e6;
+  --phao-bot-bg: #eaf1e9;
+  --phao-user-bg: #185661;
+  --phao-foot-bg: #f8fbf6;
+  --phao-input-bg: #ffffff;
+  --phao-input-border: #b8cec6;
+  --phao-input-focus: #438779;
+  --phao-launcher-bg: #e2f2df;
+  --phao-launcher-hover: #d1ecd8;
+  --phao-launcher-border: #416c66;
+  --phao-shadow: 0 18px 48px rgb(23 62 67 / 22%), 0 3px 9px rgb(22 60 65 / 9%);
+}
+
+.phao-panel {
+  position: fixed;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  width: min(382px, calc(100vw - 24px));
+  max-height: min(512px, calc(100dvh - 148px));
+  overflow: hidden;
+  border-radius: 23px;
+  border: 1px solid var(--phao-border);
+  background: var(--phao-paper);
+  color: var(--phao-ink);
+  box-shadow: var(--phao-shadow);
+  transition:
+    transform 260ms cubic-bezier(0.22, 0.78, 0.26, 1),
+    opacity 210ms ease,
+    top 220ms var(--ease-unslop),
+    right 220ms var(--ease-unslop),
+    bottom 220ms var(--ease-unslop),
+    left 220ms var(--ease-unslop);
+}
+.phao-panel.is-open {
+  transform: translateY(0) scale(1);
+  opacity: 1;
+}
+.phao-panel.is-closed {
+  transform: translateY(14px) scale(0.94);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.phao-top {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 16px 13px;
+  background: var(--phao-deep);
+  color: #ffffff;
+}
+.phao-seal {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  flex-shrink: 0;
+  border-radius: 13px;
+  background: var(--phao-seal-bg);
+}
+.phao-seal.is-thinking::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 11%;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  transform: translate(-50%, -50%);
+  background: #ffbe61;
+  box-shadow: 0 0 6px 2px rgb(255 187 103 / 80%);
+  animation: phao-lamp 650ms ease-in-out infinite alternate;
+}
+.phao-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: #ccede2;
+}
+.phao-status::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: #9de5c5;
+  flex-shrink: 0;
+}
+.phao-collapse {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  color: #d0e7dc;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.phao-collapse:hover {
+  background: rgb(255 255 255 / 14%);
+  color: #ffffff;
+}
+.phao-progress-track {
+  position: absolute;
+  inset: auto 0 0;
+  height: 2.5px;
+  background: rgb(144 231 208 / 18%);
+}
+.phao-progress-fill {
+  height: 100%;
+  background: var(--phao-aqua);
+  transition: width 260ms var(--ease-unslop);
+}
+
+.phao-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 14px 16px 12px;
+}
+.phao-location {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+  font-size: 11px;
+  color: var(--phao-quiet);
+}
+.phao-location::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--phao-line);
+  margin-left: 4px;
+}
+
+.phao-suggest {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--phao-suggest-border);
+  background: var(--phao-suggest-bg);
+  color: var(--phao-ink);
+  text-align: left;
+  font-size: 12.5px;
+  font-weight: 600;
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+.phao-suggest:hover:not(:disabled) {
+  background: var(--phao-suggest-hover);
+  border-color: var(--phao-border);
+}
+.phao-suggest-primary {
+  background: var(--phao-deep);
+  border-color: var(--phao-deep);
+  color: #ffffff;
+}
+.phao-suggest-primary:hover:not(:disabled) {
+  background: var(--phao-deep-hover);
+  border-color: var(--phao-deep-hover);
+}
+.phao-suggest-tail {
+  margin-left: auto;
+  flex-shrink: 0;
+  opacity: 0.72;
+  transition: transform 160ms ease, opacity 160ms ease;
+}
+.phao-suggest:hover:not(:disabled) .phao-suggest-tail {
+  transform: translateX(2px);
+  opacity: 1;
+}
+
+.phao-step-card {
+  border-radius: 14px 14px 14px 4px;
+  border: 1px solid var(--phao-line);
+  background: var(--phao-bot-bg);
+  padding: 12px 13px;
+  line-height: 1.5;
+}
+.phao-step-enter {
+  animation: phao-step-in 200ms ease-out;
+}
+.phao-msg {
+  width: fit-content;
+  max-width: 90%;
+  padding: 9px 12px;
+  border-radius: 14px 14px 14px 4px;
+  background: var(--phao-bot-bg);
+  color: var(--phao-ink);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  animation: phao-arrive 200ms ease-out;
+}
+.phao-msg.is-user {
+  margin-left: auto;
+  border-radius: 14px 14px 4px 14px;
+  background: var(--phao-user-bg);
+  color: #ffffff;
+}
+.phao-typing {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 11px 14px;
+  border-radius: 14px 14px 14px 4px;
+  background: var(--phao-bot-bg);
+  animation: phao-arrive 200ms ease-out;
+}
+.phao-typing i {
+  display: block;
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  background: var(--phao-quiet);
+  animation: phao-dot 850ms infinite alternate;
+}
+.phao-typing i:nth-child(2) { animation-delay: 180ms; }
+.phao-typing i:nth-child(3) { animation-delay: 360ms; }
+
+.phao-controls {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+  border-top: 1px solid var(--phao-line);
+  background: var(--phao-foot-bg);
+  padding: 8px 12px;
+}
+.phao-ctrl-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 6px 4px;
+  border-radius: 9px;
+  border: 1px solid var(--phao-suggest-border);
+  background: var(--phao-input-bg);
+  color: var(--phao-ink);
+  font-size: 11.5px;
+  font-weight: 500;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+.phao-ctrl-btn:hover:not(:disabled) {
+  background: var(--phao-suggest-hover);
+  border-color: var(--phao-border);
+}
+.phao-ctrl-btn:disabled {
+  opacity: 0.42;
+}
+.phao-ctrl-btn.is-primary {
+  background: var(--phao-deep);
+  border-color: var(--phao-deep);
+  color: #ffffff;
+  font-weight: 600;
+}
+.phao-ctrl-btn.is-primary:hover:not(:disabled) {
+  background: var(--phao-deep-hover);
+}
+
+.phao-foot {
+  border-top: 1px solid var(--phao-line);
+  background: var(--phao-foot-bg);
+  padding: 10px 14px 9px;
+}
+.phao-composer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 14px;
+  border: 1px solid var(--phao-input-border);
+  background: var(--phao-input-bg);
+  padding: 5px 6px 5px 12px;
+  transition: border-color 160ms ease;
+}
+.phao-composer:focus-within {
+  border-color: var(--phao-input-focus);
+}
+.phao-composer input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--phao-ink);
+  font-size: 13px;
+}
+.phao-composer input::placeholder {
+  color: var(--phao-quiet);
+}
+.phao-send {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  background: var(--phao-deep);
+  color: #ffffff;
+  transition: background-color 150ms ease, transform 120ms ease;
+}
+.phao-send:hover:not(:disabled) {
+  background: var(--phao-deep-hover);
+}
+.phao-send:disabled {
+  background: var(--phao-line);
+  color: var(--phao-quiet);
+}
+
+.phao-launcher {
+  position: fixed;
+  z-index: 70;
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  padding: 2px;
+  border-radius: 18px;
+  border: 1px solid var(--phao-launcher-border);
+  background: var(--phao-launcher-bg);
+  box-shadow: 0 6px 20px rgb(23 62 67 / 24%);
+  animation: phao-arrive 220ms ease-out;
+  transition: background-color 180ms ease, transform 180ms var(--ease-unslop), box-shadow 180ms ease;
+}
+.phao-launcher:hover {
+  background: var(--phao-launcher-hover);
+  transform: translateY(-1px);
+  box-shadow: 0 10px 26px rgb(23 62 67 / 30%);
+}
+.phao-resume-pill {
+  position: fixed;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px 6px 7px;
+  border-radius: 16px;
+  border: 1px solid var(--phao-border);
+  background: var(--phao-paper);
+  color: var(--phao-ink);
+  box-shadow: 0 8px 24px rgb(23 62 67 / 18%);
+  animation: phao-arrive 220ms ease-out;
+}
+
+/* Phao BaHa Mascot Animations */
+.phao-mascot {
+  overflow: visible;
+}
+.phao-float {
+  transform-origin: 60px 88px;
+  animation: phao-float 3.8s ease-in-out infinite;
+}
+.phao-eyes {
+  transform-origin: 60px 58px;
+  animation: phao-blink 5.6s infinite;
+}
+.phao-ripple {
+  transform-origin: 60px 95px;
+  animation: phao-ripple 3.8s ease-in-out infinite;
+}
+.phao-calm .phao-float,
+.phao-calm .phao-ripple {
+  animation: none;
+}
+.phao-beacon-active {
+  animation: phao-lamp 650ms ease-in-out infinite alternate;
+}
+
+@keyframes phao-float {
+  0%, 100% { transform: translateY(1px) rotate(-1.5deg); }
+  50% { transform: translateY(-2px) rotate(1.5deg); }
+}
+@keyframes phao-blink {
+  0%, 46%, 50%, 100% { transform: scaleY(1); }
+  48% { transform: scaleY(0.14); }
+}
+@keyframes phao-ripple {
+  50% { transform: scaleX(1.09); opacity: 0.6; }
+}
+@keyframes phao-lamp {
+  to { opacity: 0.25; }
+}
+@keyframes phao-dot {
+  to { transform: translateY(-3px); opacity: 0.45; }
+}
+@keyframes phao-arrive {
+  from { opacity: 0; transform: translateY(5px); }
+}
+@keyframes phao-step-in {
+  from { opacity: 0; transform: translateY(6px); }
+}
+
+@media (max-width: 639px) {
+  .phao-panel {
+    width: auto;
+    max-height: 52dvh;
+    border-radius: 20px;
+  }
+  .phao-launcher {
+    width: 48px;
+    height: 48px;
+    border-radius: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .phao-panel,
+  .phao-progress-fill,
+  .phao-suggest,
+  .phao-suggest-tail,
+  .phao-ctrl-btn,
+  .phao-send,
+  .phao-launcher,
+  .phao-resume-pill,
+  .phao-step-enter,
+  .phao-msg,
+  .phao-typing,
+  .phao-typing i,
+  .phao-seal.is-thinking::after,
+  .phao-float,
+  .phao-eyes,
+  .phao-ripple,
+  .phao-beacon-active {
+    animation: none !important;
+    transition: none !important;
+  }
+}

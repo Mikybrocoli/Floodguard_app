@@ -46,6 +46,7 @@ async def lifespan(_app: FastAPI):
         await asyncio.gather(watcher_task, live_refresh_task, return_exceptions=True)
         await telegram_bot.stop()
         await zalo_bot.stop()
+        ops_db.close_db_pool()
 
 
 app = FastAPI(title=APP_TITLE, version=APP_VERSION, lifespan=lifespan)
@@ -55,7 +56,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
     allow_credentials=False,
-    allow_methods=["GET", "POST", "PUT", "PATCH", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 

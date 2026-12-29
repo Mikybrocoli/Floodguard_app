@@ -279,12 +279,12 @@ export function KpiHeaderBar({
     ? (eastDominatesReduction ? eastP05 : westP05)
     : (prediction?.backwater_delta_H_p95_m ?? 0);
   const primaryDeltaHShortLabel = isMitigationMode
-    ? (eastDominatesReduction ? (uiLang === "vi" ? "ΔH Đông" : "East ΔH") : t.deltaHShort)
+    ? (eastDominatesReduction ? (uiLang === "vi" ? "Giảm Đông" : "East Drop") : t.deltaHShort)
     : t.deltaHShort;
   const primaryDeltaHKpiLabel = isMitigationMode
     ? (eastDominatesReduction
-      ? (uiLang === "vi" ? "Giảm lũ ΔH p05 Đông" : "East p05 Drawdown ΔH")
-      : (uiLang === "vi" ? "Giảm lũ ΔH p05 Tây" : "West p05 Drawdown ΔH"))
+      ? (uiLang === "vi" ? "Mức giảm ngập phía Đông" : "East Water Drop")
+      : (uiLang === "vi" ? "Mức giảm ngập phía Tây" : "West Water Drop"))
     : t.kpiDeltaH;
   const formatSigned = (value: number, digits: number) =>
     `${value >= 0 ? "+" : "−"}${formatNumber(Math.abs(value), digits)}`;
@@ -312,7 +312,7 @@ export function KpiHeaderBar({
         </div>
       </div>
 
-      <div className="summary" ref={summaryRef}>
+      <div data-tour-id="dss-kpi-summary" className="summary" ref={summaryRef}>
         <div className="summary-row">
           <div role="status" title={alertLabel} className="model-level">
             <span>
@@ -471,7 +471,7 @@ export function KpiHeaderBar({
               unit={prediction ? "kN/m" : undefined}
               sub={
                 prediction
-                  ? `α=${(prediction.effective_culvert_alpha * 100).toFixed(0)}%${prediction.active_retrofit_design ? ` · ${prediction.active_retrofit_design}` : ""}`
+                  ? `${uiLang === "vi" ? "Mở cống" : "Culvert"} ${(prediction.effective_culvert_alpha * 100).toFixed(0)}%`
                   : undefined
               }
               loading={loading}
@@ -548,9 +548,9 @@ export function KpiHeaderBar({
           const srcLabel = activeTel
             ? (uiLang === "vi" ? "Công điện" : "Dispatch")
             : liveConditions?.evn_scada?.available
-              ? "EVN SCADA"
+              ? (uiLang === "vi" ? "Xả đập EVN" : "EVN Dams")
               : liveConditions?.source_mode === "live_open_meteo"
-                ? "GloFAS"
+                ? (uiLang === "vi" ? "Dự báo sông" : "River Forecast")
                 : t.fallback;
           const syncedTime = liveConditions?.fetched_at
             ? new Date(liveConditions.fetched_at).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })
@@ -558,6 +558,7 @@ export function KpiHeaderBar({
           const btnTitle = `${autoLiveMode ? t.autoLiveTitleOn : t.autoLiveTitleOff} (${srcLabel} · ${syncedTime})`;
           return (
             <button
+              data-tour-id="dss-autolive-btn"
               type="button"
               aria-pressed={autoLiveMode}
               onClick={onToggleAutoLive}
@@ -581,6 +582,7 @@ export function KpiHeaderBar({
 
         {onSwitchToCitizen && (
           <button
+            data-tour-id="dss-citizen-btn"
             type="button"
             onClick={onSwitchToCitizen}
             title={t.citizenModeTitle}
@@ -592,7 +594,7 @@ export function KpiHeaderBar({
           </button>
         )}
 
-        <div ref={alertsRef} className="relative">
+        <div data-tour-id="dss-alerts-btn" ref={alertsRef} className="relative">
           <button
             type="button"
             onClick={() => setAlertsOpen((v) => !v)}
@@ -653,6 +655,7 @@ export function KpiHeaderBar({
         </div>
 
         <button
+          data-tour-id="dss-ops-btn"
           type="button"
           onClick={onOpenOps}
           title={opsTitle}
@@ -669,7 +672,7 @@ export function KpiHeaderBar({
         </button>
 
         {/* System Menu (⋯): Report, Share, Sync, Live Refresh */}
-        <div ref={menuRef} className="relative order-last">
+        <div data-tour-id="dss-menu-btn" ref={menuRef} className="relative order-last">
           <button
             type="button"
             onClick={() => setMenuOpen((v) => !v)}

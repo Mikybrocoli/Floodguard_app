@@ -20,6 +20,9 @@ logger = logging.getLogger(__name__)
 _DSN_SPLIT_RE = re.compile(r"^(.*?)@([A-Za-z0-9.\-\[\]]+(?::\d+)?(?:/.*)?)$")
 
 _WRITE_LOCK = threading.Lock()
+_PG_POOL_LOCK = threading.Lock()
+_PG_POOL: Any = None
+_PG_POOL_MISSING_WARNED = False
 _PG_RETURNING_ID_TABLES = (
     "flood_incidents",
     "operational_bulletins",
@@ -384,9 +387,68 @@ def _connect_postgres() -> _PgConn:
     return _PgConn(raw_conn)
 
 
+def _postgres_connect_kwargs() -> Tuple[str, Dict[str, Any]]:
+    dsn = _normalize_postgres_dsn(DATABASE_URL)
+    parsed = urlparse(dsn)
+    host = (parsed.hostname or "").lower()
+    extra_kwargs: Dict[str, Any] = {}
+    if "sslmode=" not in dsn.lower() and host not in ("localhost", "127.0.0.1", "::1"):
+        extra_kwargs["sslmode"] = "require"
+    return dsn, extra_kwargs
+
+
+def _get_pg_pool() -> Any:
+    global _PG_POOL, _PG_POOL_MISSING_WARNED
+    if _PG_POOL is not None:
+        return _PG_POOL
+    with _PG_POOL_LOCK:
+        if _PG_POOL is not None:
+            return _PG_POOL
+        try:
+            from psycopg_pool import ConnectionPool
+        except ImportError:
+            if not _PG_POOL_MISSING_WARNED:
+                logger.warning("psycopg-pool is not installed; falling back to per-call PostgreSQL connections.")
+                _PG_POOL_MISSING_WARNED = True
+            return None
+        dsn, extra_kwargs = _postgres_connect_kwargs()
+        _PG_POOL = ConnectionPool(
+            conninfo=dsn,
+            min_size=1,
+            max_size=4,
+            open=True,
+            kwargs={
+                "connect_timeout": 10,
+                "row_factory": _pg_row_factory,
+                "prepare_threshold": None,
+                **extra_kwargs,
+            },
+        )
+        return _PG_POOL
+
+
+def close_db_pool() -> None:
+    global _PG_POOL
+    with _PG_POOL_LOCK:
+        pool = _PG_POOL
+        _PG_POOL = None
+    if pool is not None:
+        try:
+            pool.close()
+        except Exception as exc:
+            logger.warning("Error closing PostgreSQL pool: %s", exc)
+
+
 @contextmanager
 def _get_conn():
     if _is_postgres():
+        pool = _get_pg_pool()
+        if pool is not None:
+            with pool.connection() as raw_conn:
+                conn = _PgConn(raw_conn)
+                with conn:
+                    yield conn
+            return
         conn = _connect_postgres()
         try:
             with conn:

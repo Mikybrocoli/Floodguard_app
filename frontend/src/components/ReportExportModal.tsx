@@ -1,4 +1,5 @@
 import { Download, FileSpreadsheet, Printer, X } from "lucide-react";
+import { friendlyInfraLabel, friendlyL1Label, friendlyPortfolioLabel } from "../i18n";
 import { buildExcelReportUrl, buildGeoJsonExportUrl } from "../services/api";
 import { BrandLogoMark, BrandWordmark } from "./BrandLogo";
 import type {
@@ -10,6 +11,12 @@ import type {
   L1Tier,
   PredictFloodResponse,
 } from "../types/flood";
+
+const signedMeters = new Intl.NumberFormat("vi-VN", {
+  minimumFractionDigits: 3,
+  maximumFractionDigits: 3,
+  signDisplay: "exceptZero",
+});
 
 interface Props {
   open: boolean;
@@ -78,6 +85,7 @@ export function ReportExportModal({
   const geojsonUrl = buildGeoJsonExportUrl(exportParams, prediction.data_version);
 
   const excelUrl = buildExcelReportUrl(exportParams, prediction.data_version);
+  const baselineLabel = friendlyInfraLabel(prediction.compare_baseline, "vi", true);
 
   return (
     <div
@@ -150,7 +158,8 @@ export function ReportExportModal({
             </div>
             <div className="mt-2 text-xs text-slate-600 dark:text-slate-400">
               Thời điểm trích xuất:{" "}
-              <span className="font-mono tabular-nums">{new Date().toLocaleString("vi-VN")}</span> • Phiên bản dữ liệu: v{prediction.data_version} • LSG: <span className="font-mono">{prediction.lsg_version ?? prediction.engine_mode_used}</span> • Mức cảnh báo:{" "}
+              <span className="font-mono tabular-nums">{new Date().toLocaleString("vi-VN")}</span> • Phiên bản dữ liệu: v{prediction.data_version} • Chế độ:{" "}
+              <b>{prediction.engine_mode_used === "lsg_hybrid" ? "Chi tiết (2D)" : "Nhanh (AI)"}</b> • Mức cảnh báo:{" "}
               <b className="text-slate-900 dark:text-slate-100">{prediction.alert_label_vi}</b>
             </div>
           </div>
@@ -166,8 +175,8 @@ export function ReportExportModal({
               <div className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
                 Mưa 24h: {rainfall24h} mm • Triều: {tideLevel} m
               </div>
-              <div className="font-mono text-slate-600 dark:text-slate-300">
-                Trạng thái: {infraState} vs {compareBaseline}
+              <div className="text-slate-600 dark:text-slate-300">
+                {friendlyInfraLabel(prediction.infra_state, "vi", true)} so với {baselineLabel}
               </div>
             </div>
             <div className="rounded border border-slate-200 bg-slate-50/80 p-2.5 dark:border-[var(--line)] dark:bg-[var(--subtle)]">
@@ -189,22 +198,22 @@ export function ReportExportModal({
             </div>
             <div className="rounded border border-slate-200 bg-slate-50/80 p-2.5 dark:border-[var(--line)] dark:bg-[var(--subtle)]">
               <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                Dềnh lũ CT.01 (4 miền)
+                Chênh lệch mực nước P95 so với {baselineLabel}
               </div>
               <div className="mt-1 font-mono font-semibold tabular-nums">
-                Tây 0–5 km p95: <span className="whitespace-nowrap">+{prediction.backwater_delta_H_p95_m.toFixed(3)} m</span>
+                Phía Tây 0–5 km: <span className="whitespace-nowrap">{signedMeters.format(prediction.backwater_delta_H_p95_m)} m</span>
               </div>
               <div className="font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-300">
-                Dải Tây Nam: +{(prediction.southern_west_strip_p95_delta_H_m ?? prediction.hoa_thinh_p95_delta_H_m).toFixed(3)} m
+                Dải Tây Nam: {signedMeters.format(prediction.southern_west_strip_p95_delta_H_m ?? prediction.hoa_thinh_p95_delta_H_m)} m
               </div>
               <div className="font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-300">
-                D8 kết nối: +{(prediction.d8_connected_p95_delta_H_m ?? prediction.backwater_delta_H_p95_m).toFixed(3)} m
+                Vùng nước bị chặn: {prediction.d8_connected_p95_delta_H_m == null ? "—" : `${signedMeters.format(prediction.d8_connected_p95_delta_H_m)} m`}
               </div>
               <div className="font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-300">
-                Xã HT chính thức: +{(prediction.hoa_thinh_commune_p95_delta_H_m ?? prediction.hoa_thinh_p95_delta_H_m).toFixed(3)} m
+                Xã Hòa Thịnh: {prediction.hoa_thinh_commune_p95_delta_H_m == null ? "—" : `${signedMeters.format(prediction.hoa_thinh_commune_p95_delta_H_m)} m`}
               </div>
               <div className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                Áp lực ngang: {prediction.lateral_thrust_p95_kn_m.toFixed(2)} kN/m
+                Lực nước ép: {prediction.lateral_thrust_p95_kn_m.toFixed(2)} kN/m
               </div>
             </div>
             <div className="rounded border border-slate-200 bg-slate-50/80 p-2.5 dark:border-[var(--line)] dark:bg-[var(--subtle)]">
@@ -214,11 +223,12 @@ export function ReportExportModal({
               <div className="mt-1 font-mono font-semibold tabular-nums">
                 Chia cắt (≥0,3m): {prediction.road_impassable_pct.toFixed(1)}%
               </div>
-              <div className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                Động cơ: {prediction.lsg_version ?? prediction.engine_mode_used} ({prediction.inference_time_ms.toFixed(0)}ms)
+              <div className="tabular-nums text-slate-600 dark:text-slate-300">
+                Chế độ: {prediction.engine_mode_used === "lsg_hybrid" ? "Chi tiết (2D)" : "Nhanh (AI)"} ({prediction.inference_time_ms.toFixed(0)}ms)
               </div>
-              <div className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                Khẩu độ α={(prediction.effective_culvert_alpha * 100).toFixed(1)}% {prediction.active_retrofit_design ?? ""}
+              <div className="tabular-nums text-slate-600 dark:text-slate-300">
+                Mở cống: {(prediction.effective_culvert_alpha * 100).toFixed(1)}%{" "}
+                {prediction.active_retrofit_design ? `(${friendlyPortfolioLabel(prediction.active_retrofit_design, "vi", true)})` : ""}
               </div>
               {prediction.seg_alphas_applied && prediction.seg_alphas_applied.length === 4 && (
                 <div className="font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-300">
@@ -230,27 +240,27 @@ export function ReportExportModal({
 
           <div className="mt-4 rounded border border-emerald-200 bg-emerald-50/70 p-3 text-xs leading-relaxed text-slate-700 dark:border-emerald-500/30 dark:bg-emerald-950/20 dark:text-slate-200">
             <div className="font-semibold text-emerald-900 dark:text-emerald-200">
-              Cấu hình phòng thủ 3 lớp &amp; chỉ số giảm ngập (so với {compareBaseline})
+            Cấu hình giảm ngập 3 lớp &amp; hiệu quả (so với {baselineLabel})
             </div>
-            <div className="mt-1.5 grid gap-1 font-mono text-[11px] sm:grid-cols-2">
-              <span>• Nền lòng sông: <b>{prediction.channel_profile_used ?? channelProfile}</b></span>
+            <div className="mt-1.5 grid gap-1 text-[11px] sm:grid-cols-2">
+              <span>• Nền lòng sông: <b>{(prediction.channel_profile_used ?? channelProfile) === "c4_d35_n025" ? "Đã hiệu chỉnh" : "Nền gốc"}</b></span>
               <span>
-                • L1 FIRO: <b>{prediction.l1_tier_applied ?? "Tắt"}</b>
+                • Bước 1 (Xả đón lũ sớm): <b>{friendlyL1Label(prediction.l1_tier_applied, "vi")}</b>
                 {prediction.effective_peak_discharge_m3s != null
-                  ? ` (Q_eff ${Math.round(prediction.effective_peak_discharge_m3s).toLocaleString("vi-VN")} m³/s)`
+                  ? ` (đỉnh sau điều tiết ${Math.round(prediction.effective_peak_discharge_m3s).toLocaleString("vi-VN")} m³/s)`
                   : ""}
               </span>
               <span>
-                • L2 Đường sắt / QL.1A: <b>{((prediction.rail_alpha_applied ?? railAlpha) * 100).toFixed(1)}%</b> /{" "}
-                <b>{((prediction.ql1a_alpha_applied ?? ql1aAlpha) * 100).toFixed(1)}%</b> (QL.25/29 khóa 6%)
+                • Bước 2 (Mở cống Đường sắt / QL.1A): <b>{((prediction.rail_alpha_applied ?? railAlpha) * 100).toFixed(1)}%</b> /{" "}
+                <b>{((prediction.ql1a_alpha_applied ?? ql1aAlpha) * 100).toFixed(1)}%</b> (QL.25/29 giữ 6%)
               </span>
-              <span>• L3 Tràn ruộng CT.01: <b>{(prediction.l3_floodway_applied ?? l3Floodway) ? "Bật" : "Tắt"}</b></span>
+              <span>• Bước 3 (Tràn ruộng khẩn cấp CT.01): <b>{(prediction.l3_floodway_applied ?? l3Floodway) ? "Bật" : "Tắt"}</b></span>
               <span>
-                • Giảm ΔH p05 Tây / Đông: <b>{(prediction.delta_H_p05_m ?? 0).toFixed(3)} m</b> /{" "}
-                <b>{(prediction.east_delta_H_p05_m ?? 0).toFixed(3)} m</b>
+                • Chênh lệch mực nước P05 Tây / Đông: <b>{signedMeters.format(prediction.delta_H_p05_m ?? 0)} m</b> /{" "}
+                <b>{signedMeters.format(prediction.east_delta_H_p05_m ?? 0)} m</b>
               </span>
               <span>
-                • Δ diện tích ngập: <b>{(prediction.inundated_area_delta_km2 ?? 0) >= 0 ? "+" : ""}{(prediction.inundated_area_delta_km2 ?? 0).toFixed(2)} km²</b>
+                • Thay đổi diện tích ngập: <b>{(prediction.inundated_area_delta_km2 ?? 0) >= 0 ? "+" : ""}{(prediction.inundated_area_delta_km2 ?? 0).toFixed(2)} km²</b>
               </span>
             </div>
             {prediction.operational_envelope_warning_vi && (
@@ -267,9 +277,9 @@ export function ReportExportModal({
               <p className="mt-1 font-mono text-[11px] text-fuchsia-800 dark:text-fuchsia-300">
                 • Công trình tự vẽ ({prediction.custom_barrier_summary.barrier_count} tuyến,{" "}
                 {prediction.custom_barrier_summary.total_length_km.toFixed(2)} km): ΔH≥3cm{" "}
-                {prediction.custom_barrier_summary.affected_area_km2.toFixed(2)} km², p95 +
-                {prediction.custom_barrier_summary.p95_delta_h_m.toFixed(3)} m, max +
-                {prediction.custom_barrier_summary.max_delta_h_m.toFixed(3)} m
+                {prediction.custom_barrier_summary.affected_area_km2.toFixed(2)} km², P95{" "}
+                {signedMeters.format(prediction.custom_barrier_summary.p95_delta_h_m)} m, cực đại{" "}
+                {signedMeters.format(prediction.custom_barrier_summary.max_delta_h_m)} m
               </p>
             )}
           </div>

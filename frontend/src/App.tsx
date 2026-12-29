@@ -1,16 +1,21 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BarChart3, Layers, Loader2, Waves, Wrench, X } from "lucide-react";
-import { AnalyticsDrawer } from "./components/AnalyticsDrawer";
+import { AnalyticsDrawer, type AnalyticsTabId } from "./components/AnalyticsDrawer";
 import { CitizenView } from "./components/CitizenView";
 import { KpiHeaderBar } from "./components/KpiHeaderBar";
 import { MapView } from "./components/MapView";
 import { ScenarioControlPanel, type FloatingControlGroup } from "./components/ScenarioControlPanel";
 import { StationChartModal } from "./components/StationChartModal";
+import { TutorialChatbot } from "./components/TutorialChatbot";
+import { TutorialSpotlight } from "./components/TutorialSpotlight";
+import type { TutorialPanelAction } from "./tutorial/tutorialConfig";
+import { useTutorialController } from "./tutorial/useTutorialController";
 import { UI_TEXT, readInitialLang, type UiLang } from "./i18n";
 import {
   DEFAULT_CHANNEL_PROFILE,
   IS_PAPER1_ONLY,
   getBulletins,
+  getCrossSection,
   getFieldSurveys,
   getIncidents,
   getLiveConditions,
@@ -90,9 +95,13 @@ function liveScenarioInputs(live: LiveConditionsResponse | null, ops: OpsSummary
   if (!live && !active) return null;
   const source = active ? "dispatch" : weather?.discharge_source;
   const rainRef = active?.rainfall_24h != null ? active.source_ref : null;
+  const fieldCalibration = ops?.field_calibration;
+  const fieldCulvertAlphas = active?.use_field_verified_culverts && fieldCalibration?.ready_for_simulation
+    ? fieldCalibration.seg_alphas : null;
   const key = JSON.stringify([source, active?.id, rainRef, weather?.valid_at,
-    source === "evn_scada" ? [evn?.sbh?.obs_datetime_iso, evn?.song_hinh?.obs_datetime_iso] : null, q, rain, tide]);
-  return { key, q, rain, tide, rainRef };
+    source === "evn_scada" ? [evn?.sbh?.obs_datetime_iso, evn?.song_hinh?.obs_datetime_iso] : null,
+    q, rain, tide, fieldCulvertAlphas]);
+  return { key, q, rain, tide, rainRef, useFieldCulverts: fieldCulvertAlphas !== null };
 }
 
 function readInitialTheme(): UiTheme {
@@ -277,6 +286,76 @@ function DssWorkspace({
   const [flyToTarget, setFlyToTarget] = useState<{ lat: number; lon: number; zoom: number; seq: number } | null>(null);
   const [pointSnapshot, setPointSnapshot] = useState<{ key: string; data: PointInspectResponse } | null>(null);
   const [inspectLoading, setInspectLoading] = useState(false);
+  const [tourTargetRect, setTourTargetRect] = useState<DOMRect | null>(null);
+  const [tutorialExpandSection, setTutorialExpandSection] = useState<{ section: string; seq: number } | null>(null);
+  const [tutorialAnalyticsTab, setTutorialAnalyticsTab] = useState<{ tab: AnalyticsTabId; seq: number } | null>(null);
+
+  const handleTutorialPanelAction = useCallback((action: TutorialPanelAction) => {
+    const bumpExpand = (section: string) =>
+      setTutorialExpandSection((prev) => ({ section, seq: (prev?.seq ?? 0) + 1 }));
+    const bumpTab = (tab: AnalyticsTabId) =>
+      setTutorialAnalyticsTab((prev) => ({ tab, seq: (prev?.seq ?? 0) + 1 }));
+
+    switch (action) {
+      case "dss_scenario":
+        setActivePanel("scenario");
+        break;
+      case "dss_scenario_live":
+        setActivePanel("scenario");
+        bumpExpand("live_weather");
+        break;
+      case "dss_scenario_rain4":
+        setActivePanel("scenario");
+        bumpExpand("rain_4zone");
+        break;
+      case "dss_scenario_locations":
+        setActivePanel("scenario");
+        bumpExpand("locations_history");
+        break;
+      case "dss_infra":
+        setActivePanel("infra");
+        break;
+      case "dss_infra_engine":
+        setActivePanel("infra");
+        bumpExpand("engine_baseline");
+        break;
+      case "dss_infra_culvert":
+        setActivePanel("infra");
+        bumpExpand("culvert_aperture");
+        break;
+      case "dss_infra_sandbox":
+        setActivePanel("infra");
+        bumpExpand("custom_barrier");
+        break;
+      case "dss_layers":
+        setActivePanel("layers");
+        break;
+      case "dss_layers_sar":
+        setActivePanel("layers");
+        bumpExpand("sar_overlays");
+        break;
+      case "dss_analytics_transect":
+        setActivePanel("analytics");
+        bumpTab("transect");
+        break;
+      case "dss_analytics_forecast":
+        setActivePanel("analytics");
+        bumpTab("forecast_p2");
+        break;
+      case "dss_analytics_defense":
+        setActivePanel("analytics");
+        bumpTab("defense_p2");
+        break;
+      case "dss_analytics_roads":
+        setActivePanel("analytics");
+        bumpTab("roads");
+        break;
+      case "dss_none":
+        setActivePanel(null);
+        break;
+    }
+  }, []);
+  const tutorial = useTutorialController("dss", handleTutorialPanelAction);
 
   const downstreamRain4ZonesMm = useMemo(() => {
     if (!use4ZoneRain) return null;
@@ -302,7 +381,10 @@ function DssWorkspace({
   const liveInputs = autoLiveMode ? liveScenarioInputs(liveConditions, opsSummary) : null;
   const liveReady = !!liveInputs && appliedLiveKey === liveInputs.key &&
     [liveInputs.q, liveInputs.rain, liveInputs.tide].every(Number.isFinite);
-  const effectiveMode: EngineMode = willUsePhysicsEngine({
+  const forecastScenario = useMemo(() => ({
+    rainfall_24h: rainfall24h,
+    tide_level: tideLevel,
+    compare_baseline: compareBaseline,
     engine_mode: engineMode,
     infra_state: infraState,
     culvert_alpha: culvertAlpha,
@@ -315,7 +397,13 @@ function DssWorkspace({
     l3_floodway: l3Floodway,
     downstream_rain_4zones_mm: downstreamRain4ZonesMm,
     custom_barriers: customBarriers,
-  }) && metadata?.lsg_available ? "lsg_hybrid" : "fast_lgbm";
+  }), [
+    rainfall24h, tideLevel, compareBaseline, engineMode, infraState, culvertAlpha, segAlphas,
+    retrofitDesignId, channelProfile, l1Tier, railAlpha, ql1aAlpha, l3Floodway,
+    downstreamRain4ZonesMm, customBarriers,
+  ]);
+  const effectiveMode: EngineMode = willUsePhysicsEngine(forecastScenario) && metadata?.lsg_available
+    ? "lsg_hybrid" : "fast_lgbm";
   const scenarioKey = JSON.stringify([
     autoLiveMode ? liveInputs?.key ?? "waiting" : "manual",
     dischargeRate,
@@ -332,7 +420,6 @@ function DssWorkspace({
     railAlpha,
     ql1aAlpha,
     l3Floodway,
-    crossSectionLat,
     downstreamRain4ZonesMm,
     customBarriers,
     syncStatus?.data_version ?? 1,
@@ -359,6 +446,7 @@ function DssWorkspace({
 
   const predictAbortRef = useRef<AbortController | null>(null);
   const inspectAbortRef = useRef<AbortController | null>(null);
+  const lastCrossSectionRef = useRef<{ key: string; lat: number } | null>(null);
   const knownVersionRef = useRef<number | null>(null);
   const durationEmaRef = useRef<{ fast_lgbm: number; lsg_hybrid: number }>({
     fast_lgbm: 6,
@@ -428,6 +516,7 @@ function DssWorkspace({
     const isCachedKey = completedKeysRef.current.has(requestKey);
     const estimatedSec = isCachedKey ? 1.5 : Math.max(1, Math.round(durationEmaRef.current[effectiveMode]));
     const startedAt = performance.now();
+    const requestLat = crossSectionLat;
     setLoading(true);
     setPendingRun({ startedAt, estimatedSec, effectiveMode, retryInfo: null });
     setElapsedSec(0);
@@ -496,6 +585,7 @@ function DssWorkspace({
           const oldest = completedKeysRef.current.values().next().value;
           if (oldest !== undefined) completedKeysRef.current.delete(oldest);
         }
+        lastCrossSectionRef.current = { key: requestKey, lat: requestLat };
         setPredictionSnapshot({ key: requestKey, data: res });
         setErrorMsg(null);
       })
@@ -599,10 +689,10 @@ function DssWorkspace({
     if (liveInputs.tide != null && Number.isFinite(liveInputs.tide)) setTideLevel(liveInputs.tide);
     setInfraState("S2");
     setCompareBaseline("S1");
-    setEngineMode("fast_lgbm");
+    setEngineMode(liveInputs.useFieldCulverts ? "lsg_hybrid" : "fast_lgbm");
     setCulvertAlpha(0.06);
     setSegAlphas(null);
-    setRetrofitDesignId(null);
+    setRetrofitDesignId(liveInputs.useFieldCulverts ? "FIELD_VERIFIED" : null);
     setChannelProfile(DEFAULT_CHANNEL_PROFILE);
     setL1Tier(null);
     setRailAlpha(0.06);
@@ -706,6 +796,83 @@ function DssWorkspace({
     const timer = window.setTimeout(() => runPredictionRef.current(), 0);
     return () => window.clearTimeout(timer);
   }, [autoRunNonce, autoLiveMode]);
+
+  useEffect(() => {
+    if (!predictionSnapshot || predictionSnapshot.key !== scenarioKey) return;
+    const prev = lastCrossSectionRef.current;
+    if (prev && prev.key === scenarioKey && Math.abs(prev.lat - crossSectionLat) <= 1e-4) return;
+    const ctrl = new AbortController();
+    const requestKey = scenarioKey;
+    const requestLat = crossSectionLat;
+    const timer = window.setTimeout(() => {
+      lastCrossSectionRef.current = { key: requestKey, lat: requestLat };
+      getCrossSection(
+        requestLat,
+        {
+          discharge_rate: dischargeRate,
+          rainfall_24h: rainfall24h,
+          tide_level: tideLevel,
+          infra_state: infraState,
+          compare_baseline: compareBaseline,
+          engine_mode: engineMode,
+          culvert_alpha: culvertAlpha,
+          seg_alphas: segAlphas,
+          retrofit_design_id: retrofitDesignId,
+          channel_profile: channelProfile,
+          l1_tier: l1Tier,
+          rail_alpha: railAlpha,
+          ql1a_alpha: ql1aAlpha,
+          l3_floodway: l3Floodway,
+          downstream_rain_4zones_mm: downstreamRain4ZonesMm,
+          custom_barriers: customBarriers,
+        },
+        ctrl.signal
+      )
+        .then((cs) => {
+          if (ctrl.signal.aborted || currentScenarioRef.current !== requestKey) return;
+          setPredictionSnapshot((snap) =>
+            snap && snap.key === requestKey
+              ? { ...snap, data: { ...snap.data, cross_section: cs } }
+              : snap
+          );
+        })
+        .catch((err: Error) => {
+          if (
+            lastCrossSectionRef.current?.key === requestKey &&
+            lastCrossSectionRef.current?.lat === requestLat
+          ) {
+            lastCrossSectionRef.current = null;
+          }
+          if (err.name !== "AbortError") {
+            setErrorMsg(err.message);
+          }
+        });
+    }, 200);
+    return () => {
+      window.clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [
+    crossSectionLat,
+    scenarioKey,
+    predictionSnapshot,
+    dischargeRate,
+    rainfall24h,
+    tideLevel,
+    infraState,
+    compareBaseline,
+    engineMode,
+    culvertAlpha,
+    segAlphas,
+    retrofitDesignId,
+    channelProfile,
+    l1Tier,
+    railAlpha,
+    ql1aAlpha,
+    l3Floodway,
+    downstreamRain4ZonesMm,
+    customBarriers,
+  ]);
 
   const handleToggleAutoLive = useCallback(() => {
     if (autoLiveMode) {
@@ -1426,6 +1593,7 @@ function DssWorkspace({
         onToggleStations={() => setShowStations((v) => !v)}
         onToggleAdminBoundary={() => setShowAdminBoundary((v) => !v)}
         onTogglePermanentWater={() => setShowPermanentWater((v) => !v)}
+        tutorialExpandSection={tutorialExpandSection}
       />
 
       <AnalyticsDrawer
@@ -1434,34 +1602,15 @@ function DssWorkspace({
         prediction={prediction}
         liveConditions={liveConditions}
         dischargeRate={dischargeRate}
-        rainfall24h={rainfall24h}
-        tideLevel={tideLevel}
-        infraState={infraState}
-        culvertAlpha={culvertAlpha}
-        downstreamRain4ZonesMm={downstreamRain4ZonesMm}
-        customBarriers={customBarriers}
+        forecastScenario={forecastScenario}
         isD00BaselineActive={isD00BaselineActive}
         activeRetrofitDesign={retrofitDesignId}
+        requestedTab={tutorialAnalyticsTab}
         onApplyPaper2Portfolio={handleApplyPaper2Portfolio}
         onApplyForecastQ={(qBal) => {
           setAutoLiveMode(false);
           setActivePresetId(null);
           setDischargeRate(Math.round(qBal));
-          setInfraState("S2");
-          setCompareBaseline("S1");
-          setCulvertAlpha(0.06);
-          setSegAlphas(null);
-          setRetrofitDesignId(null);
-          setChannelProfile(DEFAULT_CHANNEL_PROFILE);
-          setL1Tier(null);
-          setRailAlpha(0.06);
-          setQl1aAlpha(0.06);
-          setL3Floodway(false);
-          setCustomBarriers([]);
-          setDrawingBarrierMode(false);
-          setBarrierDraftStart(null);
-          barrierSwitchedBaselineRef.current = null;
-          setOverlayMode("depth");
           setAutoRunNonce((n) => n + 1);
         }}
         onClose={() => setActivePanel(null)}
@@ -1477,6 +1626,7 @@ function DssWorkspace({
           return (
             <button
               key={item.id}
+              data-tour-id={`dss-dock-${item.id}`}
               type="button"
               aria-pressed={active}
               onClick={() => togglePanel(item.id)}
@@ -1584,6 +1734,26 @@ function DssWorkspace({
         station={selectedStation}
         allRainSubzones={monitoringStations?.rain_subzones ?? []}
         onClose={() => setSelectedStation(null)}
+      />
+
+      <TutorialSpotlight
+        active={tutorial.phase === "active" && !tutorial.hubOpen}
+        suppressed={anyModalOpen || Boolean(selectedStation)}
+        targetId={tutorial.currentStep?.targetId}
+        fallbackTargetId={tutorial.currentStep?.fallbackTargetId}
+        onTargetRectChange={setTourTargetRect}
+      />
+
+      <TutorialChatbot
+        portal="dss"
+        uiLang={uiLang}
+        controller={tutorial}
+        targetRect={tourTargetRect}
+        suppressed={anyModalOpen || Boolean(selectedStation)}
+        hasBottomDock={true}
+        avoidBottomDrawer={activePanel === "analytics"}
+        liveModeLabel={autoLiveMode ? "AUTO_LIVE" : "MANUAL"}
+        uiContextSummary={`activePanel=${activePanel ?? "none"}, infra=${infraState}, baseline=${compareBaseline}, overlay=${overlayMode}, Q=${Math.round(dischargeRate)}`}
       />
     </div>
   );

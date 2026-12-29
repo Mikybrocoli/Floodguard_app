@@ -29,13 +29,17 @@ class RequestLimits:
                 self._windows.popitem(last=False)
 
     @contextmanager
-    def slot(self, key: str, maximum: int = 1, wait_s: float = 0.0):
+    def slot(self, key: str, maximum: int = 1, wait_s: float = 0.0, retry_after_s: int = 2):
         deadline = time.monotonic() + max(0.0, float(wait_s))
         with self._cond:
             while self._active.get(key, 0) >= maximum:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    raise HTTPException(429, "Service busy; retry later", headers={"Retry-After": "2"})
+                    raise HTTPException(
+                        429,
+                        "Service busy; retry later",
+                        headers={"Retry-After": str(max(1, int(retry_after_s)))},
+                    )
                 self._cond.wait(timeout=remaining)
             self._active[key] = self._active.get(key, 0) + 1
         try:

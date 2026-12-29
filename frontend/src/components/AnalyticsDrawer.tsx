@@ -1,17 +1,25 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import { BarChart3, Loader2, Maximize2, Minimize2, Route, ShieldCheck, TrendingUp, X } from "lucide-react";
-import { UI_TEXT, type UiLang } from "../i18n";
+import {
+  UI_TEXT,
+  friendlyFiroStrategyLabel,
+  friendlyLayerSummary,
+  friendlyPortfolioLabel,
+  friendlyRiskTransferKey,
+  type UiLang,
+} from "../i18n";
 import { IS_PAPER1_ONLY, getPaper2DefensePortfolios, getPaper2Predictability, postForecastEnvelope } from "../services/api";
 import type {
-  CustomBarrierSpec,
   ForecastEnvelopeResponse,
-  InfraState,
   LiveConditionsResponse,
   Paper2DefensePortfolioItem,
   Paper2DefensePortfolioSummary,
   Paper2PredictabilitySummary,
+  PredictFloodRequest,
   PredictFloodResponse,
 } from "../types/flood";
+
+type ForecastScenario = Omit<PredictFloodRequest, "discharge_rate" | "cross_section_lat">;
 
 interface Props {
   uiLang: UiLang;
@@ -19,20 +27,16 @@ interface Props {
   prediction: PredictFloodResponse | null;
   liveConditions?: LiveConditionsResponse | null;
   dischargeRate?: number;
-  rainfall24h?: number;
-  tideLevel?: number;
-  infraState?: InfraState;
-  culvertAlpha?: number;
-  downstreamRain4ZonesMm?: number[] | null;
-  customBarriers?: CustomBarrierSpec[];
+  forecastScenario: ForecastScenario;
   isD00BaselineActive?: boolean;
   activeRetrofitDesign: string | null;
   onApplyPaper2Portfolio?: (item: Paper2DefensePortfolioItem) => void;
   onApplyForecastQ?: (qBalance24h: number) => void;
+  requestedTab?: { tab: AnalyticsTabId; seq: number } | null;
   onClose: () => void;
 }
 
-type TabId = "transect" | "forecast_p2" | "defense_p2" | "roads";
+export type AnalyticsTabId = "transect" | "forecast_p2" | "defense_p2" | "roads";
 
 export function AnalyticsDrawer({
   uiLang,
@@ -40,20 +44,20 @@ export function AnalyticsDrawer({
   prediction,
   liveConditions = null,
   dischargeRate = 2525.6,
-  rainfall24h = 155,
-  tideLevel = 1.5,
-  infraState = "S2",
-  culvertAlpha = 0.06,
-  downstreamRain4ZonesMm = null,
-  customBarriers = [],
+  forecastScenario,
   isD00BaselineActive = false,
   activeRetrofitDesign,
   onApplyPaper2Portfolio,
   onApplyForecastQ,
+  requestedTab = null,
   onClose,
 }: Props) {
-  const [tab, setTab] = useState<TabId>("transect");
+  const [tab, setTab] = useState<AnalyticsTabId>("transect");
   const [drawerSize, setDrawerSize] = useState<"normal" | "expanded">("normal");
+
+  useEffect(() => {
+    if (requestedTab) setTab(requestedTab.tab);
+  }, [requestedTab]);
 
   if (!open) return null;
 
@@ -63,15 +67,16 @@ export function AnalyticsDrawer({
 
   return (
     <section
+      data-tour-id="dss-analytics-drawer"
       className={`no-print analytics ${heightClass}`}
       aria-label={UI_TEXT[uiLang].dock.analytics}
     >
-      <div className="analytics-head">
+      <div data-tour-id="dss-analytics-tabs" className="analytics-head">
         <select
           className="min-w-0 rounded-md border border-[var(--line)] bg-[var(--subtle)] p-2 text-xs lg:hidden"
           aria-label={UI_TEXT[uiLang].dock.analytics}
           value={tab}
-          onChange={(event) => setTab(event.target.value as TabId)}
+          onChange={(event) => setTab(event.target.value as AnalyticsTabId)}
         >
           <option value="transect">{t.tabTransect}</option>
           {!IS_PAPER1_ONLY && (
@@ -151,12 +156,7 @@ export function AnalyticsDrawer({
             uiLang={uiLang}
             liveConditions={liveConditions}
             dischargeRate={dischargeRate}
-            rainfall24h={rainfall24h}
-            tideLevel={tideLevel}
-            infraState={infraState}
-            culvertAlpha={culvertAlpha}
-            downstreamRain4ZonesMm={downstreamRain4ZonesMm}
-            customBarriers={customBarriers}
+            forecastScenario={forecastScenario}
             onApplyForecastQ={onApplyForecastQ}
           />
         )}
@@ -416,7 +416,7 @@ function TransectChart({
   const hpCm = safeHoverIdx !== null ? dhCm[safeHoverIdx] : 0;
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div data-tour-id="dss-transect-chart" className="flex h-full min-h-0 flex-col">
       <div className="mb-1 flex min-h-[22px] flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
         <span className="shrink-0 font-medium">
           {t.transectTitle} · A–A′
@@ -674,23 +674,13 @@ function ForecastEnvelopeView({
   uiLang,
   liveConditions,
   dischargeRate,
-  rainfall24h,
-  tideLevel,
-  infraState,
-  culvertAlpha,
-  downstreamRain4ZonesMm = null,
-  customBarriers = [],
+  forecastScenario,
   onApplyForecastQ,
 }: {
   uiLang: UiLang;
   liveConditions: LiveConditionsResponse | null;
   dischargeRate: number;
-  rainfall24h: number;
-  tideLevel: number;
-  infraState: InfraState;
-  culvertAlpha: number;
-  downstreamRain4ZonesMm?: number[] | null;
-  customBarriers?: CustomBarrierSpec[];
+  forecastScenario: ForecastScenario;
   onApplyForecastQ?: (qBalance24h: number) => void;
 }) {
   const [summary, setSummary] = useState<Paper2PredictabilitySummary | null>(null);
@@ -717,30 +707,30 @@ function ForecastEnvelopeView({
     const ctrl = new AbortController();
     setLoading(true);
     setErr(null);
+    setEnvelope(null);
     postForecastEnvelope(
       {
+        ...forecastScenario,
         sbh_release_m3s: sbhRel,
         sh_release_m3s: shRel,
         sbh_inflow_m3s: sbhIn,
         sh_inflow_m3s: shIn,
         inflow_trend_m3s_per_h: trend,
-        rainfall_24h: rainfall24h,
-        downstream_rain_4zones_mm: downstreamRain4ZonesMm,
-        tide_level: tideLevel,
-        infra_state: infraState,
-        culvert_alpha: culvertAlpha,
         scada_lag_h: scadaLag,
-        custom_barriers: customBarriers,
       },
       ctrl.signal
     )
-      .then(setEnvelope)
-      .catch((e: Error) => {
-        if (e.name !== "AbortError") setErr(e.message);
+      .then((result) => {
+        if (!ctrl.signal.aborted) setEnvelope(result);
       })
-      .finally(() => setLoading(false));
+      .catch((e: Error) => {
+        if (!ctrl.signal.aborted) setErr(e.message);
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setLoading(false);
+      });
     return () => ctrl.abort();
-  }, [sbhRel, shRel, sbhIn, shIn, trend, rainfall24h, downstreamRain4ZonesMm, tideLevel, infraState, culvertAlpha, scadaLag, customBarriers]);
+  }, [sbhRel, shRel, sbhIn, shIn, trend, forecastScenario, scadaLag]);
 
   useEffect(() => {
     return runForecast();
@@ -784,21 +774,21 @@ function ForecastEnvelopeView({
 
   return (
     <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
-      <div className="space-y-2 rounded-lg border border-[var(--line)] bg-[var(--subtle)] p-2.5 lg:col-span-7">
+      <div data-tour-id="dss-forecast-chart" className="space-y-2 rounded-lg border border-[var(--line)] bg-[var(--subtle)] p-2.5 lg:col-span-7">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="font-semibold">
-            {uiLang === "vi" ? "Dải dự báo 1–24 giờ (Hold / Trend / Balance)" : "1–24h Forecast Envelope (Hold / Trend / Balance)"}
+            {uiLang === "vi" ? "Dự báo lũ 1–24 giờ tới (3 kịch bản xả đập)" : "1–24h Flood Forecast (3 Dam Scenarios)"}
           </span>
           <div className="flex flex-wrap items-center gap-1.5">
             <select
               value={scadaLag}
               onChange={(e) => setScadaLag(Number(e.target.value))}
-              aria-label="SCADA lag"
-              className="rounded border border-[var(--line)] bg-[var(--panel)] px-1.5 py-0.5 font-mono text-[11px]"
+              aria-label={uiLang === "vi" ? "Độ trễ số liệu hồ" : "Data delay"}
+              className="rounded border border-[var(--line)] bg-[var(--panel)] px-1.5 py-0.5 text-[11px]"
             >
               {[0, 1, 2, 3].map((l) => (
                 <option key={l} value={l}>
-                  lag {l}h
+                  {uiLang === "vi" ? `Trễ số liệu ${l}h` : `Delay ${l}h`}
                 </option>
               ))}
             </select>
@@ -874,10 +864,10 @@ function ForecastEnvelopeView({
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-          <div className="flex items-center gap-3">
-            <span className="text-slate-500">--- Hold</span>
-            <span className="text-amber-600 dark:text-amber-300">— Trend</span>
-            <span className="text-sky-600 dark:text-sky-300">— Balance</span>
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-slate-500">--- {uiLang === "vi" ? "Giữ mức xả" : "Hold Release"}</span>
+            <span className="text-amber-600 dark:text-amber-300">— {uiLang === "vi" ? "Theo đà nước" : "Current Trend"}</span>
+            <span className="text-sky-600 dark:text-sky-300">— {uiLang === "vi" ? "Xả bằng nước về" : "Match Inflow"}</span>
           </div>
           {bal24Q != null && onApplyForecastQ && (
             <button
@@ -885,7 +875,7 @@ function ForecastEnvelopeView({
               onClick={() => onApplyForecastQ(bal24Q)}
               className="rounded border border-sky-500/50 bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-800 hover:bg-sky-100 dark:bg-sky-500/15 dark:text-sky-200"
             >
-              {uiLang === "vi" ? `Áp dụng Balance 24h (${Math.round(bal24Q)} m³/s)` : `Apply 24h Balance (${Math.round(bal24Q)} m³/s)`}
+              {uiLang === "vi" ? `Áp dụng mức xả cân bằng (${Math.round(bal24Q)} m³/s)` : `Apply Match-Inflow (${Math.round(bal24Q)} m³/s)`}
             </button>
           )}
         </div>
@@ -899,11 +889,12 @@ function ForecastEnvelopeView({
 
       <div className="space-y-2 lg:col-span-5">
         {summary && (
-          <div className="rounded-lg border border-[var(--line)] bg-[var(--subtle)] p-2.5 text-[11px]">
+          <div data-tour-id="dss-forecast-reliability" className="rounded-lg border border-[var(--line)] bg-[var(--subtle)] p-2.5 text-[11px]">
             <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 font-semibold">
               <span>{UI_TEXT[uiLang].defense.forecast}</span>
-              <span className="font-mono text-amber-600 dark:text-amber-300">
-                ECMWF {summary.s3_nwp_latency.w6_lag48_median_h.toFixed(1)}–{summary.s3_nwp_latency.w7_lag48_median_h.toFixed(1)}h (max {summary.s3_nwp_latency.w7_lag48_max_h.toFixed(1)}h)
+              <span className="text-amber-600 dark:text-amber-300">
+                {uiLang === "vi" ? "Trễ tin mưa quốc tế" : "Weather bulletin delay"}{" "}
+                {summary.s3_nwp_latency.w6_lag48_median_h.toFixed(1)}–{summary.s3_nwp_latency.w7_lag48_median_h.toFixed(1)}h (max {summary.s3_nwp_latency.w7_lag48_max_h.toFixed(1)}h)
               </span>
             </div>
             <div className="space-y-1 text-[var(--muted)]">
@@ -916,7 +907,7 @@ function ForecastEnvelopeView({
           </div>
         )}
 
-        <div className="overflow-x-auto rounded-lg border border-[var(--line)] bg-[var(--subtle)] p-2 text-[11px]">
+        <div data-tour-id="dss-forecast-subzones" className="overflow-x-auto rounded-lg border border-[var(--line)] bg-[var(--subtle)] p-2 text-[11px]">
           <div className="mb-1 font-semibold">
             {uiLang === "vi" ? "Mưa 8 tiểu vùng (4 thượng nguồn · 4 hạ du)" : "8 Rainfall Subzones (4 Upstream · 4 Downstream)"}
           </div>
@@ -972,7 +963,7 @@ function RoadsSafetyView({
   const t = UI_TEXT[uiLang].analytics;
 
   return (
-    <div className="rounded border border-slate-200 bg-slate-50/70 p-2.5 dark:border-[var(--line)] dark:bg-[var(--subtle)]">
+    <div data-tour-id="dss-roads-table" className="rounded border border-slate-200 bg-slate-50/70 p-2.5 dark:border-[var(--line)] dark:bg-[var(--subtle)]">
       <div className="mb-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
         {t.roadsTitle}
       </div>
@@ -1033,6 +1024,7 @@ function Paper2DefenseCbaView({
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [sigma, setSigma] = useState<"sigma_10pct" | "sigma_20pct" | "sigma_30pct">("sigma_20pct");
+  const [firoStorm, setFiroStorm] = useState<"Storm_H" | "Storm_X">("Storm_H");
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -1102,16 +1094,108 @@ function Paper2DefenseCbaView({
       .join(" ");
   };
 
-  const leadKeys = Object.keys(data.firo_uncertainty?.lead_time_summary?.Storm_H?.L1_only ?? {}).map((k) =>
-    k.replace("lead_", "")
+  const equityDesigns = [
+    { id: "D01_P07_single", short: friendlyPortfolioLabel("D01_P07_single", uiLang, true), color: "#f59e0b" },
+    { id: "D06_L1_med", short: friendlyPortfolioLabel("D06_L1_med", uiLang, true), color: "#10b981" },
+    { id: "D08_L1med_L2_1500", short: friendlyPortfolioLabel("D08_L1med_L2_1500", uiLang, true), color: "#0ea5e9" },
+    { id: "D10_L1med_L2_3029_L3_4km", short: friendlyPortfolioLabel("D10_L1med_L2_3029_L3_4km", uiLang, true), color: "#6366f1" },
+  ]
+    .map((cfg) => {
+      const item = data.portfolios.find((p) => p.design_id === cfg.id);
+      return item?.Zone_Equity_Storm_H_MUSD ? { ...cfg, eq: item.Zone_Equity_Storm_H_MUSD } : null;
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  const equityCategories = [
+    { key: "Zone_W_BuiltUp" as const, label: uiLang === "vi" ? "Vùng Tây (Nhà)" : "West (Built-up)" },
+    { key: "Zone_M_BuiltUp" as const, label: uiLang === "vi" ? "Vùng Giữa (Nhà)" : "Middle (Built-up)" },
+    { key: "Zone_E_BuiltUp" as const, label: uiLang === "vi" ? "Vùng Đông (Nhà)" : "East (Built-up)" },
+    { key: "crop_total" as const, label: uiLang === "vi" ? "Ruộng lúa" : "Cropland" },
+  ];
+  const eqVals = equityDesigns.flatMap((d) =>
+    equityCategories.map((c) => d.eq[c.key] ?? 0)
   );
+  const eqMin = Math.min(0, ...eqVals);
+  const eqMax = Math.max(1, ...eqVals);
+  const eqLo = eqMin < 0 ? eqMin * 1.45 : 0;
+  const eqHi = eqMax * 1.18;
+  const EW = 540;
+  const EH = 215;
+  const ePadL = 48;
+  const ePadR = 16;
+  const ePadT = 22;
+  const ePadB = 42;
+  const eY = (v: number) => EH - ePadB - ((v - eqLo) / Math.max(0.1, eqHi - eqLo)) * (EH - ePadT - ePadB);
+  const eY0 = eY(0);
+  const eGroupW = (EW - ePadL - ePadR) / Math.max(1, equityCategories.length);
+  const eBarW = Math.min(20, (eGroupW - 22) / Math.max(1, equityDesigns.length));
+  const eTickVals = [eqLo < -0.1 ? eqMin : null, 0, eqMax * 0.5, eqMax].filter((v): v is number => v !== null);
+  const baseBuilt = data.baseline_storm_h_damage_musd?.All_BuiltUp;
+  const baseCrop = data.baseline_storm_h_damage_musd?.Total_Crop;
+  const hoaThinhD10 = equityDesigns.find((d) => d.id === "D10_L1med_L2_3029_L3_4km")?.eq.hoa_thinh_total;
+  const rta = data.stage1_ladder?.risk_transfer_audit ?? {};
+  const rtaOrder = ["P07_single", "L1", "L1_L2", "L1_L2_L3"].filter((k) => k in rta);
+
+  const firoLeads: Array<{ key: "lead_0h" | "lead_18h" | "lead_30h" | "lead_42h"; label: string }> = [
+    { key: "lead_0h", label: "0h" },
+    { key: "lead_18h", label: "18h" },
+    { key: "lead_30h", label: "30h" },
+    { key: "lead_42h", label: "42h" },
+  ];
+  const firoStratMeta = [
+    { id: "L1_only", label: friendlyFiroStrategyLabel("L1_only", uiLang), color: "#10b981", dash: "" },
+    { id: "L1_L2_15k", label: friendlyFiroStrategyLabel("L1_L2_15k", uiLang), color: "#0ea5e9", dash: "4 2" },
+    { id: "L1_L2_3k", label: friendlyFiroStrategyLabel("L1_L2_3k", uiLang), color: "#f59e0b", dash: "2 2" },
+    { id: "L1_L2_3k_L3", label: friendlyFiroStrategyLabel("L1_L2_3k_L3", uiLang), color: "#6366f1", dash: "" },
+  ];
+  const stormLeadData = data.firo_uncertainty?.lead_time_summary?.[firoStorm] ?? {};
+  const firoSeries = firoStratMeta
+    .map((m) => {
+      const rec = stormLeadData[m.id];
+      if (!rec) return null;
+      const pts = firoLeads.map((l) => {
+        const raw = rec[l.key]?.All_BuiltUp_WME?.dose_change_pct;
+        return typeof raw === "number" ? -raw : null;
+      });
+      if (pts.every((v) => v == null)) return null;
+      return { ...m, pts };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+  const firoMaxRaw = Math.max(1, ...firoSeries.flatMap((s) => s.pts.filter((v): v is number => v !== null)));
+  const firoMaxY = Math.ceil(firoMaxRaw * 1.18 * 2) / 2;
+  const FW = 490;
+  const FH = 190;
+  const fPadL = 44;
+  const fPadR = 148;
+  const fPadT = 18;
+  const fPadB = 28;
+  const fX = (idx: number) => fPadL + (idx / 3) * (FW - fPadL - fPadR);
+  const fY = (v: number) => FH - fPadB - (v / firoMaxY) * (FH - fPadT - fPadB);
+  const firoEndLabels = firoSeries
+    .map((s) => {
+      const lastIdx = s.pts.reduce<number>((acc, v, i) => (v != null ? i : acc), -1);
+      const lastVal = lastIdx >= 0 ? s.pts[lastIdx] : null;
+      if (lastVal == null) return null;
+      return { id: s.id, text: `${s.label} (${lastVal.toFixed(2)}%)`, color: s.color, y: fY(lastVal) };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null)
+    .sort((a, b) => a.y - b.y);
+  for (let i = 1; i < firoEndLabels.length; i++) {
+    if (firoEndLabels[i].y - firoEndLabels[i - 1].y < 12) {
+      firoEndLabels[i].y = firoEndLabels[i - 1].y + 12;
+    }
+  }
+  const hasStormX = Boolean(data.firo_uncertainty?.lead_time_summary?.Storm_X);
 
   return (
     <div className="space-y-2.5 text-xs">
       {c0 && c4 && (
-        <div className="grid grid-cols-2 gap-2 rounded-lg border border-[var(--line)] bg-[var(--subtle)] p-2 sm:grid-cols-4">
+        <div data-tour-id="dss-defense-calibration" className="grid grid-cols-2 gap-2 rounded-lg border border-[var(--line)] bg-[var(--subtle)] p-2 sm:grid-cols-4">
           <div className="col-span-2 sm:col-span-4 text-[11px] font-semibold text-zinc-900 dark:text-[#ededef]">
-            {td.stage}: <span className="font-mono text-emerald-700 dark:text-emerald-300">C0_uncal → C4_d35_n025</span>
+            {td.stage}:{" "}
+            <span className="text-emerald-700 dark:text-emerald-300">
+              {uiLang === "vi" ? "Chưa hiệu chỉnh → Đã hiệu chỉnh độ sâu lòng sông" : "Uncalibrated → Calibrated Riverbed Depth"}
+            </span>
           </div>
           <div>
             <div className="text-[11px] text-[var(--muted)]">{td.lag}</div>
@@ -1120,7 +1204,7 @@ function Paper2DefenseCbaView({
             </div>
           </div>
           <div>
-            <div className="text-[11px] text-[var(--muted)]">RMSE (m)</div>
+            <div className="text-[11px] text-[var(--muted)]">{uiLang === "vi" ? "Sai số mực nước (m)" : "Water Level Error (m)"}</div>
             <div className="font-mono font-semibold tabular-nums">
               {rmse0?.toFixed(3)} → {rmse4?.toFixed(3)}
               {rmseCutPct != null && <span className="ml-1 text-emerald-700 dark:text-emerald-300">(−{rmseCutPct.toFixed(1)}%)</span>}
@@ -1142,12 +1226,13 @@ function Paper2DefenseCbaView({
       )}
 
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
-        <div className="rounded-lg border border-[var(--line)] bg-[var(--subtle)] p-2.5 lg:col-span-7">
+        <div data-tour-id="dss-defense-table" className="rounded-lg border border-[var(--line)] bg-[var(--subtle)] p-2.5 lg:col-span-7">
           <div className="mb-1.5 flex items-center justify-between gap-2">
-            <span className="font-semibold">{td.table} (D00–D11)</span>
+            <span className="font-semibold">{td.table}</span>
             {data.knee_point && (
-              <span className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-[11px] text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">
-                Knee: {data.knee_point.design_id}
+              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">
+                {uiLang === "vi" ? "Cân bằng nhất:" : "Best Balance:"}{" "}
+                {friendlyPortfolioLabel(data.knee_point.design_id, uiLang, true)}
               </span>
             )}
           </div>
@@ -1157,9 +1242,9 @@ function Paper2DefenseCbaView({
                 <tr>
                   <th className="py-1 pr-1.5">{td.code}</th>
                   <th className="pr-1.5">{td.layers}</th>
-                  <th className="pr-1.5 text-right">CAPEX (M$)</th>
-                  <th className="pr-1.5 text-right">E[ΔDose]</th>
-                  <th className="pr-1.5 text-right">BCR p50 [p10–p90]</th>
+                  <th className="pr-1.5 text-right">{uiLang === "vi" ? "Chi phí (triệu $)" : "Build Cost (M$)"}</th>
+                  <th className="pr-1.5 text-right">{uiLang === "vi" ? "Giảm ngập" : "Flood Cut"}</th>
+                  <th className="pr-1.5 text-right">{uiLang === "vi" ? "Lợi ích / 1$ vốn" : "Benefit / $1"}</th>
                   <th className="pr-1.5 text-center">{td.envelope}</th>
                   <th className="text-right">{td.action}</th>
                 </tr>
@@ -1172,27 +1257,23 @@ function Paper2DefenseCbaView({
                     ? isD00BaselineActive
                     : activeRetrofitDesign === row.design_id;
                   const bcr = row.BCR_gated_p10_p50_p90;
-                  const layers = [
-                    row.l1_tier ? row.l1_tier.replace("_", "-") : null,
-                    row.l2_config && row.l2_config !== "none" ? "L2" : null,
-                    row.l3_floodway ? "L3" : null,
-                  ].filter(Boolean).join("+") || "—";
+                  const layers = friendlyLayerSummary(row, uiLang);
                   return (
                     <tr key={row.design_id} className={isActive ? "bg-emerald-50/70 dark:bg-emerald-500/10" : ""}>
-                      <td className="py-1 pr-1.5 font-mono whitespace-nowrap">
-                        {row.label}
+                      <td className="py-1 pr-1.5 whitespace-nowrap">
+                        <span className="font-medium">{friendlyPortfolioLabel(row.design_id, uiLang)}</span>
                         {isKnee && (
-                          <span className="ml-1 rounded bg-amber-100 px-1 text-[11px] font-semibold text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">
-                            Knee
+                          <span className="ml-1 rounded bg-amber-100 px-1 text-[10.5px] font-semibold text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">
+                            {uiLang === "vi" ? "Cân bằng nhất" : "Best Balance"}
                           </span>
                         )}
                         {isMaxBcr && (
-                          <span className="ml-1 rounded bg-emerald-100 px-1 text-[11px] font-semibold text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-200">
-                            Max BCR
+                          <span className="ml-1 rounded bg-emerald-100 px-1 text-[10.5px] font-semibold text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-200">
+                            {uiLang === "vi" ? "Lợi vốn nhất" : "Highest Return"}
                           </span>
                         )}
                       </td>
-                      <td className="pr-1.5 font-mono text-[11px] text-[var(--muted)]">{layers}</td>
+                      <td className="pr-1.5 text-[11px] text-[var(--muted)]">{layers}</td>
                       <td className="pr-1.5 text-right font-mono tabular-nums">
                         {row.CAPEX_MUSD_central != null ? row.CAPEX_MUSD_central.toFixed(1) : "—"}
                       </td>
@@ -1233,27 +1314,30 @@ function Paper2DefenseCbaView({
           </div>
         </div>
 
-        <div className="space-y-2 rounded-lg border border-[var(--line)] bg-[var(--subtle)] p-2.5 lg:col-span-5">
+        <div data-tour-id="dss-defense-bcr-delay" className="space-y-2 rounded-lg border border-[var(--line)] bg-[var(--subtle)] p-2.5 lg:col-span-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-semibold">{td.delay}</span>
-            <div className="flex rounded border border-[var(--line)] bg-[var(--panel)] p-0.5 text-[11px]">
-              {(
-                [
-                  ["sigma_10pct", "σ=10%"],
-                  ["sigma_20pct", "σ=20%"],
-                  ["sigma_30pct", "σ=30%"],
-                ] as const
-              ).map(([k, lbl]) => (
-                <button
-                  key={k}
-                  type="button"
-                  aria-pressed={sigma === k}
-                  onClick={() => setSigma(k)}
-                  className={`rounded px-1.5 py-0.5 font-mono ${sigma === k ? "bg-sky-600 text-white" : ""}`}
-                >
-                  {lbl}
-                </button>
-              ))}
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] text-[var(--muted)]">{uiLang === "vi" ? "Sai số mưa:" : "Rain error:"}</span>
+              <div className="flex rounded border border-[var(--line)] bg-[var(--panel)] p-0.5 text-[11px]">
+                {(
+                  [
+                    ["sigma_10pct", "±10%"],
+                    ["sigma_20pct", "±20%"],
+                    ["sigma_30pct", "±30%"],
+                  ] as const
+                ).map(([k, lbl]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    aria-pressed={sigma === k}
+                    onClick={() => setSigma(k)}
+                    className={`rounded px-1.5 py-0.5 font-mono ${sigma === k ? "bg-sky-600 text-white" : ""}`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -1324,17 +1408,245 @@ function Paper2DefenseCbaView({
             <div className="flex h-36 items-center justify-center text-[11px] text-[var(--muted)]">{td.noSeries}</div>
           )}
 
-          <div className="flex items-center gap-3 text-[11px]">
-            <span className="font-medium text-emerald-700 dark:text-emerald-300">— D06_L1_med</span>
-            <span className="font-medium text-sky-700 dark:text-sky-300">--- D08_L1med_L2_1500</span>
+          <div className="flex flex-wrap items-center gap-3 text-[11px]">
+            <span className="font-medium text-emerald-700 dark:text-emerald-300">— {friendlyPortfolioLabel("D06_L1_med", uiLang, true)}</span>
+            <span className="font-medium text-sky-700 dark:text-sky-300">--- {friendlyPortfolioLabel("D08_L1med_L2_1500", uiLang, true)}</span>
           </div>
           <p className="text-[11px] leading-snug text-[var(--muted)]">{td.tradeoff}</p>
-          {leadKeys.length > 0 && (
-            <p className="rounded border border-[var(--line)] bg-[var(--panel)] px-2 py-1 text-[11px] text-[var(--muted)]">
-              {td.hydraulic}: <span className="font-mono">{leadKeys.join(" / ")}</span>
-            </p>
-          )}
         </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+        {equityDesigns.length > 0 && (
+          <div data-tour-id="dss-defense-equity" className="space-y-2 rounded-lg border border-[var(--line)] bg-[var(--subtle)] p-2.5 lg:col-span-7">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold">
+                {uiLang === "vi"
+                  ? "Công bằng giữa các vùng: Tiền thiệt hại giảm được (Siêu lũ 11/2025, triệu USD)"
+                  : "Fairness Across Areas: Avoided Damage (Nov 2025 Flood, M$)"}
+              </span>
+              {baseBuilt != null && baseCrop != null && (
+                <span className="rounded border border-[var(--line)] bg-[var(--panel)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--muted)]">
+                  {uiLang === "vi" ? "Thiệt hại nền:" : "Baseline:"}{" "}
+                  <strong className="text-zinc-900 dark:text-[#ededef]">${baseBuilt.toFixed(1)}M</strong>{" "}
+                  {uiLang === "vi" ? "nhà ở" : "built-up"} ·{" "}
+                  <strong className="text-zinc-900 dark:text-[#ededef]">${baseCrop.toFixed(1)}M</strong>{" "}
+                  {uiLang === "vi" ? "lúa" : "crop"}
+                </span>
+              )}
+            </div>
+
+            <div className="overflow-x-auto">
+              <svg viewBox={`0 0 ${EW} ${EH}`} className="h-48 w-full min-w-[440px]">
+                {eTickVals.map((tv) => {
+                  const y = eY(tv);
+                  return (
+                    <g key={tv.toFixed(2)}>
+                      <line
+                        x1={ePadL}
+                        x2={EW - ePadR}
+                        y1={y}
+                        y2={y}
+                        stroke={tv === 0 ? "var(--chart-text)" : "var(--chart-grid)"}
+                        strokeDasharray={tv === 0 ? undefined : "3 3"}
+                        strokeWidth={tv === 0 ? 1.2 : 1}
+                        opacity={tv === 0 ? 0.7 : 1}
+                      />
+                      <text x={ePadL - 6} y={y + 3} textAnchor="end" fill="var(--chart-text)" fontSize="9.5">
+                        {tv === 0 ? "0" : `${tv > 0 ? "+" : ""}${tv.toFixed(1)}`}
+                      </text>
+                    </g>
+                  );
+                })}
+                {equityCategories.map((cat, gi) => {
+                  const gx = ePadL + gi * eGroupW;
+                  const totalW = equityDesigns.length * (eBarW + 3) - 3;
+                  const startX = gx + (eGroupW - totalW) / 2;
+                  return (
+                    <g key={cat.key}>
+                      {equityDesigns.map((d, di) => {
+                        const val = d.eq[cat.key] ?? 0;
+                        const yVal = eY(val);
+                        const barY = val >= 0 ? yVal : eY0;
+                        const barH = Math.max(1.5, Math.abs(eY0 - yVal));
+                        const x = startX + di * (eBarW + 3);
+                        const fill = val < 0 ? "#e11d48" : d.color;
+                        return (
+                          <g key={d.id}>
+                            <rect x={x} y={barY} width={eBarW} height={barH} rx="2" fill={fill} />
+                            {val < -0.05 && (
+                              <text
+                                x={x + eBarW / 2}
+                                y={barY + barH + 10}
+                                textAnchor="middle"
+                                fill="#e11d48"
+                                fontSize="8.5"
+                                fontWeight="600"
+                              >
+                                {val.toFixed(2)}
+                              </text>
+                            )}
+                            {d.id === "D10_L1med_L2_3029_L3_4km" && val > 0.2 && (
+                              <text
+                                x={x + eBarW / 2}
+                                y={Math.max(11, barY - 4)}
+                                textAnchor="middle"
+                                fill="var(--chart-text)"
+                                fontSize="8.5"
+                                fontWeight="600"
+                              >
+                                +{val.toFixed(1)}
+                              </text>
+                            )}
+                          </g>
+                        );
+                      })}
+                      <text x={gx + eGroupW / 2} y={EH - 14} textAnchor="middle" fill="var(--chart-text)" fontSize="10">
+                        {cat.label}
+                      </text>
+                    </g>
+                  );
+                })}
+              </svg>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <div className="flex flex-wrap items-center gap-3">
+                {equityDesigns.map((d) => (
+                  <span key={d.id} className="inline-flex items-center gap-1 font-mono">
+                    <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: d.color }} />
+                    {d.short}
+                  </span>
+                ))}
+                <span className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400">
+                  <span className="inline-block h-2.5 w-2.5 rounded-sm bg-rose-600" />
+                  {uiLang === "vi" ? "Tăng thiệt hại (đẩy rủi ro)" : "Added damage (risk transfer)"}
+                </span>
+              </div>
+              {hoaThinhD10 != null && (
+                <span className="text-indigo-700 dark:text-indigo-300">
+                  {uiLang === "vi" ? "Xã Hòa Thịnh (3 biện pháp):" : "Hoa Thinh (3-Layer):"} +${hoaThinhD10.toFixed(2)}M
+                </span>
+              )}
+            </div>
+
+            {rtaOrder.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 rounded border border-[var(--line)] bg-[var(--panel)] px-2 py-1.5 text-[11px]">
+                <span className="font-semibold text-[var(--muted)]">
+                  {uiLang === "vi" ? "Kiểm tra không đẩy ngập sang xóm bên:" : "No Downstream Harm Check:"}
+                </span>
+                {rtaOrder.map((key) => {
+                  const pass = rta[key]?.zone_mean_pass === true;
+                  return (
+                    <span
+                      key={key}
+                      className={`rounded px-1.5 py-0.5 text-[10.5px] font-medium ${pass
+                        ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200"
+                        : "bg-rose-100 text-rose-800 dark:bg-rose-500/20 dark:text-rose-200"
+                        }`}
+                    >
+                      {friendlyRiskTransferKey(key, uiLang)}:{" "}
+                      {pass ? (uiLang === "vi" ? "An toàn" : "Safe") : (uiLang === "vi" ? "Đẩy ngập" : "Shifts Risk")}
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+
+            <p className="text-[11px] leading-snug text-[var(--muted)]">
+              {uiLang === "vi"
+                ? "Chỉ mở cống tại một điểm (CT.01) giảm ngập vùng Tây (+2,51 triệu $) nhưng dồn nước xuống làm tăng thiệt hại vùng Giữa (−0,91 triệu $). Kết hợp cả 3 biện pháp (xả sớm + mở cống + tràn ruộng) giúp cả 3 vùng, xã Hòa Thịnh và ruộng lúa đều giảm thiệt hại cùng lúc."
+                : "Opening culverts in one spot (CT.01 only) helps the West (+$2.51M) but pushes extra water to the Middle (−$0.91M). Combining all three measures (early release, wider culverts, and farmland overflow) reduces damages across all three zones, Hoa Thinh, and cropland together."}
+            </p>
+          </div>
+        )}
+
+        {firoSeries.length > 0 && (
+          <div data-tour-id="dss-defense-firo" className={`space-y-2 rounded-lg border border-[var(--line)] bg-[var(--subtle)] p-2.5 ${equityDesigns.length > 0 ? "lg:col-span-5" : "lg:col-span-12"}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold">
+                {uiLang === "vi"
+                  ? "Hiệu quả xả nước đón lũ theo số giờ biết tin sớm"
+                  : "Benefit of Early Dam Release by Warning Time"}
+              </span>
+              {hasStormX && (
+                <div className="flex rounded border border-[var(--line)] bg-[var(--panel)] p-0.5 text-[11px]">
+                  {(["Storm_H", "Storm_X"] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      aria-pressed={firoStorm === st}
+                      onClick={() => setFiroStorm(st)}
+                      className={`rounded px-1.5 py-0.5 ${firoStorm === st ? "bg-indigo-600 text-white" : ""}`}
+                    >
+                      {st === "Storm_H"
+                        ? (uiLang === "vi" ? "Siêu lũ 11/2025" : "Nov 2025 Flood")
+                        : (uiLang === "vi" ? "Lũ cực đoan (+20%)" : "Extreme +20%")}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <svg viewBox={`0 0 ${FW} ${FH}`} className="h-48 w-full">
+              {[0, 0.5, 1].map((f) => {
+                const v = f * firoMaxY;
+                const y = fY(v);
+                return (
+                  <g key={f}>
+                    <line x1={fPadL} x2={FW - fPadR} y1={y} y2={y} stroke="var(--chart-grid)" strokeDasharray="3 3" />
+                    <text x={fPadL - 6} y={y + 3} textAnchor="end" fill="var(--chart-text)" fontSize="9.5">
+                      {v.toFixed(1)}%
+                    </text>
+                  </g>
+                );
+              })}
+              {firoSeries.map((s) => {
+                let started = false;
+                const d = s.pts
+                  .map((v, i) => {
+                    if (v == null) return null;
+                    const cmd = started ? "L" : "M";
+                    started = true;
+                    return `${cmd} ${fX(i).toFixed(1)} ${fY(v).toFixed(1)}`;
+                  })
+                  .filter(Boolean)
+                  .join(" ");
+                return (
+                  <g key={s.id}>
+                    <path d={d} fill="none" stroke={s.color} strokeWidth="2.2" strokeDasharray={s.dash || undefined} />
+                    {s.pts.map((v, i) =>
+                      v != null ? <circle key={i} cx={fX(i)} cy={fY(v)} r="3" fill={s.color} /> : null
+                    )}
+                  </g>
+                );
+              })}
+              {firoEndLabels.map((lbl) => (
+                <text
+                  key={lbl.id}
+                  x={FW - fPadR + 8}
+                  y={lbl.y + 3}
+                  fill={lbl.color}
+                  fontSize="9.5"
+                  fontWeight="600"
+                >
+                  {lbl.text}
+                </text>
+              ))}
+              {firoLeads.map((l, i) => (
+                <text key={l.key} x={fX(i)} y={FH - 9} textAnchor="middle" fill="var(--chart-text)" fontSize="10">
+                  {l.label}
+                </text>
+              ))}
+            </svg>
+
+            <p className="text-[11px] leading-snug text-[var(--muted)]">
+              {uiLang === "vi"
+                ? "Càng biết lũ sớm (tới 42 giờ), hồ chứa càng xả bớt nước hiệu quả. Ngay cả khi dự báo muộn (0 giờ), việc mở rộng cống và làm tràn ruộng vẫn giữ được mức giảm ngập ổn định."
+                : "Longer warning times (up to 42 h) let reservoirs pre-release more water safely. Even with 0 h warning, wider culverts and farmland overflow still keep a steady baseline flood reduction."}
+            </p>
+          </div>
+        )}
       </div>
     </div>
   );

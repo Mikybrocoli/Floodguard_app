@@ -412,6 +412,16 @@ def test_production_suite():
         ).status_code == 200
         cal = client.get("/api/ops/field-calibration").json()
         assert cal["n_verified_surveys"] >= 1 and cal["mae_m"] is not None
+        hwm_only = {**cal, "n_verified_culverts": 0, "ready_for_simulation": False}
+        with patch.object(ops_db, "compute_field_calibration_profile", return_value=hwm_only):
+            unverified = client.post("/api/predict-flood", json={
+                "discharge_rate": 0.0, "rainfall_24h": 0.0, "retrofit_design_id": "FIELD_VERIFIED",
+                "culvert_alpha": 0.20, "seg_alphas": [0.20, 0.20, 0.20, 0.20],
+            })
+        assert unverified.status_code == 200
+        assert unverified.json()["active_retrofit_design"] is None
+        assert unverified.json()["effective_culvert_alpha"] == 0.06
+        assert unverified.json()["seg_alphas_applied"] is None
         r_fv = client.post(
             "/api/predict-flood",
             json={
@@ -610,7 +620,9 @@ def test_production_suite():
                 "downstream_rain_4zones_mm": [110.0, 140.0, 220.0, 130.0],
                 "tide_level": 1.45,
                 "infra_state": "S2",
+                "compare_baseline": "S2",
                 "culvert_alpha": 0.06,
+                "retrofit_design_id": "D08_L1med_L2_1500",
                 "scada_lag_h": 0,
             },
         )
@@ -622,6 +634,12 @@ def test_production_suite():
         h0 = env_res["horizons"][0]
         assert h0["lead_h"] == 1
         assert h0["hold_q_m3s"] == h0["trend_q_m3s"] == h0["balance_q_m3s"] == env_res["short_lead_096_q_m3s"]
+        balance = env_res["balance_24h_prediction"]
+        assert balance["active_retrofit_design"] == "D08_L1med_L2_1500"
+        assert balance["seg_alphas_applied"] == [0.08393, 0.1637, 0.10786, 0.06718]
+        assert balance["rail_alpha_applied"] == 0.07515 and balance["ql1a_alpha_applied"] == 0.0725
+        assert balance["compare_baseline"] == "S2"
+        assert env_res["horizons"][-1]["balance_area_km2"] == balance["inundated_area_km2"]
         assert "Cận trên" not in env_res["methodology_note_vi"]
         # Verify recession trajectory (inflow < release -> Balance < Hold at +24 h)
         r_env_rec = client.post(
@@ -963,10 +981,157 @@ def test_physics_2d_solver_unit():
     print("13. Physics 2D solver direct unit test OK")
 
 
+def test_task1_hardening_and_bundle():
+    from app.core import config as core_config
+    from app.services import paper2_forecast
+
+    with (
+        patch("app.services.ops_db.OPS_DB_PATH", _TMP_DB),
+        patch("app.services.sar_stac_ingest.SAR_CATALOG_PATH", _TMP_SAR_CAT),
+        TestClient(app) as client,
+    ):
+        # 1. CORS preflight allows DELETE on active telemetry endpoint
+        r_cors = client.options(
+            "/api/ops/telemetry/active",
+            headers={
+                "Origin": "http://localhost:5173",
+                "Access-Control-Request-Method": "DELETE",
+            },
+        )
+        assert r_cors.status_code == 200, r_cors.text
+        allowed = r_cors.headers.get("access-control-allow-methods", "")
+        assert "DELETE" in allowed, f"DELETE missing in CORS allow-methods: {allowed}"
+
+        # 2. Zalo webhook returns 503 in production when secret is unconfigured
+        with patch.object(core_config, "ENV_MODE", "production"), patch.object(
+            core_config, "ZALO_WEBHOOK_SECRET", ""
+        ):
+            r_zalo = client.post("/api/bot/zalo/webhook", json={"event_name": "user_send_text"})
+            assert r_zalo.status_code == 503, r_zalo.text
+
+        # 3. validate_operator_config allows empty EXPERT_ACCESS_PASSWORD, still rejects weak OPERATOR_API_KEY
+        with patch.object(core_config, "ENV_MODE", "production"), patch.object(
+            core_config, "EXPERT_ACCESS_PASSWORD", ""
+        ):
+            core_config.validate_operator_config()
+            with patch.object(core_config, "OPERATOR_API_KEY", "short"):
+                try:
+                    core_config.validate_operator_config()
+                    raise AssertionError("Expected RuntimeError for weak OPERATOR_API_KEY")
+                except RuntimeError:
+                    pass
+
+        # 4. Bundled Paper 2 predictability JSON works even when external results dir is missing
+        bundle_path = core_config.SPATIAL_DIR / "paper2_predictability_bundle.json"
+        assert bundle_path.is_file(), f"Missing bundle: {bundle_path}"
+        with patch.object(paper2_forecast, "RESEARCH_RESULTS_DIR", Path("/nonexistent_results_dir_for_docker_test")):
+            r_pred = client.get("/api/paper2/predictability")
+            assert r_pred.status_code == 200, r_pred.text
+            data = r_pred.json()
+            assert len(data["regimes"]) == 3
+            assert data["s3_nwp_latency"]["w6_cycles"] == 82
+            assert data["s3_nwp_latency"]["w7_cycles"] == 26
+            assert data["zero_s2_ood_16000"]["lsg_raw_csi_015m"] > 0.2
+
+    print("14. Task 1 hardening & Paper 2 bundle tests OK")
+
+
+def test_task2_paper2_defense_equity():
+    with (
+        patch("app.services.ops_db.OPS_DB_PATH", _TMP_DB),
+        patch("app.services.sar_stac_ingest.SAR_CATALOG_PATH", _TMP_SAR_CAT),
+        TestClient(app) as client,
+    ):
+        r = client.get("/api/paper2/defense-portfolios")
+        assert r.status_code == 200, r.text
+        d = r.json()
+        assert d["available"] is True and len(d["portfolios"]) >= 10
+        base = d["baseline_storm_h_damage_musd"]
+        assert base["All_BuiltUp"] > 100 and base["Total_Crop"] > 5
+        by_id = {p["design_id"]: p for p in d["portfolios"]}
+        d01_eq = by_id["D01_P07_single"]["Zone_Equity_Storm_H_MUSD"]
+        d10_eq = by_id["D10_L1med_L2_3029_L3_4km"]["Zone_Equity_Storm_H_MUSD"]
+        assert d01_eq["Zone_M_BuiltUp"] < 0.0, f"Expected D01 risk transfer in Middle zone: {d01_eq}"
+        for k in ("Zone_W_BuiltUp", "Zone_M_BuiltUp", "Zone_E_BuiltUp", "hoa_thinh_total", "crop_total"):
+            assert d10_eq[k] > 0.0, f"Expected D10 positive avoided damage for {k}: {d10_eq}"
+        rta = d["stage1_ladder"]["risk_transfer_audit"]
+        assert rta["P07_single"]["zone_mean_pass"] is False
+        assert rta["L1_L2_L3"]["zone_mean_pass"] is True
+        l1_leads = d["firo_uncertainty"]["lead_time_summary"]["Storm_H"]["L1_only"]
+        for lk in ("lead_0h", "lead_18h", "lead_30h", "lead_42h"):
+            assert lk in l1_leads, f"Missing {lk} in FIRO lead_time_summary"
+    print("15. Task 2 Paper 2 spatial equity & FIRO lead-time tests OK")
+
+
+def test_assistant_chat_endpoint():
+    from unittest.mock import AsyncMock
+    from app.core import config as core_config
+
+    with (
+        patch("app.services.ops_db.OPS_DB_PATH", _TMP_DB),
+        patch("app.services.sar_stac_ingest.SAR_CATALOG_PATH", _TMP_SAR_CAT),
+        TestClient(app) as client,
+    ):
+        # 1. Fallback response in VI and EN when Gemini key is absent
+        with patch.object(core_config, "GEMINI_API_KEY", ""):
+            r_vi = client.post(
+                "/api/assistant/chat",
+                json={
+                    "message": "S0 S1 S2 là gì?",
+                    "portal": "dss",
+                    "lang": "vi",
+                    "step_title": "Trạng thái hạ tầng",
+                },
+            )
+            assert r_vi.status_code == 200, r_vi.text
+            d_vi = r_vi.json()
+            assert d_vi["source"] == "fallback" and "CT.01" in d_vi["reply"]
+
+            r_en = client.post(
+                "/api/assistant/chat",
+                json={
+                    "message": "Why is no flood color shown?",
+                    "portal": "citizen",
+                    "lang": "en",
+                    "live_mode": "BACKGROUND_WATCH",
+                },
+            )
+            assert r_en.status_code == 200, r_en.text
+            d_en = r_en.json()
+            assert d_en["source"] == "fallback" and "Background Watch" in d_en["reply"]
+
+        # 2. Mocked Gemini response returns source="gemini"
+        with patch(
+            "app.api.routes.ask_webgis_tutorial_assistant",
+            new=AsyncMock(return_value="Đây là câu trả lời thử nghiệm từ Gemini."),
+        ):
+            r_ai = client.post(
+                "/api/assistant/chat",
+                json={
+                    "message": "Giải thích bước này giúp mình",
+                    "portal": "citizen",
+                    "lang": "vi",
+                    "history": [{"role": "user", "text": "Xin chào"}],
+                },
+            )
+            assert r_ai.status_code == 200, r_ai.text
+            d_ai = r_ai.json()
+            assert d_ai["source"] == "gemini" and "Gemini" in d_ai["reply"]
+
+        # 3. Empty message rejected with 422
+        r_bad = client.post("/api/assistant/chat", json={"message": ""})
+        assert r_bad.status_code == 422
+
+    print("16. Assistant chat endpoint tests OK")
+
+
 if __name__ == "__main__":
     try:
         test_production_suite()
         test_physics_2d_solver_unit()
+        test_task1_hardening_and_bundle()
+        test_task2_paper2_defense_equity()
+        test_assistant_chat_endpoint()
         print("ALL_PRODUCTION_TESTS_PASSED")
     finally:
         gc.collect()

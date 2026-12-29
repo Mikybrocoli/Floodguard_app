@@ -4,6 +4,8 @@ WORKDIR /build/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY frontend/ ./
+ARG VITE_SCOPE=full
+ENV VITE_SCOPE=$VITE_SCOPE
 RUN npm run build
 
 # Stage 2: Production FastAPI + LightGBM + 2D Physics Server
