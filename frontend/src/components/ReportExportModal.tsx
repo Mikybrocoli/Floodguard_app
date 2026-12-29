@@ -70,6 +70,8 @@ export function ReportExportModal({
     infra_state: infraState,
     compare_baseline: compareBaseline,
     engine_mode: engineMode,
+    init_state_mode: prediction.warm_start_info ? "warm_live" as const : "cold" as const,
+    warm_start_version: prediction.warm_start_info?.version,
     culvert_alpha: culvertAlpha,
     seg_alphas: segAlphas,
     retrofit_design_id: retrofitDesignId,
@@ -161,6 +163,13 @@ export function ReportExportModal({
               <span className="font-mono tabular-nums">{new Date().toLocaleString("vi-VN")}</span> • Phiên bản dữ liệu: v{prediction.data_version} • Chế độ:{" "}
               <b>{prediction.engine_mode_used === "lsg_hybrid" ? "Chi tiết (2D)" : "Nhanh (AI)"}</b> • Mức cảnh báo:{" "}
               <b className="text-slate-900 dark:text-slate-100">{prediction.alert_label_vi}</b>
+              {prediction.warm_start_info && (
+                <p>{prediction.warm_start_info.status === "ready"
+                  ? `Nền SCADA · ${prediction.warm_start_info.antecedent_hours.toFixed(1)} giờ trước dự báo`
+                  : "Dùng nền khô cho lần dự báo này"}
+                  {prediction.warm_start_info.observed_until && " · " + new Date(prediction.warm_start_info.observed_until).toLocaleString("vi-VN")}
+                </p>
+              )}
             </div>
           </div>
 

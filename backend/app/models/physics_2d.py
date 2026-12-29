@@ -188,6 +188,11 @@ def run_2d_inertial_solver(
     l3_floodway: bool = False,
     l1_tier: Optional[str] = None,
     diagnostics: Optional[Dict[str, Any]] = None,
+    initial_state: Optional[Dict[str, np.ndarray]] = None,
+    inflow_series: Optional[Tuple[np.ndarray, np.ndarray]] = None,
+    capture_final_state: bool = False,
+    tide_offset_s: float = 0.0,
+    hourly_rain: Optional[Tuple[np.ndarray, np.ndarray]] = None,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Run vectorized 2D local-inertial shallow-water solver on a prepared mesh dictionary.
 
@@ -313,6 +318,13 @@ def run_2d_inertial_solver(
 
     qx = np.zeros((H, W - 1), dtype=np.float32)
     qy = np.zeros((H - 1, W), dtype=np.float32)
+    if initial_state is not None:
+        for name, target in (("h", h), ("qx", qx), ("qy", qy), ("dur_h", dur_h)):
+            source = initial_state[name]
+            if source.shape != target.shape or not np.isfinite(source).all():
+                raise ValueError(f"Invalid restart field {name}")
+            target[:] = source
+        h_max = h.copy()
 
     rain_denom_s = 86400.0 if rain_rate_per_24h else (sim_hours * 3600.0)
     rain_grid_ms: Optional[np.ndarray] = None
@@ -364,14 +376,20 @@ def run_2d_inertial_solver(
         else:
             q_frac = 1.0 - 0.55 * ((t_eval - t_peak) / max(total_sec - t_peak, 1.0))
 
-        q_cur = q_peak_m3s * q_frac
+        q_cur = (np.interp(t_eval, *inflow_series) if inflow_series is not None
+                 else q_peak_m3s * q_frac)
         h[inflow_mask] += np.float32((q_cur / (n_inflow * cell_area)) * dt)
-        if rain_grid_ms is not None:
+        if hourly_rain is not None:
+            # Accumulated precipitation in mm at interval edges conserves rain
+            # even when an adaptive step straddles an hourly boundary.
+            mm0, mm1 = np.interp([t, t + dt], *hourly_rain)
+            h[~ocean_mask] += np.float32((mm1 - mm0) * runoff_coeff / 1000.0)
+        elif rain_grid_ms is not None:
             h += rain_grid_ms * dt32
         else:
             h[~ocean_mask] += np.float32(rain_rate_ms * dt)
         tide_cur = (
-            max(0.2, tide_m + 0.35 * math.sin(2.0 * math.pi * t_eval / (12.42 * 3600.0)))
+            max(0.2, tide_m + 0.35 * math.sin(2.0 * math.pi * (t_eval + tide_offset_s) / (12.42 * 3600.0)))
             if dynamic_tide
             else tide_m
         )
@@ -452,6 +470,8 @@ def run_2d_inertial_solver(
         diagnostics["l3_total_faces"] = int(l3_ix[0].size + l3_iy[0].size)
         diagnostics["l3_max_head_m"] = round(float(l3_max_head), 3) if l3_max_head > -900.0 else None
 
+    if capture_final_state and diagnostics is not None:
+        diagnostics["final_state"] = {"h": h, "qx": qx, "qy": qy, "dur_h": dur_h}
     return h_max, dur_h, haz_max
 
 

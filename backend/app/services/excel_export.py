@@ -222,6 +222,13 @@ def build_operational_report_xlsx(
     for idx, act in enumerate(pred.recommended_actions, start=1):
         s1_rows.append([f"Khuyến nghị {idx}", act, "Hành động PCTT"])
 
+    if warm := getattr(pred, "warm_start_info", None):
+        s1_rows.extend([
+            ["Nền nước đầu kỳ SCADA", warm.status, warm.version],
+            ["Thời gian mô phỏng trước dự báo", warm.antecedent_hours, "giờ"],
+            ["Mốc dữ liệu cuối kỳ", warm.observed_until, "UTC"],
+        ])
+
     # Sheet 2: Road Segments
     s2_rows: List[Sequence[Any]] = [
         ["Phân đoạn hành lang", "Trạng thái", "Sâu cực đại (m)", "Sâu trung bình (m)", "Cảnh báo (%)", "Chia cắt ≥0,30m (%)"],

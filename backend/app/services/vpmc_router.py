@@ -222,6 +222,48 @@ def route_live_scada_vpmc(
     n_steps = int(math.ceil(total_s / DT_ROUTE_S)) + 1
     t_grid_s = np.linspace(0.0, total_s, n_steps)
 
+    _, summary = _route_series(sbh_rows, sh_rows, t_start, t_end, t_grid_s, soil_moisture)
+    return summary
+
+
+def route_scada_series_vpmc(rows, now):
+    """Route the common, contiguous observed period of both reservoirs in UTC."""
+    groups = {}
+    for row in rows:
+        rid = str(row.get("reservoir_id"))
+        ts = _parse_iso_utc(row.get("obs_datetime_iso"))
+        if rid not in ("27", "71") or str(row.get("qc_flag", "OK")).upper() != "OK" or ts is None or ts > now:
+            continue
+        fields = ["sum_qx_m3s"] if rid == "27" else ["sum_qx_m3s", "qxm_m3s"]
+        try:
+            values = [float(row[k]) for k in fields]
+        except (KeyError, ValueError, TypeError):
+            continue
+        if not all(math.isfinite(v) and v >= 0 for v in values):
+            continue
+        groups.setdefault(rid, {})[ts] = row
+    if any(len(groups.get(rid, {})) < 3 for rid in ("27", "71")):
+        return None
+    end = min(max(group) for group in groups.values())
+    start = end - timedelta(hours=72)
+    for group in groups.values():
+        stamps = sorted(ts for ts in group if ts <= end)
+        if len(stamps) < 3 or end - stamps[-1] > timedelta(hours=3):
+            return None
+        start = max(start, stamps[0])
+        for left, right in zip(stamps, stamps[1:]):
+            if right - left > timedelta(hours=3):
+                start = max(start, right)
+    span = (end - start).total_seconds()
+    if span < 7200:
+        return None
+    grid = np.linspace(0, span, math.ceil(span / DT_ROUTE_S) + 1)
+    discharge, _ = _route_series(list(groups["27"].values()), list(groups["71"].values()),
+                                 start, end, grid, 0.42)
+    return start.timestamp() + grid, discharge
+
+
+def _route_series(sbh_rows, sh_rows, t_start, t_end, t_grid_s, soil_moisture):
     q_sbh_raw = _build_causal_series(sbh_rows, t_end, t_grid_s, t_start, "sum_qx_m3s")
     q_sh_xm_raw = _build_causal_series(sh_rows, t_end, t_grid_s, t_start, "qxm_m3s") if sh_rows else np.zeros_like(t_grid_s)
 
@@ -254,12 +296,12 @@ def route_live_scada_vpmc(
     q_sh_part = float(max(0.0, q_inlet_main[-1] - q_inlet_sbh[-1]) + q_sc_ba[-1])
     q_routed = round(min(20000.0, max(0.0, float(q_inlet_main[-1] + q_sc_ba[-1]))), 2)
 
-    return {
+    return np.clip(q_inlet_main + q_sc_ba, 0, 20000), {
         "routed_confluence_m3s": q_routed,
         "routing_method": "vpmc_4reach",
         "tau_sbh_h": round(float(tau_r1[-1] + tau_r3[-1]), 2),
         "tau_sh_h": round(float(tau_r2a[-1] + tau_r3[-1]), 2) if sh_rows else None,
         "sbh_part_m3s": round(q_sbh_part, 2),
         "sh_part_m3s": round(q_sh_part, 2),
-        "n_history_points": len(sbh_times),
+        "n_history_points": len({_parse_iso_utc(r["obs_datetime_iso"]) for r in sbh_rows}),
     }

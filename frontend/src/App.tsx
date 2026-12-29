@@ -24,6 +24,7 @@ import {
   getOpsSummary,
   getSpatialLayer,
   getSyncStatus,
+  getWarmStartStatus,
   inspectPoint,
   predictFlood,
   readPaper2ShareParams,
@@ -70,7 +71,7 @@ const DailyFloodHistoryModal = lazy(() =>
 
 type DockPanel = FloatingControlGroup | "analytics";
 
-function liveScenarioInputs(live: LiveConditionsResponse | null, ops: OpsSummary | null) {
+function liveScenarioInputs(live: LiveConditionsResponse | null, ops: OpsSummary | null, warm: boolean) {
   const now = Date.now();
   const recent = (iso: string | null | undefined, maxAgeMs: number) => {
     const age = now - Date.parse(iso ?? "");
@@ -81,15 +82,23 @@ function liveScenarioInputs(live: LiveConditionsResponse | null, ops: OpsSummary
   const weather = live?.source_mode === "live_open_meteo" && !live.is_stale &&
     recent(live.fetched_at, 20 * 60_000) && live.valid_at ? live : null;
   const evn = weather?.evn_scada;
-  const validEvn = evn?.available && [evn.sbh, evn.song_hinh].every(
-    (dam) => dam?.sum_qx_m3s != null && recent(dam.obs_datetime_iso, 6 * 3600_000)
+  const validEvn = Boolean(
+    evn?.available &&
+      [evn.sbh, evn.song_hinh].some(
+        (dam) => dam?.sum_qx_m3s != null && recent(dam.obs_datetime_iso, 24 * 3600_000)
+      )
   );
-  const q = active?.discharge_rate ?? (weather?.discharge_source === "evn_scada" && validEvn
-    ? weather.effective_discharge_m3s : weather?.discharge_source === "glofas" ? weather.glofas_cung_son_m3s : null);
+  const q = active?.discharge_rate ?? (
+    weather?.discharge_source === "evn_scada" && validEvn
+      ? weather.effective_discharge_m3s
+      : weather?.discharge_source === "glofas" || weather?.discharge_source === "evn_scada"
+        ? weather.glofas_cung_son_m3s
+        : null
+  );
   // MET Norway supplies a forecast only. Its 0 mm for the past day is a placeholder.
   const station = weather?.provider.includes("Open-Meteo")
     ? weather.stations.find((item) => item.id === "Hoa_Thinh") : null;
-  const rain = active?.rainfall_24h ?? station?.rain_last_24h_mm;
+  const rain = active?.rainfall_24h ?? (warm ? station?.rain_next_24h_mm : station?.rain_last_24h_mm);
   const marine = weather?.tide_source === "open_meteo_marine" || weather?.tide_source === "open_meteo_marine_browser";
   const tide = active?.tide_level ?? (marine ? weather?.suggested_inputs?.tide_level : null);
   if (!live && !active) return null;
@@ -100,7 +109,7 @@ function liveScenarioInputs(live: LiveConditionsResponse | null, ops: OpsSummary
     ? fieldCalibration.seg_alphas : null;
   const key = JSON.stringify([source, active?.id, rainRef, weather?.valid_at,
     source === "evn_scada" ? [evn?.sbh?.obs_datetime_iso, evn?.song_hinh?.obs_datetime_iso] : null,
-    q, rain, tide, fieldCulvertAlphas]);
+    q, rain, tide, fieldCulvertAlphas, warm]);
   return { key, q, rain, tide, rainRef, useFieldCulverts: fieldCulvertAlphas !== null };
 }
 
@@ -153,7 +162,8 @@ function parseInitialParams() {
     ? ["q", "r", "t", "s", "b", "m", "a", "p", "lat"]
     : ["q", "r", "t", "s", "b", "m", "a", "p", "lat", "ch", "l1", "ra", "qa", "l3", "sa"];
   return {
-    hasUrlParams: urlKeys.some((key) => sp.has(key)),
+    hasUrlParams: sp.has("warm") || urlKeys.some((key) => sp.has(key)),
+    warm: sp.get("warm") === "1",
     q: num("q", 290, 0, 20000),
     r: num("r", 0, 0, 500),
     t: num("t", 1.4, 0.5, 2.5),
@@ -214,6 +224,18 @@ function DssWorkspace({
   const [tideLevel, setTideLevel] = useState<number>(init.t);
   const [infraState, setInfraState] = useState<InfraState>(init.s);
   const [compareBaseline, setCompareBaseline] = useState<BaselineState>(init.b);
+  const [initStateMode, setInitStateMode] = useState<"cold" | "warm_live">(init.warm ? "warm_live" : "cold");
+  const [liveWarmVersion, setLiveWarmVersion] = useState<string | null>(null);
+  useEffect(() => {
+    if (!autoLiveMode || initStateMode !== "warm_live") return;
+    const ctrl = new AbortController();
+    const refresh = () => getWarmStartStatus(ctrl.signal)
+      .then((status) => { if (!ctrl.signal.aborted) setLiveWarmVersion(status.version); })
+      .catch(() => {});
+    void refresh();
+    const timer = window.setInterval(refresh, 60_000);
+    return () => { ctrl.abort(); window.clearInterval(timer); };
+  }, [autoLiveMode, initStateMode]);
   const [engineMode, setEngineMode] = useState<EngineMode>(init.m);
   const [culvertAlpha, setCulvertAlpha] = useState<number>(init.a);
   const [segAlphas, setSegAlphas] = useState<number[] | null>(init.sa);
@@ -359,7 +381,8 @@ function DssWorkspace({
 
   const downstreamRain4ZonesMm = useMemo(() => {
     if (!use4ZoneRain) return null;
-    const liveLast4 = liveConditions?.downstream_rain_4zones_last24h_mm;
+    const liveLast4 = initStateMode === "warm_live" ? liveConditions?.downstream_rain_4zones_next24h_mm
+      : liveConditions?.downstream_rain_4zones_last24h_mm;
     if (autoLiveMode && liveLast4 && liveLast4.length === 4 && !liveConditions?.is_stale) {
       return liveLast4.map((v) => Number(v.toFixed(1)));
     }
@@ -376,12 +399,13 @@ function DssWorkspace({
       Number((rainfall24h * 1.24).toFixed(1)),
       Number((rainfall24h * 0.92).toFixed(1)),
     ];
-  }, [autoLiveMode, use4ZoneRain, liveConditions, rainfall24h]);
+  }, [autoLiveMode, use4ZoneRain, liveConditions, rainfall24h, initStateMode]);
 
-  const liveInputs = autoLiveMode ? liveScenarioInputs(liveConditions, opsSummary) : null;
+  const liveInputs = autoLiveMode ? liveScenarioInputs(liveConditions, opsSummary, initStateMode === "warm_live") : null;
   const liveReady = !!liveInputs && appliedLiveKey === liveInputs.key &&
     [liveInputs.q, liveInputs.rain, liveInputs.tide].every(Number.isFinite);
   const forecastScenario = useMemo(() => ({
+    init_state_mode: initStateMode,
     rainfall_24h: rainfall24h,
     tide_level: tideLevel,
     compare_baseline: compareBaseline,
@@ -398,20 +422,22 @@ function DssWorkspace({
     downstream_rain_4zones_mm: downstreamRain4ZonesMm,
     custom_barriers: customBarriers,
   }), [
-    rainfall24h, tideLevel, compareBaseline, engineMode, infraState, culvertAlpha, segAlphas,
+    rainfall24h, tideLevel, compareBaseline, engineMode, initStateMode, infraState, culvertAlpha, segAlphas,
     retrofitDesignId, channelProfile, l1Tier, railAlpha, ql1aAlpha, l3Floodway,
     downstreamRain4ZonesMm, customBarriers,
   ]);
-  const effectiveMode: EngineMode = willUsePhysicsEngine(forecastScenario) && metadata?.lsg_available
+  const effectiveMode: EngineMode = willUsePhysicsEngine(forecastScenario) && (metadata?.lsg_available || (initStateMode === "warm_live" && metadata?.warm_start_available))
     ? "lsg_hybrid" : "fast_lgbm";
   const scenarioKey = JSON.stringify([
     autoLiveMode ? liveInputs?.key ?? "waiting" : "manual",
+    autoLiveMode && initStateMode === "warm_live" ? liveWarmVersion : null,
     dischargeRate,
     rainfall24h,
     tideLevel,
     infraState,
     compareBaseline,
     engineMode,
+    initStateMode,
     culvertAlpha,
     segAlphas,
     retrofitDesignId,
@@ -529,6 +555,7 @@ function DssWorkspace({
         compare_baseline: compareBaseline,
         cross_section_lat: crossSectionLat,
         engine_mode: engineMode,
+        init_state_mode: initStateMode,
         culvert_alpha: culvertAlpha,
         seg_alphas: segAlphas,
         retrofit_design_id: retrofitDesignId,
@@ -616,6 +643,7 @@ function DssWorkspace({
     compareBaseline,
     crossSectionLat,
     engineMode,
+    initStateMode,
     culvertAlpha,
     segAlphas,
     retrofitDesignId,
@@ -708,13 +736,15 @@ function DssWorkspace({
     const rainLabel = liveInputs.rainRef
       ? { vi: `Công điện · ${liveInputs.rainRef}`, en: `Dispatch · ${liveInputs.rainRef}` }
       : Number.isFinite(liveInputs.rain)
-        ? { vi: "Open-Meteo · Hòa Thịnh (24h qua)", en: "Open-Meteo · Hòa Thịnh (past 24h)" }
-        : { vi: "Chưa có số liệu mưa 24h", en: "Past 24h rainfall unavailable" };
+        ? (initStateMode === "warm_live"
+            ? { vi: "Open-Meteo · Hòa Thịnh (24h tới)", en: "Open-Meteo · Hòa Thịnh (next 24h)" }
+            : { vi: "Open-Meteo · Hòa Thịnh (24h qua)", en: "Open-Meteo · Hòa Thịnh (past 24h)" })
+        : { vi: "Chưa có số liệu mưa 24h", en: "24h rainfall unavailable" };
     setRainfallReferenceName({
       vi: rainLabel.vi + (missingVi.length ? ` · Thiếu số liệu ${missingVi.join(", ")}` : ""),
       en: rainLabel.en + (missingEn.length ? ` · Missing ${missingEn.join(", ")}` : ""),
     });
-  }, [appliedLiveKey, liveInputs]);
+  }, [appliedLiveKey, liveInputs, initStateMode]);
 
   // Keep /dss clean while in Auto-Live mode so F5 keeps auto-updating; write query params in Manual mode
   useEffect(() => {
@@ -734,6 +764,7 @@ function DssWorkspace({
       a: String(culvertAlpha),
       lat: String(crossSectionLat),
     });
+    if (initStateMode === "warm_live") q.set("warm", "1");
     if (retrofitDesignId) q.set("p", retrofitDesignId);
     if (!IS_PAPER1_ONLY) {
       if (channelProfile !== "c4_d35_n025") q.set("ch", channelProfile);
@@ -744,7 +775,7 @@ function DssWorkspace({
       if (segAlphas && segAlphas.length === 4) q.set("sa", segAlphas.join(","));
     }
     window.history.replaceState(null, "", `/dss?${q.toString()}`);
-  }, [autoLiveMode, dischargeRate, rainfall24h, tideLevel, infraState, compareBaseline, engineMode, culvertAlpha, segAlphas, retrofitDesignId, channelProfile, l1Tier, railAlpha, ql1aAlpha, l3Floodway, crossSectionLat]);
+  }, [autoLiveMode, dischargeRate, rainfall24h, tideLevel, infraState, compareBaseline, engineMode, initStateMode, culvertAlpha, segAlphas, retrofitDesignId, channelProfile, l1Tier, railAlpha, ql1aAlpha, l3Floodway, crossSectionLat]);
 
   const handleManualSync = () => {
     if (!operatorKey) {
@@ -815,6 +846,8 @@ function DssWorkspace({
           infra_state: infraState,
           compare_baseline: compareBaseline,
           engine_mode: engineMode,
+          init_state_mode: initStateMode,
+          warm_start_version: predictionSnapshot.data.warm_start_info?.version,
           culvert_alpha: culvertAlpha,
           seg_alphas: segAlphas,
           retrofit_design_id: retrofitDesignId,
@@ -862,6 +895,7 @@ function DssWorkspace({
     infraState,
     compareBaseline,
     engineMode,
+    initStateMode,
     culvertAlpha,
     segAlphas,
     retrofitDesignId,
@@ -886,6 +920,7 @@ function DssWorkspace({
   }, [autoLiveMode, refreshLive, refreshOpsData]);
 
   const handleSelectPreset = (p: PresetScenario) => {
+    setInitStateMode("cold");
     setAutoLiveMode(false);
     setActivePresetId(p.id);
     setDischargeRate(p.discharge_rate);
@@ -916,6 +951,7 @@ function DssWorkspace({
     infraState?: InfraState;
     compareBaseline?: BaselineState;
     engineMode?: EngineMode;
+    initStateMode?: "cold" | "warm_live";
     culvertAlpha?: number;
     segAlphas?: number[] | null;
     retrofitDesignId?: string | null;
@@ -963,6 +999,7 @@ function DssWorkspace({
       setCompareBaseline(next.compareBaseline);
       barrierSwitchedBaselineRef.current = null;
     }
+    if (next.initStateMode !== undefined) setInitStateMode(next.initStateMode);
     if (next.engineMode !== undefined) setEngineMode(next.engineMode);
     if (next.culvertAlpha !== undefined) setCulvertAlpha(next.culvertAlpha);
     if (next.segAlphas !== undefined) setSegAlphas(next.segAlphas);
@@ -1034,6 +1071,8 @@ function DssWorkspace({
         infra_state: infraState,
         compare_baseline: compareBaseline,
         engine_mode: engineMode,
+        init_state_mode: initStateMode,
+        warm_start_version: prediction.warm_start_info?.version,
         culvert_alpha: culvertAlpha,
         seg_alphas: segAlphas,
         retrofit_design_id: retrofitDesignId,
@@ -1071,6 +1110,7 @@ function DssWorkspace({
       a: String(culvertAlpha),
       lat: String(crossSectionLat),
     });
+    if (initStateMode === "warm_live") q.set("warm", "1");
     if (retrofitDesignId) q.set("p", retrofitDesignId);
     if (!IS_PAPER1_ONLY) {
       if (channelProfile !== "c4_d35_n025") q.set("ch", channelProfile);
@@ -1507,6 +1547,10 @@ function DssWorkspace({
       )}
 
       <ScenarioControlPanel
+        initStateMode={initStateMode}
+        warmStartAvailable={Boolean(metadata?.warm_start_available)}
+        onInitStateModeChange={setInitStateMode}
+        warmInfo={prediction?.warm_start_info}
         uiLang={uiLang}
         activeGroup={activePanel === "analytics" ? null : activePanel}
         presets={metadata?.presets ?? []}
@@ -1699,6 +1743,7 @@ function DssWorkspace({
             lsgAvailable={Boolean(metadata?.lsg_available)}
             onClose={() => setHistoryOpen(false)}
             onApplyReplay={(day: DailyHistoryDay) => {
+              setInitStateMode("cold");
               setAutoLiveMode(false);
               setActivePresetId(null);
               setDischargeRate(day.discharge_rate_m3s);

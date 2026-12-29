@@ -51,7 +51,7 @@ from app.schemas.flood import (
     PublicUncertaintySummary,
     StacIngestRequest,
 )
-from app.services import evn_scada, excel_export, live_weather, ops_db, paper2_forecast, photo_storage, sar_stac_ingest
+from app.services import warm_start, evn_scada, excel_export, live_weather, ops_db, paper2_forecast, photo_storage, sar_stac_ingest
 
 router = APIRouter(prefix="/api", tags=["flood"])
 
@@ -135,6 +135,7 @@ def get_metadata():
             hotspot_meta["max_delta_h_m"] = float(gap_c["max_delta_H_CT01_30m_m"])
     return {
         "presets": PRESET_SCENARIOS,
+        "warm_start_available": eng.c4_lsg_available,
         "c4_available": eng.c4_available,
         "paper2_defense_cba": m.get("paper2_defense_cba", {}),
         "sar_overlays": sar_stac_ingest.load_sar_catalog(),
@@ -278,6 +279,8 @@ def get_cross_section(
     rail_alpha: float = Query(0.06, ge=0.01, le=0.40),
     ql1a_alpha: float = Query(0.06, ge=0.01, le=0.40),
     l3_floodway: bool = Query(False),
+    init_state_mode: Literal["cold", "warm_live"] = Query("cold"),
+    warm_start_version: Optional[str] = Query(None, max_length=80),
 ):
     seg_alphas = _parse_optional_seg_alphas(seg_alphas_json)
     rain4, barriers = _parse_optional_spatial_overrides(downstream_rain_4zones_json, custom_barriers_json)
@@ -285,6 +288,7 @@ def get_cross_section(
     h_act, h_base, _, _, _, _, _, _ = eng.predict_grids(
         discharge_rate, rainfall_24h, tide_level, infra_state, compare_baseline, engine_mode, culvert_alpha, retrofit_design_id, seg_alphas, rain4, barriers,
         channel_profile=channel_profile, l1_tier=l1_tier, rail_alpha=rail_alpha,
+        init_state_mode=init_state_mode, warm_start_version=warm_start_version,
         ql1a_alpha=ql1a_alpha, l3_floodway=l3_floodway,
     )
     return eng.extract_cross_section_from_grids(
@@ -312,6 +316,8 @@ def point_inspect(
     rail_alpha: float = Query(0.06, ge=0.01, le=0.40),
     ql1a_alpha: float = Query(0.06, ge=0.01, le=0.40),
     l3_floodway: bool = Query(False),
+    init_state_mode: Literal["cold", "warm_live"] = Query("cold"),
+    warm_start_version: Optional[str] = Query(None, max_length=80),
 ):
     seg_alphas = _parse_optional_seg_alphas(seg_alphas_json)
     rain4, barriers = _parse_optional_spatial_overrides(downstream_rain_4zones_json, custom_barriers_json)
@@ -319,8 +325,20 @@ def point_inspect(
     return eng.inspect_point(
         lat, lon, discharge_rate, rainfall_24h, tide_level, infra_state, compare_baseline, engine_mode, culvert_alpha, retrofit_design_id, rain4, barriers,
         channel_profile=channel_profile, l1_tier=l1_tier, rail_alpha=rail_alpha,
+        init_state_mode=init_state_mode, warm_start_version=warm_start_version,
         ql1a_alpha=ql1a_alpha, l3_floodway=l3_floodway, seg_alphas=seg_alphas,
     )
+
+
+@router.get("/warm-start/status")
+def warm_start_status():
+    return warm_start.manager.get(get_engine().warm_mesh_id).summary()
+
+
+@router.post("/warm-start/reset")
+def reset_warm_start(x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")):
+    _require_operator_key(x_api_key)
+    return warm_start.manager.reset().summary()
 
 
 @router.get("/live-conditions")
@@ -640,6 +658,8 @@ async def export_report_xlsx(
     rail_alpha: float = Query(0.06, ge=0.01, le=0.40),
     ql1a_alpha: float = Query(0.06, ge=0.01, le=0.40),
     l3_floodway: bool = Query(False),
+    init_state_mode: Literal["cold", "warm_live"] = Query("cold"),
+    warm_start_version: Optional[str] = Query(None, max_length=80),
 ):
     version = sync_manager.data_version
     if data_version is not None and data_version != version:
@@ -660,6 +680,7 @@ async def export_report_xlsx(
         downstream_rain_4zones_mm=rain4,
         custom_barriers=barriers,
         channel_profile=channel_profile, l1_tier=l1_tier, rail_alpha=rail_alpha,
+        init_state_mode=init_state_mode, warm_start_version=warm_start_version,
         ql1a_alpha=ql1a_alpha, l3_floodway=l3_floodway,
     )
     pred = await asyncio.to_thread(eng.predict_scenario, req)
@@ -694,6 +715,8 @@ def export_scenario_geojson(
     rail_alpha: float = Query(0.06, ge=0.01, le=0.40),
     ql1a_alpha: float = Query(0.06, ge=0.01, le=0.40),
     l3_floodway: bool = Query(False),
+    init_state_mode: Literal["cold", "warm_live"] = Query("cold"),
+    warm_start_version: Optional[str] = Query(None, max_length=80),
 ):
     version = sync_manager.data_version
     if data_version is not None and data_version != version:
@@ -714,6 +737,7 @@ def export_scenario_geojson(
         downstream_rain_4zones_mm=rain4,
         custom_barriers=barriers,
         channel_profile=channel_profile, l1_tier=l1_tier, rail_alpha=rail_alpha,
+        init_state_mode=init_state_mode, warm_start_version=warm_start_version,
         ql1a_alpha=ql1a_alpha, l3_floodway=l3_floodway,
     )
     fc = eng.export_scenario_geojson(req)

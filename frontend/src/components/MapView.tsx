@@ -147,6 +147,7 @@ export function MapView({
     window.matchMedia("(min-width: 1140px) and (min-height: 700px)").matches
   );
   const isHotspot = overlayMode === "nested_30m_hotspot";
+  const antecedentHours = prediction?.warm_start_info?.antecedent_hours ?? 0;
   const effectiveCrossLat = prediction?.cross_section?.latitude_deg ?? crossSectionLat;
   const csPoints = prediction?.cross_section?.points;
   const transectStartLon = csPoints && csPoints.length >= 2 ? csPoints[0].lon : TRANSECT_ENDS[0];
@@ -1252,8 +1253,8 @@ export function MapView({
         {overlayMode === "duration" && (
           <div className="legend-scale duration">
             <span>{t.durMin}</span>
-            <span>{t.durMid}</span>
-            <span>{t.durMax}</span>
+            <span>{antecedentHours ? decimal(6 + antecedentHours / 2) + " h" : t.durMid}</span>
+            <span>{antecedentHours ? "≥ " + decimal(11.75 + antecedentHours) + " h" : t.durMax}</span>
           </div>
         )}
         {overlayMode === "sar_20251121" && (

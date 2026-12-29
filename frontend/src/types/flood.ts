@@ -366,6 +366,7 @@ export interface MonitoringStationsResponse {
 }
 
 export interface MetadataResponse {
+  warm_start_available?: boolean;
   c4_available?: boolean;
   presets: PresetScenario[];
   sar_overlays: SarOverlayMeta[];
@@ -486,7 +487,17 @@ export interface Paper2DefenseParams {
   seg_alphas?: number[] | null;
 }
 
+export type InitStateMode = "cold" | "warm_live";
+export interface WarmStartSummary {
+  status: string;
+  version: string;
+  antecedent_hours: number;
+  observed_until: string | null;
+}
+
 export interface PredictFloodRequest extends Paper2DefenseParams {
+  init_state_mode?: InitStateMode;
+  warm_start_version?: string;
   discharge_rate: number;
   rainfall_24h: number;
   tide_level: number;
@@ -511,6 +522,7 @@ export interface SyncStatus {
 }
 
 export interface PredictFloodResponse {
+  warm_start_info?: WarmStartSummary | null;
   channel_profile_used?: ChannelProfile;
   l1_tier_applied?: L1Tier | string | null;
   effective_peak_discharge_m3s?: number | null;

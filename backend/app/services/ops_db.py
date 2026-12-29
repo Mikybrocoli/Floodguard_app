@@ -1784,7 +1784,19 @@ def record_scada_snapshot(evn_data: Dict[str, Any]) -> int:
                         htl_m, hdbt_m, hc_m, qve_m3s, sum_qx_m3s, qxt_m3s, qxm_m3s,
                         ncxs, ncxm, qc_flag, recorded_at
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(reservoir_id, obs_datetime_iso) DO NOTHING
+                    ON CONFLICT(reservoir_id, obs_datetime_iso) DO UPDATE SET
+                        reservoir_name = excluded.reservoir_name,
+                        htl_m = excluded.htl_m,
+                        hdbt_m = excluded.hdbt_m,
+                        hc_m = excluded.hc_m,
+                        qve_m3s = excluded.qve_m3s,
+                        sum_qx_m3s = excluded.sum_qx_m3s,
+                        qxt_m3s = excluded.qxt_m3s,
+                        qxm_m3s = excluded.qxm_m3s,
+                        ncxs = excluded.ncxs,
+                        ncxm = excluded.ncxm,
+                        qc_flag = excluded.qc_flag,
+                        recorded_at = excluded.recorded_at
                     """,
                     (
                         res_id,

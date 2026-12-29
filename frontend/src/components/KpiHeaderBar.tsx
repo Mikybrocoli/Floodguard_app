@@ -545,12 +545,14 @@ export function KpiHeaderBar({
       <div className="header-actions">
         {(() => {
           const activeTel = opsSummary?.active_telemetry;
+          const hasEvn = Boolean(liveConditions?.evn_scada?.available);
+          const isGlofas = !activeTel && !hasEvn && liveConditions?.source_mode === "live_open_meteo";
           const srcLabel = activeTel
             ? (uiLang === "vi" ? "Công điện" : "Dispatch")
-            : liveConditions?.evn_scada?.available
+            : hasEvn
               ? (uiLang === "vi" ? "Xả đập EVN" : "EVN Dams")
-              : liveConditions?.source_mode === "live_open_meteo"
-                ? (uiLang === "vi" ? "Dự báo sông" : "River Forecast")
+              : isGlofas
+                ? (uiLang === "vi" ? "GloFAS (dự phòng mô phỏng sông)" : "GloFAS (fallback river model)")
                 : t.fallback;
           const syncedTime = liveConditions?.fetched_at
             ? new Date(liveConditions.fetched_at).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })
@@ -566,16 +568,29 @@ export function KpiHeaderBar({
               aria-label={btnTitle}
               className={`tool-btn ops-btn text-xs ${
                 autoLiveMode
-                  ? "border-emerald-500/40 bg-emerald-50/70 text-emerald-800 dark:border-emerald-400/35 dark:bg-emerald-500/10 dark:text-emerald-200"
+                  ? isGlofas
+                    ? "border-amber-500/45 bg-amber-50/75 text-amber-900 dark:border-amber-400/35 dark:bg-amber-500/10 dark:text-amber-200"
+                    : "border-emerald-500/40 bg-emerald-50/70 text-emerald-800 dark:border-emerald-400/35 dark:bg-emerald-500/10 dark:text-emerald-200"
                   : "text-zinc-600 dark:text-[#a1a5b0]"
               }`}
             >
               <span
                 className={`inline-block h-2 w-2 shrink-0 rounded-full ${
-                  autoLiveMode ? "bg-emerald-500" : "bg-amber-500"
+                  autoLiveMode ? (isGlofas ? "bg-amber-500" : "bg-emerald-500") : "bg-amber-500"
                 }`}
               />
               <span className="hidden sm:inline">{autoLiveMode ? t.autoLiveOn : t.autoLivePaused}</span>
+              {autoLiveMode && !activeTel && (hasEvn || isGlofas) && (
+                <span
+                  className={`hidden rounded px-1 py-0.5 font-mono text-[10px] font-semibold md:inline ${
+                    hasEvn
+                      ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200"
+                      : "bg-amber-100 text-amber-800 dark:bg-amber-500/25 dark:text-amber-200"
+                  }`}
+                >
+                  {hasEvn ? "EVN" : "GloFAS"}
+                </span>
+              )}
             </button>
           );
         })()}
@@ -775,7 +790,7 @@ export function KpiHeaderBar({
                 </span>
                 <span className="font-mono text-[11px] font-medium tabular-nums text-zinc-900 dark:text-[#ededef]">
                   {liveConditions?.source_mode === "live_open_meteo"
-                    ? `${liveConditions.evn_scada?.available ? "EVN " : ""}${(liveConditions.effective_discharge_m3s ?? liveConditions.glofas_cung_son_m3s).toFixed(0)} m³/s`
+                    ? `${liveConditions.evn_scada?.available ? "EVN " : "GloFAS "}${(liveConditions.effective_discharge_m3s ?? liveConditions.glofas_cung_son_m3s).toFixed(0)} m³/s`
                     : t.fallback}
                 </span>
               </button>

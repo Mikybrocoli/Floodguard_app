@@ -24,6 +24,8 @@ import {
 import { IS_PAPER1_ONLY } from "../services/api";
 import type {
   BaselineState,
+  InitStateMode,
+  WarmStartSummary,
   ChannelProfile,
   CustomBarrierImpactSummary,
   CustomBarrierSpec,
@@ -58,6 +60,10 @@ interface Props {
   infraState: InfraState;
   compareBaseline: BaselineState;
   engineMode: EngineMode;
+  initStateMode: InitStateMode;
+  warmStartAvailable: boolean;
+  onInitStateModeChange: (mode: InitStateMode) => void;
+  warmInfo?: WarmStartSummary | null;
   culvertAlpha: number;
   segAlphas?: number[] | null;
   isD00BaselineActive?: boolean;
@@ -114,6 +120,7 @@ interface Props {
     infraState?: InfraState;
     compareBaseline?: BaselineState;
     engineMode?: EngineMode;
+    initStateMode?: InitStateMode;
     culvertAlpha?: number;
     segAlphas?: number[] | null;
     retrofitDesignId?: string | null;
@@ -159,6 +166,10 @@ export function ScenarioControlPanel({
   infraState,
   compareBaseline,
   engineMode,
+  initStateMode,
+  warmStartAvailable,
+  onInitStateModeChange,
+  warmInfo,
   culvertAlpha,
   segAlphas = null,
   isD00BaselineActive = false,
@@ -240,6 +251,24 @@ export function ScenarioControlPanel({
   const locale = uiLang === "en" ? "en-US" : "vi-VN";
   const selectedWeatherStation = liveConditions?.stations.find((station) => station.id === selectedWeatherStationId);
   const activePreset = presets.find((item) => item.id === activePresetId);
+  const isDispatchActive =
+    rainfallReferenceName.startsWith("Công điện") || rainfallReferenceName.startsWith("Dispatch");
+  const hasEvnScada = Boolean(liveConditions?.evn_scada?.available);
+  const isGlofasFallback =
+    !isDispatchActive && !hasEvnScada && liveConditions?.source_mode === "live_open_meteo";
+  const formatEvnError = (code: string | null | undefined): string => {
+    const raw = (code ?? "").trim();
+    if (raw === "ConnectTimeout" || raw === "ReadTimeout" || raw === "TimeoutException") {
+      return uiLang === "vi" ? "hết thời gian kết nối" : "connection timeout";
+    }
+    if (raw === "direct_fetch_disabled") {
+      return uiLang === "vi" ? "chờ đồng bộ SCADA" : "awaiting SCADA sync";
+    }
+    if (raw === "disabled") {
+      return uiLang === "vi" ? "đang tắt kết nối EVN" : "EVN feed disabled";
+    }
+    return raw || (uiLang === "vi" ? "mất kết nối" : "unavailable");
+  };
   const HeaderIcon = GROUP_ICONS[activeGroup];
   const paper2Quick: Paper2DefensePortfolioItem[] = [
     {
@@ -347,9 +376,9 @@ export function ScenarioControlPanel({
               </div>
               <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-[var(--muted)]">
                 <span>
-                  {rainfallReferenceName.startsWith("Công điện") || rainfallReferenceName.startsWith("Dispatch")
+                  {isDispatchActive
                     ? t.autoLiveSrcDispatch
-                    : liveConditions?.evn_scada?.available
+                    : hasEvnScada
                       ? t.autoLiveSrcEvn
                       : liveConditions?.source_mode === "live_open_meteo"
                         ? t.autoLiveSrcGlofas
@@ -368,6 +397,120 @@ export function ScenarioControlPanel({
                 </button>
               </div>
             </div>
+
+            {/* Always-visible EVN SCADA Live Card or Explicit GloFAS Fallback Annotation */}
+            {hasEvnScada && liveConditions?.evn_scada ? (
+              <div className="mb-3 rounded-lg border border-emerald-200/90 bg-emerald-50/70 p-2.5 text-xs dark:border-emerald-500/30 dark:bg-emerald-500/10">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5 font-medium text-emerald-900 dark:text-emerald-200">
+                    <Radio className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    <span className="truncate">{t.evnScadaTitle}</span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200">
+                      {t.evnConnectedBadge}
+                    </span>
+                    {onRefreshLive && (
+                      <button
+                        type="button"
+                        onClick={onRefreshLive}
+                        title={t.refresh}
+                        aria-label={t.refresh}
+                        className="inline-flex h-5 w-5 items-center justify-center rounded border border-emerald-300/70 bg-white/80 text-emerald-800 hover:bg-white dark:border-emerald-500/30 dark:bg-[#14161a] dark:text-emerald-200"
+                      >
+                        <RefreshCw className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="mt-1.5 space-y-1 text-[11px] text-zinc-700 dark:text-zinc-300">
+                  {[liveConditions.evn_scada.sbh, liveConditions.evn_scada.song_hinh].map((res) =>
+                    res ? (
+                      <div key={res.reservoir_id} className="rounded bg-white/85 px-2 py-1.5 dark:bg-[#14161a]/85">
+                        <div className="flex items-center justify-between gap-1 font-medium text-zinc-900 dark:text-[#ededef]">
+                          <span>{res.reservoir_name}</span>
+                          <span className="font-mono text-[10px] text-[var(--muted)]">
+                            {t.evnUpdated}: {res.obs_time_raw}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 font-mono tabular-nums">
+                          <span>
+                            {t.evnLevel}: {res.htl_m ?? "—"}/{res.hdbt_m ?? "—"} m
+                          </span>
+                          <span>
+                            {t.evnInflow}: {res.qve_m3s ?? "—"}
+                          </span>
+                          <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+                            {t.evnRelease}: {res.sum_qx_m3s ?? "—"} m³/s
+                          </span>
+                        </div>
+                        {(res.qxt_m3s != null || res.qxm_m3s != null) && (
+                          <div className="mt-0.5 flex flex-wrap gap-x-2 font-mono text-[10px] tabular-nums text-[var(--muted)]">
+                            <span>
+                              {t.evnSpillLabel}: {res.qxt_m3s ?? 0} m³/s
+                            </span>
+                            <span>
+                              {t.evnTurbineLabel}: {res.qxm_m3s ?? 0} m³/s
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    ) : null
+                  )}
+                </div>
+                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 border-t border-emerald-200/70 pt-1.5 text-[11px] dark:border-emerald-500/20">
+                  <span className="text-[var(--muted)]">
+                    {t.evnTotalRelease}:{" "}
+                    <b className="font-mono text-zinc-900 dark:text-[#ededef]">
+                      {liveConditions.evn_scada.total_release_m3s?.toLocaleString(locale, { maximumFractionDigits: 1 }) ?? "—"} m³/s
+                    </b>
+                  </span>
+                  <span className="font-mono font-semibold tabular-nums text-emerald-800 dark:text-emerald-200">
+                    {t.evnRoutedLabel}:{" "}
+                    {liveConditions.evn_scada.routed_confluence_m3s?.toLocaleString(locale, { maximumFractionDigits: 1 }) ?? "—"} m³/s
+                  </span>
+                </div>
+                <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-[10px] text-[var(--muted)]">
+                  <span
+                    className={`rounded px-1.5 py-0.5 font-mono font-semibold ${
+                      liveConditions.evn_scada.routing_method === "vpmc_4reach"
+                        ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200"
+                        : "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200"
+                    }`}
+                  >
+                    {liveConditions.evn_scada.routing_method === "vpmc_4reach"
+                      ? uiLang === "vi" ? "Truyền lũ 4 đoạn" : "4-Reach Routing"
+                      : uiLang === "vi" ? "Ước tính dự phòng (0,96×)" : "Fallback (0.96×)"}
+                  </span>
+                  {liveConditions.evn_scada.sync_info && <span>{liveConditions.evn_scada.sync_info}</span>}
+                </div>
+              </div>
+            ) : isGlofasFallback && liveConditions ? (
+              <div className="mb-3 rounded-lg border border-amber-300/90 bg-amber-50/85 p-2.5 text-xs dark:border-amber-500/35 dark:bg-amber-500/10">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-amber-900 dark:text-amber-200">
+                    <Info className="h-3.5 w-3.5 shrink-0" />
+                    <span>{t.glofasFallbackBadge}</span>
+                  </span>
+                  {onRefreshLive && (
+                    <button
+                      type="button"
+                      onClick={onRefreshLive}
+                      className="inline-flex shrink-0 items-center gap-1 rounded border border-amber-400/70 bg-white/85 px-2 py-0.5 text-[10px] font-medium text-amber-900 hover:bg-white dark:border-amber-500/40 dark:bg-[#14161a] dark:text-amber-200"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      {t.evnRetryBtn}
+                    </button>
+                  )}
+                </div>
+                <p className="mt-1 text-[11px] leading-snug text-amber-950/85 dark:text-amber-100/85">
+                  {t.glofasNoteDetail(
+                    liveConditions.glofas_cung_son_m3s.toLocaleString(locale, { maximumFractionDigits: 1 }),
+                    formatEvnError(liveConditions.evn_scada?.error)
+                  )}
+                </p>
+              </div>
+            ) : null}
 
             {/* Always visible: Preset Scenarios */}
             <div data-tour-id="dss-scenario-presets">
@@ -400,7 +543,13 @@ export function ScenarioControlPanel({
             <div data-tour-id="dss-scenario-sliders" className="hydro-fields">
               <SliderField
                 label={t.qLabel}
-                description={uiLang === "vi" ? "Ba Hạ + Sông Hinh" : "Ba Ha + Song Hinh"}
+                description={
+                  autoLiveMode && isGlofasFallback
+                    ? t.glofasSliderDesc
+                    : autoLiveMode && hasEvnScada && !isDispatchActive
+                      ? t.evnSliderDesc
+                      : uiLang === "vi" ? "Ba Hạ + Sông Hinh" : "Ba Ha + Song Hinh"
+                }
                 valueText={`${dischargeRate.toLocaleString(locale)} m³/s`}
                 min={0}
                 max={20000}
@@ -411,6 +560,11 @@ export function ScenarioControlPanel({
                 maxHint={t.qMaxHint}
                 onChange={(v) => onChangeParams({ dischargeRate: v })}
               />
+              {autoLiveMode && isGlofasFallback && (
+                <p className="mt-1 rounded border border-amber-300/70 bg-amber-50/85 px-2 py-1 text-[11px] leading-snug text-amber-900 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-200">
+                  {t.glofasSliderPill}
+                </p>
+              )}
               <SliderField
                 label={t.rLabel}
                 description={uiLang === "vi" ? "Mốc lũ 2021 · 320 mm" : "2021 flood · 320 mm"}
@@ -456,7 +610,7 @@ export function ScenarioControlPanel({
                   liveConditions.evn_scada?.available && liveConditions.effective_discharge_m3s != null
                     ? `EVN ${liveConditions.effective_discharge_m3s.toFixed(0)} m³/s`
                     : liveConditions.source_mode === "live_open_meteo"
-                      ? `${liveConditions.glofas_cung_son_m3s.toFixed(0)} m³/s`
+                      ? `GloFAS ${liveConditions.glofas_cung_son_m3s.toFixed(0)} m³/s`
                       : UI_TEXT[uiLang].header.fallback
                 }
               >
@@ -477,57 +631,6 @@ export function ScenarioControlPanel({
                     </button>
                   )}
                 </div>
-
-                {liveConditions.evn_scada?.available && (
-                  <div className="mt-2 rounded-md border border-emerald-200/80 bg-emerald-50/60 p-2 text-xs dark:border-emerald-500/25 dark:bg-emerald-500/10">
-                    <div className="flex items-center justify-between gap-2 font-medium text-emerald-900 dark:text-emerald-200">
-                      <span>{t.evnScadaTitle}</span>
-                      <span className="font-mono tabular-nums">
-                        {liveConditions.evn_scada.routed_confluence_m3s?.toLocaleString(locale, { maximumFractionDigits: 1 }) ?? "—"} m³/s
-                      </span>
-                    </div>
-                    <div className="mt-1 space-y-1 text-[11px] text-zinc-700 dark:text-zinc-300">
-                      {[liveConditions.evn_scada.sbh, liveConditions.evn_scada.song_hinh].map((res) =>
-                        res ? (
-                          <div key={res.reservoir_id} className="rounded bg-white/80 px-2 py-1 dark:bg-[#14161a]/80">
-                            <div className="flex items-center justify-between gap-1 font-medium text-zinc-900 dark:text-[#ededef]">
-                              <span>{res.reservoir_name}</span>
-                              <span className="font-mono text-[11px] text-[var(--muted)]">
-                                {t.evnUpdated}: {res.obs_time_raw}
-                              </span>
-                            </div>
-                            <div className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 font-mono tabular-nums">
-                              <span>
-                                {t.evnLevel}: {res.htl_m ?? "—"}/{res.hdbt_m ?? "—"} m
-                              </span>
-                              <span>{t.evnInflow}: {res.qve_m3s ?? "—"}</span>
-                              <span className="font-semibold text-emerald-700 dark:text-emerald-300">
-                                {t.evnRelease}: {res.sum_qx_m3s ?? "—"} m³/s
-                              </span>
-                            </div>
-                          </div>
-                        ) : null
-                      )}
-                    </div>
-                    <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-[11px] text-[var(--muted)]">
-                      <span className="inline-flex items-center gap-1.5">
-                        <span>{t.evnRoutedLabel}</span>
-                        <span
-                          className={`rounded px-1.5 py-0.5 font-mono text-[11px] font-semibold ${
-                            liveConditions.evn_scada.routing_method === "vpmc_4reach"
-                              ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200"
-                              : "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200"
-                          }`}
-                        >
-                          {liveConditions.evn_scada.routing_method === "vpmc_4reach"
-                            ? uiLang === "vi" ? "Truyền lũ 4 đoạn" : "4-Reach Routing"
-                            : uiLang === "vi" ? "Ước tính dự phòng (0,96×)" : "Fallback (0.96×)"}
-                        </span>
-                      </span>
-                      {liveConditions.evn_scada.sync_info && <span>{liveConditions.evn_scada.sync_info}</span>}
-                    </div>
-                  </div>
-                )}
 
                 {liveConditions.subzones_8 && liveConditions.subzones_8.length > 0 ? (
                   <div className="mt-2 space-y-2 text-xs text-zinc-700 dark:text-[#a1a5b0]">
@@ -903,6 +1006,7 @@ export function ScenarioControlPanel({
                       if (customBarriers.length > 0) onClearBarriers();
                       onChangeParams({
                         engineMode: "fast_lgbm",
+                        initStateMode: "cold",
                         culvertAlpha: 0.06,
                         segAlphas: null,
                         retrofitDesignId: null,
@@ -934,7 +1038,26 @@ export function ScenarioControlPanel({
                     {t.engineLsg}
                   </button>
                 </div>
-                {engineMode === "fast_lgbm" && effectiveMode === "lsg_hybrid" && (
+                <label className="mt-3 block text-xs">
+                  {t.initialWater}
+                  <select className="mt-1 block w-full rounded border p-1 dark:bg-zinc-900"
+                    value={initStateMode}
+                    onChange={(e) => onInitStateModeChange(e.target.value as InitStateMode)}>
+                    <option value="cold">{t.cold12}</option>
+                    <option value="warm_live" disabled={!warmStartAvailable}>{t.warm12}</option>
+                  </select>
+                </label>
+                {initStateMode === "warm_live" && warmInfo && (
+                  <p role="status" className="mt-1 text-xs">
+                    {warmInfo.status === "ready"
+                      ? t.warmHours.replace("{h}", warmInfo.antecedent_hours.toFixed(1))
+                      : warmInfo.status === "auto_reset_dry" ? t.dryReset
+                      : warmInfo.status === "auto_reset_stale" ? t.staleReset
+                      : warmInfo.status === "manual_reset" ? t.manualReset : t.missingWarm}
+                    {warmInfo.observed_until && " · " + new Date(warmInfo.observed_until).toLocaleString(uiLang === "vi" ? "vi-VN" : "en-GB")}
+                  </p>
+                )}
+                {initStateMode === "cold" && engineMode === "fast_lgbm" && effectiveMode === "lsg_hybrid" && (
                   <p className="mt-1.5 text-[11px] leading-snug text-amber-700 dark:text-amber-300">
                     {uiLang === "vi"
                       ? `Tự động chuyển sang Chế độ Chi tiết vì bạn đang bật tùy chọn (${use4ZoneRain ? "mưa riêng 4 vùng / " : ""}giải pháp 3 lớp / cống / công trình tự vẽ).`

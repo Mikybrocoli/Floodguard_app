@@ -11,6 +11,7 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import joblib
+from fastapi import HTTPException
 import numpy as np
 from PIL import Image
 import pyproj
@@ -20,7 +21,7 @@ from app.core.config import PHYSICS_MEAN_MS, SPATIAL_DIR, WEIGHTS_DIR, evaluate_
 from app.models.physics_2d import (
     L1_PEAK_FACTORS, compute_ct01_lateral_thrust, rasterize_custom_barriers, run_2d_inertial_solver,
 )
-from app.services import ops_db
+from app.services import ops_db, warm_start
 from app.schemas.flood import (
     CorridorSegmentStatus,
     CrossSectionPoint,
@@ -185,11 +186,11 @@ def _colorize_delta_h(dh_grid: np.ndarray, valid_mask: np.ndarray) -> str:
     return _encode_rgba_data_url(rgba)
 
 
-def _colorize_duration(dur_grid: np.ndarray) -> str:
+def _colorize_duration(dur_grid: np.ndarray, antecedent_hours: float = 0.) -> str:
     h, w = dur_grid.shape
     rgba = np.zeros((h, w, 4), dtype=np.uint8)
     wet = dur_grid >= 0.25
-    t = np.clip((dur_grid - 0.25) / 11.5, 0.0, 1.0)
+    t = np.clip((dur_grid - 0.25) / (11.5 + antecedent_hours), 0.0, 1.0)
     rgba[wet, 0] = (250 - 97 * t[wet]).astype(np.uint8)
     rgba[wet, 1] = (204 - 177 * t[wet]).astype(np.uint8)
     rgba[wet, 2] = (21 + 6 * t[wet]).astype(np.uint8)
@@ -322,6 +323,7 @@ class SurrogateEngine:
 
         self.l3_ct01_mask_150: Optional[np.ndarray] = None
         _l3_src = self.coarse_300m_c4_mesh if self.coarse_300m_c4_mesh is not None else self.coarse_300m_mesh
+        self.warm_mesh_id = warm_start.mesh_signature(self.coarse_300m_c4_mesh) if self.coarse_300m_c4_mesh is not None else None
         if _l3_src is not None and {"zc_S2_x", "zc_S2_l3_4km_x", "zc_S2_y", "zc_S2_l3_4km_y"} <= _l3_src.keys():
             _l3x = (_l3_src["zc_S2_x"] - _l3_src["zc_S2_l3_4km_x"]) > 1e-4
             _l3y = (_l3_src["zc_S2_y"] - _l3_src["zc_S2_l3_4km_y"]) > 1e-4
@@ -590,6 +592,7 @@ class SurrogateEngine:
         rain4_key: Optional[Tuple[float, ...]],
         custom_barriers: Optional[List[CustomBarrierSpec]],
         barriers_key: Optional[tuple],
+        warm: Optional[warm_start.Snapshot] = None,
     ) -> Tuple[np.ndarray, np.ndarray, float, Dict[str, Any]]:
         r_eff = float(np.mean(rain4_key)) if (mode_used == "lsg_hybrid" and rain4_key is not None) else float(r)
         is_dry_forcing = (q <= 1.0) and (r_eff <= 0.1) and (rain4_key is None or max(rain4_key) <= 0.1)
@@ -613,6 +616,7 @@ class SurrogateEngine:
             norm_rain4,
             norm_barriers,
             params.channel_profile_eff, params.l1_tier, norm_rail, norm_ql1a, norm_l3,
+            warm.summary()["version"] if warm else None,
         )
         with self._cache_lock:
             cached = self._state_cache.get(state_key)
@@ -670,6 +674,8 @@ class SurrogateEngine:
                     dynamic_tide=True,
                     rain_rate_per_24h=True,
                     diagnostics=diag if norm_l3 else None,
+                    initial_state=warm.states.get(state) if warm else None,
+                    tide_offset_s=(warm.end - warm.start) if warm and warm.states else 0.,
                 )
                 wse_mat, hc_bilin_v = _compute_wse_features_v3(hc_300, gap, self.active_fp)
                 l3_needs_bgeom = (
@@ -734,7 +740,10 @@ class SurrogateEngine:
                     X_v3 = np.hstack([dyn, static, b_geom, wse_mat])
                     h_v = np.clip(hc_bilin_v + lsg_model.predict(X_v3), 0.0, None).astype(np.float32)
                 dur_up = ndimage.zoom(dur_300, (2, 2), order=1).astype(np.float32)[self.active_fp]
-                d_v = np.where(h_v < 0.05, 0.0, np.clip(dur_up, 0.0, 12.0)).astype(np.float32)
+                if warm and warm.states:
+                    d_v = np.clip(dur_up, 0., 12. + (warm.end - warm.start) / 3600).astype(np.float32)
+                else:
+                    d_v = np.where(h_v < 0.05, 0.0, np.clip(dur_up, 0.0, 12.0)).astype(np.float32)
                 inf_ms = (time.perf_counter() - t0) * 1000.0
             elif (
                 mode_used == "lsg_hybrid"
@@ -844,11 +853,13 @@ class SurrogateEngine:
         rail_alpha: float = 0.06,
         ql1a_alpha: float = 0.06,
         l3_floodway: bool = False,
+        init_state_mode: str = "cold",
+        warm_start_version: Optional[str] = None,
     ) -> GridResult:
         grids, _, _ = self._predict_grids_with_meta(
             q, r, tide, infra_state, compare_baseline, engine_mode, culvert_alpha, retrofit_design_id,
             seg_alphas, downstream_rain_4zones_mm, custom_barriers, channel_profile, l1_tier,
-            rail_alpha, ql1a_alpha, l3_floodway,
+            rail_alpha, ql1a_alpha, l3_floodway, init_state_mode, warm_start_version,
         )
         return grids
 
@@ -858,7 +869,17 @@ class SurrogateEngine:
         seg_alphas: Optional[List[float]], downstream_rain_4zones_mm: Optional[List[float]],
         custom_barriers: Optional[List[CustomBarrierSpec]], channel_profile: str, l1_tier: Optional[str],
         rail_alpha: float, ql1a_alpha: float, l3_floodway: bool,
+        init_state_mode: str = "cold", warm_start_version: Optional[str] = None,
     ) -> Tuple[GridResult, EngineeringParams, Dict[str, Any]]:
+        warm = None
+        if init_state_mode == "warm_live":
+            if not self.c4_lsg_available:
+                raise HTTPException(503, "C4 warm-start mesh or model unavailable")
+            channel_profile = "c4_d35_n025"
+            engine_mode = "lsg_hybrid"
+            warm = warm_start.manager.get(self.warm_mesh_id)
+            if warm_start_version and warm_start_version != warm.summary()["version"]:
+                raise HTTPException(409, "SCADA state changed. Run the scenario again.")
         params = self._resolve_engineering_params(
             infra_state, culvert_alpha, retrofit_design_id, seg_alphas,
             l1_tier, rail_alpha, ql1a_alpha, l3_floodway, channel_profile
@@ -920,11 +941,11 @@ class SurrogateEngine:
             )
 
         h_act_v, d_act_v, inf_ms, diag = self._predict_single_state(
-            q, r, tide, infra_state, mode_used, params, rain4_key, custom_barriers, barriers_key
+            q, r, tide, infra_state, mode_used, params, rain4_key, custom_barriers, barriers_key, warm
         )
         h_base_v, d_base_v, _, _ = self._predict_single_state(
             q, r, tide, compare_baseline, mode_used,
-            EngineeringParams(channel_profile_eff=params.channel_profile_eff), rain4_key, None, None
+            EngineeringParams(channel_profile_eff=params.channel_profile_eff), rain4_key, None, None, warm
         )
 
         h_act = np.zeros((self.H, self.W), dtype=np.float32)
@@ -937,6 +958,8 @@ class SurrogateEngine:
         d_act[self.active_fp] = d_act_v
         d_base[self.active_fp] = d_base_v
 
+        if warm:
+            diag = {**diag, "warm": warm}
         return (h_act, h_base, d_act, d_base, inf_ms, mode_used, params.culvert_alpha, params.design_id), params, diag
 
     _predict_grids = predict_grids
@@ -1063,6 +1086,7 @@ class SurrogateEngine:
             req.downstream_rain_4zones_mm,
             req.custom_barriers,
             req.channel_profile, req.l1_tier, req.rail_alpha, req.ql1a_alpha, req.l3_floodway,
+            req.init_state_mode, req.warm_start_version,
         )
         h_act, h_base, d_act, d_base, inf_ms, mode_used, eff_alpha, active_design = grids
         dh = h_act - h_base
@@ -1092,7 +1116,7 @@ class SurrogateEngine:
             else:
                 h_nobar_v, _, _, _ = self._predict_single_state(
                     req.discharge_rate, req.rainfall_24h, req.tide_level, infra_state, mode_used,
-                    params, rain4_key, None, None
+                    params, rain4_key, None, None, diag.get("warm")
                 )
                 h_nobar = np.zeros((self.H, self.W), dtype=np.float32)
                 h_nobar[self.active_fp] = h_nobar_v
@@ -1205,7 +1229,9 @@ class SurrogateEngine:
 
         depth_url = _colorize_depth(np.where(self.flood_display_mask, h_act, 0.0))
         dh_url = _colorize_delta_h(dh, self.flood_display_mask & union_wet)
-        dur_url = _colorize_duration(np.where(self.flood_display_mask, d_act, 0.0))
+        warm_info = diag["warm"].summary() if "warm" in diag else None
+        dur_url = _colorize_duration(np.where(self.flood_display_mask, d_act, 0.0),
+                                     warm_info["antecedent_hours"] if warm_info else 0.)
         xs = self.extract_cross_section_from_grids(
             h_act, h_base, req.cross_section_lat, infra_state, req.compare_baseline,
             l3_floodway=params.l3_floodway,
@@ -1286,6 +1312,7 @@ class SurrogateEngine:
             inference_time_ms=round(inf_ms, 2),
             speedup_vs_physics=round(phys_ms / max(inf_ms, 1.0), 1),
             engine_mode_used=mode_used,
+            warm_start_info=warm_info,
             effective_culvert_alpha=eff_alpha,
             active_retrofit_design=active_design,
             infra_state=infra_state,
@@ -1356,6 +1383,8 @@ class SurrogateEngine:
         ql1a_alpha: float = 0.06,
         l3_floodway: bool = False,
         seg_alphas: Optional[List[float]] = None,
+        init_state_mode: str = "cold",
+        warm_start_version: Optional[str] = None,
     ) -> PointInspectResponse:
         h_act, h_base, d_act, d_base, _, _, _, _ = self._predict_grids(
             discharge_rate,
@@ -1370,6 +1399,7 @@ class SurrogateEngine:
             downstream_rain_4zones_mm,
             custom_barriers,
             channel_profile, l1_tier, rail_alpha, ql1a_alpha, l3_floodway,
+            init_state_mode, warm_start_version,
         )
         x_utm, y_utm = self._wgs_to_utm.transform(lon, lat)
         col = int((x_utm - self.mesh_xmin) // self.dx)
@@ -1379,7 +1409,7 @@ class SurrogateEngine:
         n30_dh = None
         n30_dem = None
         if (
-            self.patch30 is not None
+            self.patch30 is not None and init_state_mode == "cold"
             and infra_state == "S2" and compare_baseline == "S1"
             and (abs(discharge_rate - 18133.43) < 1.0 or abs(discharge_rate - 16100.0) < 1.0)
             and abs(rainfall_24h - 260.0) < 1e-6
@@ -1513,7 +1543,7 @@ class SurrogateEngine:
         l1_tier: Optional[str] = None, rail_alpha: Optional[float] = None,
         ql1a_alpha: Optional[float] = None, l3_floodway: Optional[bool] = None,
     ) -> Dict[str, Any]:
-        grids, params, _ = self._predict_grids_with_meta(
+        grids, params, diag = self._predict_grids_with_meta(
             req.discharge_rate,
             req.rainfall_24h,
             req.tide_level,
@@ -1530,6 +1560,7 @@ class SurrogateEngine:
             req.rail_alpha if rail_alpha is None else rail_alpha,
             req.ql1a_alpha if ql1a_alpha is None else ql1a_alpha,
             req.l3_floodway if l3_floodway is None else l3_floodway,
+            req.init_state_mode, req.warm_start_version,
         )
         h_act, h_base, d_act, _, _, mode_used, eff_alpha, active_design = grids
         dh = h_act - h_base
@@ -1563,6 +1594,8 @@ class SurrogateEngine:
                 "infra_state": req.infra_state,
                 "compare_baseline": req.compare_baseline,
                 "engine_mode": mode_used,
+                "init_state_mode": req.init_state_mode,
+                "warm_start_info": diag["warm"].summary() if "warm" in diag else None,
                 "culvert_alpha": eff_alpha,
                 "retrofit_design_id": active_design,
                 "channel_profile": params.channel_profile_eff,

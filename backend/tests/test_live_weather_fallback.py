@@ -476,6 +476,96 @@ def test_scada_ingest_endpoint_auth_and_persistence():
         assert any(r["reservoir_id"] == "27" and r["sum_qx_m3s"] == 10.0 for r in hist)
 
 
+def test_record_scada_snapshot_updates_recorded_at_on_conflict():
+    ops_db.init_db()
+    fixed_obs_iso = (datetime.now(evn_scada.TZ_ICT) - timedelta(hours=8)).replace(minute=0, second=0, microsecond=0).isoformat()
+    payload = {
+        "available": True,
+        "sbh": {
+            "reservoir_id": "27",
+            "reservoir_name": "Sông Ba Hạ",
+            "obs_datetime_iso": fixed_obs_iso,
+            "htl_m": 104.9,
+            "hdbt_m": 105.0,
+            "hc_m": 101.0,
+            "qve_m3s": 35.0,
+            "sum_qx_m3s": 12.0,
+            "qxt_m3s": 0.0,
+            "qxm_m3s": 12.0,
+            "ncxs": 0,
+            "ncxm": 1,
+        },
+        "song_hinh": None,
+    }
+    t1 = (datetime.now(timezone.utc) - timedelta(hours=5)).isoformat()
+    t2 = datetime.now(timezone.utc).isoformat()
+    with patch.object(ops_db, "_utc_now", return_value=t1):
+        ops_db.record_scada_snapshot(payload)
+    payload_updated = {
+        **payload,
+        "sbh": {**payload["sbh"], "sum_qx_m3s": 15.0, "qxm_m3s": 15.0},
+    }
+    with patch.object(ops_db, "_utc_now", return_value=t2):
+        ops_db.record_scada_snapshot(payload_updated)
+
+    hist = ops_db.list_scada_history(hours=24, reservoir_id="27")
+    matched = [r for r in hist if r["obs_datetime_iso"] == fixed_obs_iso]
+    assert len(matched) == 1
+    assert matched[0]["recorded_at"] == t2
+    assert matched[0]["sum_qx_m3s"] == 15.0
+
+
+def test_history_fallback_respects_recorded_at_with_old_obs():
+    now_utc = datetime.now(timezone.utc)
+    obs_8h = (now_utc - timedelta(hours=8)).astimezone(evn_scada.TZ_ICT).isoformat()
+    rec_10m = (now_utc - timedelta(minutes=10)).isoformat()
+    rec_8h = (now_utc - timedelta(hours=8)).isoformat()
+    base_row = {
+        "reservoir_id": "71",
+        "reservoir_name": "Sông Hinh",
+        "obs_datetime_iso": obs_8h,
+        "htl_m": 209.0,
+        "hdbt_m": 209.0,
+        "hc_m": 196.0,
+        "qve_m3s": 76.32,
+        "sum_qx_m3s": 76.32,
+        "qxt_m3s": 20.0,
+        "qxm_m3s": 56.32,
+        "ncxs": 0,
+        "ncxm": 0,
+        "qc_flag": "OK",
+    }
+    fresh_rec = evn_scada.build_evn_scada_from_history(
+        [{**base_row, "recorded_at": rec_10m}],
+        max_age_hours=6.0,
+        now_utc=now_utc,
+    )
+    assert fresh_rec is not None and fresh_rec["available"] is True
+    assert fresh_rec["song_hinh"]["sum_qx_m3s"] == 76.32
+
+    stale_rec = evn_scada.build_evn_scada_from_history(
+        [{**base_row, "recorded_at": rec_8h}],
+        max_age_hours=6.0,
+        now_utc=now_utc,
+    )
+    assert stale_rec is None
+
+
+def test_evn_direct_fetch_disabled_returns_immediately():
+    from app.core import config
+
+    async def _run():
+        with (
+            patch.object(config, "EVN_SCADA_DIRECT_FETCH", False),
+            patch.object(config, "EVN_SCADA_PROXY_URL", ""),
+        ):
+            return await evn_scada.fetch_latest_evn_scada_safe()
+
+    res = asyncio.run(_run())
+    assert res["available"] is False
+    assert res["error"] == "direct_fetch_disabled"
+
+
 if __name__ == "__main__":
     try:
         test_single_9point_open_meteo_batch()
@@ -496,6 +586,12 @@ if __name__ == "__main__":
         print("7. EVN SCADA history fallback on ConnectTimeout OK")
         test_scada_ingest_endpoint_auth_and_persistence()
         print("8. POST /api/ops/scada/ingest auth & persistence OK")
+        test_record_scada_snapshot_updates_recorded_at_on_conflict()
+        print("9. record_scada_snapshot refreshes recorded_at on conflict OK")
+        test_history_fallback_respects_recorded_at_with_old_obs()
+        print("10. History fallback accepts 8h obs with fresh recorded_at OK")
+        test_evn_direct_fetch_disabled_returns_immediately()
+        print("11. EVN direct_fetch_disabled returns immediately OK")
         print("ALL_LIVE_WEATHER_FALLBACK_TESTS_PASSED")
     finally:
         for suffix in ("", "-wal", "-shm"):

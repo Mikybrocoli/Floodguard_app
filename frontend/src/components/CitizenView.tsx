@@ -672,23 +672,49 @@ export function CitizenView({
                 </button>
               </div>
 
-              {/* Official EVN SCADA Summary */}
-              {evn?.available && (
-                <div data-tour-id="citizen-evn-card" className="rounded-lg border border-[var(--popup-border)] bg-sky-500/5 p-2.5">
+              {/* Official EVN SCADA Summary (or explicit GloFAS note when EVN is unavailable) */}
+              {evn?.available ? (
+                <div data-tour-id="citizen-evn-card" className="rounded-lg border border-emerald-300/70 bg-emerald-500/5 p-2.5">
                   <div className="flex items-center justify-between gap-2 font-semibold">
-                    <span className="inline-flex items-center gap-1.5">
-                      <Droplets className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                    <span className="inline-flex items-center gap-1.5 text-emerald-900 dark:text-emerald-200">
+                      <Droplets className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                       {uiLang === "vi" ? "Lưu lượng xả hồ chứa (EVN)" : "EVN Reservoir Release"}
                     </span>
-                    <span className="font-mono text-sky-700 dark:text-sky-300">
-                      {evn.routed_confluence_m3s?.toLocaleString(locale, { maximumFractionDigits: 0 }) ?? "—"} m³/s
+                    <span className="font-mono text-emerald-700 dark:text-emerald-300">
+                      {evn.routed_confluence_m3s?.toLocaleString(locale, { maximumFractionDigits: 1 }) ?? "—"} m³/s
                     </span>
                   </div>
-                  <div className="mt-1 flex items-center justify-between text-[11px] text-[var(--popup-muted)]">
+                  <div className="mt-1.5 space-y-1 text-[11px]">
+                    {[evn.sbh, evn.song_hinh].map((res) =>
+                      res ? (
+                        <div key={res.reservoir_id} className="rounded bg-white/75 px-2 py-1 dark:bg-[#14161a]/75">
+                          <div className="flex items-center justify-between gap-1 font-medium">
+                            <span>{res.reservoir_name}</span>
+                            <span className="font-mono text-[10px] text-[var(--popup-muted)]">
+                              {uiLang === "vi" ? "Đo lúc" : "Obs"}: {res.obs_time_raw}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 font-mono tabular-nums text-[var(--popup-muted)]">
+                            <span>
+                              {uiLang === "vi" ? "Mực nước" : "Level"}: {res.htl_m ?? "—"}/{res.hdbt_m ?? "—"} m
+                            </span>
+                            <span>
+                              {uiLang === "vi" ? "Về" : "In"}: {res.qve_m3s ?? "—"}
+                            </span>
+                            <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+                              {uiLang === "vi" ? "Xả" : "Out"}: {res.sum_qx_m3s ?? "—"} m³/s
+                            </span>
+                          </div>
+                        </div>
+                      ) : null
+                    )}
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 text-[11px] text-[var(--popup-muted)]">
                     <span>
                       {evn.routing_method === "vpmc_4reach"
                         ? uiLang === "vi" ? "Tính truyền lũ qua 4 đoạn sông" : "4-reach river routing"
                         : uiLang === "vi" ? "Hệ số ước tính dự phòng: 0,96×" : "Fallback factor: 0.96×"}
+                      {evn.sync_info ? ` · ${evn.sync_info}` : ""}
                     </span>
                     {monitoringStations?.reservoirs?.[0] && (
                       <button
@@ -701,7 +727,23 @@ export function CitizenView({
                     )}
                   </div>
                 </div>
-              )}
+              ) : publicStatus ? (
+                <div data-tour-id="citizen-evn-card" className="rounded-lg border border-amber-400/60 bg-amber-500/10 p-2.5 text-[11px]">
+                  <div className="flex items-center gap-1.5 font-semibold text-amber-900 dark:text-amber-200">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    <span>{uiLang === "vi" ? "EVN SCADA tạm gián đoạn" : "EVN SCADA temporarily unavailable"}</span>
+                  </div>
+                  <p className="mt-1 leading-relaxed text-[var(--popup-muted)]">
+                    {publicStatus.live_conditions.source_mode === "live_open_meteo"
+                      ? uiLang === "vi"
+                        ? `Tham khảo dòng chảy ngày GloFAS: ${publicStatus.live_conditions.glofas_cung_son_m3s.toLocaleString(locale, { maximumFractionDigits: 1 })} m³/s (mô hình toàn cầu, không phải số đo xả đập thực tế).`
+                        : `Reference GloFAS daily river flow: ${publicStatus.live_conditions.glofas_cung_son_m3s.toLocaleString(locale, { maximumFractionDigits: 1 })} m³/s (global model, not measured dam release).`
+                      : uiLang === "vi"
+                        ? "Hiện chưa nhận được số đo xả đập mới nhất từ cổng EVN."
+                        : "Latest dam release measurements from EVN are temporarily unavailable."}
+                  </p>
+                </div>
+              ) : null}
 
               {/* Active Official Bulletin */}
               {publicStatus?.active_bulletin && (

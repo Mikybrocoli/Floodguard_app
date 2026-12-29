@@ -22,7 +22,9 @@ from app.core.config import (
     VRAIN_API_BASE_URL,
     VRAIN_API_KEY,
 )
-from app.services import evn_scada, ops_db, vpmc_router
+from app.services import evn_scada, ops_db, vpmc_router, warm_start
+
+_warm_refresh_task: Optional[asyncio.Task] = None
 
 STATIONS = [
     {"id": "Song_Ba_Ha_Dam", "name": "Đập Thủy điện Sông Ba Hạ", "lat": 13.025, "lon": 108.905},
@@ -338,7 +340,7 @@ async def _fetch_from_open_meteo() -> Dict[str, Any]:
             "https://api.open-meteo.com/v1/forecast"
             f"?latitude={station['lat']}&longitude={station['lon']}"
             "&hourly=precipitation,wind_speed_10m"
-            "&past_days=2&forecast_days=2&timeformat=unixtime&timezone=GMT"
+            "&past_days=3&forecast_days=2&timeformat=unixtime&timezone=GMT"
         )
     flood_url = (
         "https://flood-api.open-meteo.com/v1/flood"
@@ -357,7 +359,7 @@ async def _fetch_from_open_meteo() -> Dict[str, Any]:
         f"?latitude={','.join(str(s['lat']) for s in _ALL_WEATHER_POINTS)}"
         f"&longitude={','.join(str(s['lon']) for s in _ALL_WEATHER_POINTS)}"
         "&hourly=precipitation,wind_speed_10m"
-        "&past_days=2&forecast_days=2&timeformat=unixtime&timezone=GMT"
+        "&past_days=3&forecast_days=2&timeformat=unixtime&timezone=GMT"
     )
 
     async def _safe_get_flood(client: httpx.AsyncClient) -> Optional[Any]:
@@ -491,7 +493,7 @@ async def _fetch_from_open_meteo() -> Dict[str, Any]:
     if not evn_data.get("available"):
         try:
             cached_evn = evn_scada.build_evn_scada_from_history(
-                ops_db.list_scada_history(hours=12),
+                ops_db.list_scada_history(hours=24),
                 max_age_hours=6.0,
                 fallback_error=evn_data.get("error"),
             )
@@ -515,6 +517,11 @@ async def _fetch_from_open_meteo() -> Dict[str, Any]:
                 evn_data["vpmc_tau_sh_h"] = routed["tau_sh_h"]
         except Exception:
             evn_data.setdefault("routing_method", "fallback_096_factor")
+        global _warm_refresh_task
+        if (weather_source == "open_meteo" and om_stations
+                and (_warm_refresh_task is None or _warm_refresh_task.done())):
+            hourly = om_stations[2].get("hourly", {})
+            _warm_refresh_task = asyncio.create_task(asyncio.to_thread(warm_start.refresh_from_weather, hourly))
         discharge_source = "evn_scada"
         effective_q = float(evn_data["routed_confluence_m3s"])
         q_cs = q_cs_raw if q_cs_raw is not None else effective_q

@@ -10,6 +10,7 @@ import numpy as np
 
 from app.core.config import BASE_DIR, SPATIAL_DIR, evaluate_operational_alert
 from app.models.surrogate_engine import SurrogateEngine
+from app.services import warm_start
 from app.schemas.flood import (
     ForecastEnvelopeRequest,
     ForecastEnvelopeResponse,
@@ -227,6 +228,11 @@ def compute_forecast_envelope(req: ForecastEnvelopeRequest, eng: SurrogateEngine
         l3_floodway=req.l3_floodway,
         custom_barriers=req.custom_barriers,
     )
+
+    if req.init_state_mode == "warm_live":
+        scenario_options.update(init_state_mode="warm_live", warm_start_version=(
+            req.warm_start_version or warm_start.manager.get(eng.warm_mesh_id).summary()["version"]
+        ))
 
     def forecast_depth(q: float, rain: float, rain4: Optional[List[float]]) -> np.ndarray:
         return eng.predict_grids(

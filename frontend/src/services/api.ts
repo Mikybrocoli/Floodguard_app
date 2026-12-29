@@ -28,6 +28,7 @@ import type {
   Paper2PredictabilitySummary,
   StacSceneCandidate,
   SyncStatus,
+  WarmStartSummary,
   TelegramBotStatus,
   ZaloBotStatus,
 } from "../types/flood";
@@ -52,13 +53,13 @@ export interface RetryInfo {
 export function willUsePhysicsEngine(
   params: Pick<
     PredictFloodRequest,
-    "engine_mode" | "infra_state" | "culvert_alpha" | "retrofit_design_id" | "downstream_rain_4zones_mm" | "custom_barriers"
+    "init_state_mode" | "engine_mode" | "infra_state" | "culvert_alpha" | "retrofit_design_id" | "downstream_rain_4zones_mm" | "custom_barriers"
   > & Paper2DefenseParams
 ): boolean {
   const isS1OrS2 = params.infra_state === "S1" || params.infra_state === "S2";
   const isS2 = params.infra_state === "S2";
   return (
-    params.engine_mode === "lsg_hybrid" ||
+    params.init_state_mode === "warm_live" || params.engine_mode === "lsg_hybrid" ||
     params.l1_tier != null ||
     (isS2 && params.l3_floodway === true) ||
     (isS1OrS2 && params.rail_alpha != null && Math.abs(params.rail_alpha - 0.06) > 1e-4) ||
@@ -175,6 +176,10 @@ export function getSyncStatus(): Promise<SyncStatus> {
   return fetchJson<SyncStatus>("/api/sync-status");
 }
 
+export function getWarmStartStatus(signal: AbortSignal): Promise<WarmStartSummary> {
+  return fetchJson("/api/warm-start/status", { signal });
+}
+
 export function triggerManualSync(apiKey: string, forceFull = false): Promise<SyncStatus & { updated: boolean }> {
   return fetchJson<SyncStatus & { updated: boolean }>(`/api/reload-research-data?force_full=${forceFull}`, {
     method: "POST",
@@ -271,6 +276,8 @@ export function getCrossSection(
     infra_state: params.infra_state,
     compare_baseline: params.compare_baseline,
     engine_mode: params.engine_mode,
+    ...(params.init_state_mode === "warm_live" && { init_state_mode: "warm_live" }),
+    ...(params.warm_start_version && { warm_start_version: params.warm_start_version }),
     culvert_alpha: String(params.culvert_alpha),
   });
   if (params.retrofit_design_id) {
@@ -299,6 +306,8 @@ export function inspectPoint(
     infra_state: params.infra_state,
     compare_baseline: params.compare_baseline,
     engine_mode: params.engine_mode,
+    ...(params.init_state_mode === "warm_live" && { init_state_mode: "warm_live" }),
+    ...(params.warm_start_version && { warm_start_version: params.warm_start_version }),
     culvert_alpha: String(params.culvert_alpha),
   });
   if (params.retrofit_design_id) {
@@ -363,6 +372,8 @@ export function buildGeoJsonExportUrl(params: Omit<PredictFloodRequest, "cross_s
     infra_state: params.infra_state,
     compare_baseline: params.compare_baseline,
     engine_mode: params.engine_mode,
+    ...(params.init_state_mode === "warm_live" && { init_state_mode: "warm_live" }),
+    ...(params.warm_start_version && { warm_start_version: params.warm_start_version }),
     culvert_alpha: String(params.culvert_alpha),
   });
   if (params.retrofit_design_id) {
@@ -384,6 +395,8 @@ export function buildExcelReportUrl(params: Omit<PredictFloodRequest, "cross_sec
     infra_state: params.infra_state,
     compare_baseline: params.compare_baseline,
     engine_mode: params.engine_mode,
+    ...(params.init_state_mode === "warm_live" && { init_state_mode: "warm_live" }),
+    ...(params.warm_start_version && { warm_start_version: params.warm_start_version }),
     culvert_alpha: String(params.culvert_alpha),
   });
   if (params.retrofit_design_id) {

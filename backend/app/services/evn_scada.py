@@ -30,6 +30,7 @@ HEADERS = {
     ),
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     "Accept-Language": "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7",
+    "Referer": "https://hochuathuydien.evn.com.vn/",
 }
 
 
@@ -240,14 +241,16 @@ def build_evn_scada_from_history(
     max_age_hours: float = 6.0,
     fallback_error: Optional[str] = None,
     now_utc: Optional[datetime] = None,
+    max_obs_age_hours: float = 24.0,
 ) -> Optional[Dict[str, Any]]:
     """Reconstruct EVN SCADA live payload from fresh QC-passing scada_history rows."""
     if not history_rows:
         return None
     ref_utc = now_utc if now_utc is not None else datetime.now(timezone.utc)
     cutoff_utc = ref_utc - timedelta(hours=max(0.5, float(max_age_hours)))
+    obs_cutoff_utc = ref_utc - timedelta(hours=max(float(max_age_hours), float(max_obs_age_hours)))
 
-    latest_by_res: Dict[str, Tuple[datetime, Dict[str, Any]]] = {}
+    latest_by_res: Dict[str, Tuple[datetime, Optional[datetime], Dict[str, Any]]] = {}
     for row in history_rows:
         if str(row.get("qc_flag", "OK")).upper() != "OK":
             continue
@@ -264,10 +267,26 @@ def build_evn_scada_from_history(
             dt_utc = dt.astimezone(timezone.utc)
         except ValueError:
             continue
-        if dt_utc < cutoff_utc:
+
+        raw_rec = str(row.get("recorded_at") or "").strip()
+        rec_utc: Optional[datetime] = None
+        if raw_rec:
+            try:
+                rec_dt = datetime.fromisoformat(raw_rec.replace("Z", "+00:00"))
+                if rec_dt.tzinfo is None:
+                    rec_dt = rec_dt.replace(tzinfo=timezone.utc)
+                rec_utc = rec_dt.astimezone(timezone.utc)
+            except ValueError:
+                rec_utc = None
+
+        if rec_utc is not None:
+            if rec_utc < cutoff_utc or dt_utc < obs_cutoff_utc:
+                continue
+        elif dt_utc < cutoff_utc:
             continue
+
         prev = latest_by_res.get(res_id)
-        if prev is None or dt_utc > prev[0]:
+        if prev is None or dt_utc > prev[0] or (dt_utc == prev[0] and rec_utc is not None and (prev[1] is None or rec_utc > prev[1])):
             dt_ict = dt_utc.astimezone(TZ_ICT)
             rec: Dict[str, Any] = {
                 "reservoir_id": res_id,
@@ -285,12 +304,12 @@ def build_evn_scada_from_history(
                 "ncxs": row.get("ncxs"),
                 "ncxm": row.get("ncxm"),
             }
-            latest_by_res[res_id] = (dt_utc, rec)
+            latest_by_res[res_id] = (dt_utc, rec_utc, rec)
 
     if not latest_by_res:
         return None
-    sbh = latest_by_res["27"][1] if "27" in latest_by_res else None
-    song_hinh = latest_by_res["71"][1] if "71" in latest_by_res else None
+    sbh = latest_by_res["27"][2] if "27" in latest_by_res else None
+    song_hinh = latest_by_res["71"][2] if "71" in latest_by_res else None
     valid_releases = [
         float(rec["sum_qx_m3s"])
         for rec in (sbh, song_hinh)
@@ -328,7 +347,7 @@ def build_evn_scada_from_history(
 
 
 async def _fetch_from_url(client: httpx.AsyncClient, url: str) -> Dict[str, Any]:
-    resp = await client.get(url, headers=HEADERS, timeout=12.0)
+    resp = await client.get(url, headers=HEADERS, timeout=core_config.EVN_SCADA_TIMEOUT_S)
     resp.raise_for_status()
     ctype = (resp.headers.get("content-type") or "").lower()
     if "application/json" in ctype:
@@ -349,7 +368,10 @@ async def fetch_latest_evn_scada_safe(client: Optional[httpx.AsyncClient] = None
     urls: List[str] = []
     if proxy_url.lower().startswith(("http://", "https://")):
         urls.append(proxy_url)
-    urls.append(LATEST_URL)
+    if core_config.EVN_SCADA_DIRECT_FETCH:
+        urls.append(LATEST_URL)
+    if not urls:
+        return _empty_result("direct_fetch_disabled")
 
     last_err = "unknown"
     try:
@@ -363,7 +385,7 @@ async def fetch_latest_evn_scada_safe(client: Optional[httpx.AsyncClient] = None
                 except Exception as exc:
                     last_err = f"HTTP {exc.response.status_code}" if isinstance(exc, httpx.HTTPStatusError) and exc.response is not None else type(exc).__name__
             return _empty_result(last_err)
-        async with httpx.AsyncClient(timeout=12.0) as local_client:
+        async with httpx.AsyncClient(timeout=core_config.EVN_SCADA_TIMEOUT_S) as local_client:
             for url in urls:
                 try:
                     parsed = await _fetch_from_url(local_client, url)

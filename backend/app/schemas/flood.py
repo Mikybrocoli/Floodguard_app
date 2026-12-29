@@ -28,7 +28,16 @@ class CustomBarrierImpactSummary(BaseModel):
     barriers: List[CustomBarrierSpec]
 
 
+class WarmStartSummary(BaseModel):
+    status: str
+    version: str
+    antecedent_hours: float
+    observed_until: Optional[str] = None
+
+
 class PredictFloodRequest(BaseModel):
+    init_state_mode: Literal["cold", "warm_live"] = "cold"
+    warm_start_version: Optional[str] = Field(None, max_length=80)
     discharge_rate: float = Field(18133.43, ge=0.0, le=20000.0, description="VPMC-routed Ba River confluence discharge (SBH + Song Hinh, m3/s)")
     rainfall_24h: float = Field(260.0, ge=0.0, le=600.0, description="24-hour floodplain rainfall (mm)")
     tide_level: float = Field(1.9, ge=0.0, le=3.0, description="East Sea coastal tide level (m)")
@@ -114,6 +123,7 @@ class CrossSectionResponse(BaseModel):
 
 
 class PredictFloodResponse(BaseModel):
+    warm_start_info: Optional[WarmStartSummary] = None
     channel_profile_used: Literal["paper1_base", "c4_d35_n025"] = "c4_d35_n025"
     l1_tier_applied: Optional[str] = None
     effective_peak_discharge_m3s: Optional[float] = None
@@ -341,6 +351,8 @@ class ExpertAuthRequest(BaseModel):
 
 
 class ForecastEnvelopeRequest(BaseModel):
+    init_state_mode: Literal["cold", "warm_live"] = "cold"
+    warm_start_version: Optional[str] = Field(None, max_length=80)
     sbh_release_m3s: float = Field(1316.0, ge=0.0, le=20000.0)
     sh_release_m3s: float = Field(1209.6, ge=0.0, le=5000.0)
     sbh_inflow_m3s: Optional[float] = Field(None, ge=0.0, le=20000.0)
