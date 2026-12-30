@@ -24,10 +24,14 @@ export interface CustomBarrierImpactSummary {
   max_delta_h_m: number;
   barriers: Array<Record<string, unknown>>;
 }
+export type HazardTier = "SAFE" | "CAUTION_VEHICLES" | "DANGER_PEDESTRIANS" | "EXTREME_STRUCTURAL";
+
 export type OverlayMode =
   | "depth"
   | "delta_h"
   | "duration"
+  | "hazard"
+  | "arrival"
   | "nested_30m_hotspot"
   | `sar_${string}`;
 export type BasemapMode = "dark" | "satellite" | "topo";
@@ -584,6 +588,10 @@ export interface PredictFloodResponse {
   depth_overlay_data_url: string;
   delta_h_overlay_data_url: string;
   duration_overlay_data_url: string;
+  hazard_overlay_data_url?: string;
+  arrival_overlay_data_url?: string;
+  max_flow_hazard_index?: number;
+  high_hazard_area_km2?: number;
   mesh_corners_lonlat: number[][];
   cross_section: CrossSectionResponse;
   custom_barrier_summary?: CustomBarrierImpactSummary | null;
@@ -612,6 +620,12 @@ export interface PointInspectResponse {
   nested_30m_available: boolean;
   nested_30m_delta_h_m?: number | null;
   nested_30m_dem_m?: number | null;
+  arrival_time_hours?: number | null;
+  rise_rate_m_per_h?: number | null;
+  flow_hazard_index?: number;
+  hazard_tier?: HazardTier;
+  hazard_advice_vi?: string;
+  hazard_advice_en?: string;
 }
 
 export interface LiveStationWeather {
@@ -1056,4 +1070,131 @@ export interface TelegramBotStatus {
 export interface ZaloBotStatus extends TelegramBotStatus {
   bot_id?: string | null;
   bot_name?: string | null;
+}
+
+export interface HoldoutSarMetrics {
+  csi: number;
+  pod: number;
+  far: number;
+  precision: number;
+  f1: number;
+  accuracy: number;
+  balanced_accuracy: number;
+  obs_area_km2?: number;
+  pred_area_km2?: number;
+  support_area_km2?: number;
+  area_agreement_pct?: number;
+  n_events?: number;
+}
+
+export interface HoldoutSarEventRow {
+  event_id: string;
+  split: string;
+  overpass_ict?: string;
+  infra_state: string;
+  q_m3s: number;
+  r_24h_mm: number;
+  tide_m: number;
+  sar_file: string;
+  all_valid: HoldoutSarMetrics;
+  open_sar: HoldoutSarMetrics;
+}
+
+export interface HoldoutPhysicsFidelityRow {
+  scenario_id: string;
+  label_vi: string;
+  q_m3s: number;
+  r_24h_mm: number;
+  tide_m: number;
+  engine_mode: "fast_lgbm" | "lsg_hybrid";
+  nse: number;
+  r2: number;
+  mae_all_m: number;
+  mae_wet_ge015_m: number;
+  rmse_all_m: number;
+  csi_015m: number;
+  f1_015m: number;
+  pod_015m: number;
+  physics_150m_ms: number;
+  surrogate_ms: number;
+  speedup_x: number;
+}
+
+export interface Holdout2026ValidationReport {
+  schema: "baha.holdout_2026_validation.v1";
+  provenance: {
+    generated_at_utc: string;
+    training_cutoff_year: number;
+    w7_2026_used_to_fit: boolean;
+    model_modified: boolean;
+    engine_version: string;
+    c4_available: boolean;
+    training_data_scope_vi: string;
+    training_data_scope_en: string;
+    nov2026_forcing_summary: Record<string, number>;
+    frozen_artifacts: Array<{
+      relative_path: string;
+      size_bytes: number;
+      mtime_utc: string;
+      sha256: string;
+    }>;
+  };
+  pillar_a_sar_12h_comparison: {
+    depth_threshold_m: number;
+    profiles: Record<
+      string,
+      {
+        label: string;
+        modes: Record<
+          string,
+          {
+            events_le2025: HoldoutSarEventRow[];
+            summary_le2025: Record<string, { all_valid: HoldoutSarMetrics; open_sar: HoldoutSarMetrics }>;
+            events_2026_rtc_v1: HoldoutSarEventRow[];
+            summary_2026_rtc_v1: {
+              mean: { all_valid: HoldoutSarMetrics; open_sar: HoldoutSarMetrics };
+              delta_vs_le2025_all9: { all_valid: Record<string, number>; open_sar: Record<string, number> };
+            };
+            events_2026_dry2026_core: HoldoutSarEventRow[];
+            summary_2026_dry2026_core: {
+              mean: { all_valid: HoldoutSarMetrics; open_sar: HoldoutSarMetrics };
+            };
+          }
+        >;
+      }
+    >;
+  };
+  pillar_b_warmstart_multiday_2026: {
+    profiles: Record<
+      string,
+      Array<{
+        case_id: string;
+        label: string;
+        sim_hours: number;
+        metrics_rtc_v1: { all_valid: HoldoutSarMetrics; open_sar: HoldoutSarMetrics };
+        metrics_dry2026_core: { all_valid: HoldoutSarMetrics; open_sar: HoldoutSarMetrics };
+      }>
+    >;
+    reference_nov2025_125h_warmstart: Record<string, HoldoutSarMetrics>;
+  };
+  pillar_c_physics_150m_fidelity_2026: {
+    profiles: Record<string, HoldoutPhysicsFidelityRow[]>;
+    reference_le2025_unseen36: Record<string, Record<string, number>>;
+  };
+  pillar_d_inflow_and_gauge_2026: Record<string, unknown>;
+  web_highlights: {
+    headline_cards: Array<{
+      id: string;
+      title_vi: string;
+      title_en: string;
+      value: string;
+      delta: string;
+      detail_vi: string;
+      detail_en: string;
+    }>;
+    takeaways_vi: string[];
+    takeaways_en: string[];
+    limitations_vi: string[];
+    limitations_en: string[];
+  };
 }

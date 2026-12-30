@@ -233,6 +233,7 @@ class SecurityRegressions(unittest.TestCase):
         eng = SurrogateEngine.__new__(SurrogateEngine)
         zero, one = np.zeros((2, 2)), np.ones((2, 2))
         eng._predict_grids = lambda *a: (zero, zero, zero, zero, 0, "fast_lgbm", .06, None)
+        eng._predict_grids_with_meta = lambda *a, **kw: (eng._predict_grids(*a), None, {})
         eng._wgs_to_utm = SimpleNamespace(transform=lambda lon, lat: (0.5, 1.5))
         eng.mesh_xmin, eng.mesh_ymax, eng.dx, eng.H, eng.W = 0, 2, 1, 2, 2
         eng.patch30 = dict(xmin=0, ymax=2, dx=1, dh30=one * .296, dem30=one * 5.55)
@@ -499,6 +500,62 @@ class SecurityRegressions(unittest.TestCase):
         self.assertEqual(len(err_results), 2)
         self.assertTrue(all(isinstance(e, RuntimeError) and "synthetic solver failure" in str(e) for e in err_results))
         self.assertEqual(eng_err._inflight_states, {})
+
+    def test_stac_search_filters_scenes_missing_active_floodplain(self):
+        captured_body = {}
+
+        class _FakeResp:
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return {
+                    "features": [
+                        {
+                            "id": "S1D_IW_GRDH_1SDV_20261228T223611_20261228T223636_006111_00BD7E",
+                            "geometry": {
+                                "type": "Polygon",
+                                "coordinates": [[[109.17041, 11.298801], [109.482018, 12.810677], [107.209694, 13.249958], [106.911606, 11.741882], [109.17041, 11.298801]]],
+                            },
+                            "properties": {"datetime": "2026-12-28T22:36:24Z", "platform": "sentinel-1d", "sat:orbit_state": "descending", "sat:relative_orbit": 120},
+                            "assets": {"vv": {}, "vh": {}},
+                        },
+                        {
+                            "id": "S1D_IW_GRDH_1SDV_20261228T223546_20261228T223611_006111_00BD7E",
+                            "geometry": {
+                                "type": "Polygon",
+                                "coordinates": [[[109.482033, 12.810767], [109.796242, 14.321918], [107.508453, 14.757554], [107.209709, 13.250049], [109.482033, 12.810767]]],
+                            },
+                            "properties": {"datetime": "2026-12-28T22:35:59Z", "platform": "sentinel-1d", "sat:orbit_state": "descending", "sat:relative_orbit": 120},
+                            "assets": {"vv": {}, "vh": {}},
+                        },
+                    ]
+                }
+
+        class _FakeClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def post(self, url, json=None):
+                captured_body.update(json or {})
+                return _FakeResp()
+
+        with patch.object(sar_stac_ingest, "SAR_CATALOG_PATH", Path(self.temp.name) / "sar_catalog.json"), \
+             patch.object(sar_stac_ingest.httpx, "Client", _FakeClient):
+            res = sar_stac_ingest.search_sentinel1_stac(days_back=45, limit=8)
+
+        self.assertEqual(captured_body["limit"], 16)
+        self.assertEqual(res["count"], 1)
+        self.assertEqual(
+            [s["item_id"] for s in res["scenes"]],
+            ["S1D_IW_GRDH_1SDV_20261228T223546_20261228T223611_006111_00BD7E"],
+        )
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ import {
   FileText,
   Gauge,
   Globe,
+  Home,
   Layers,
   Link2,
   Loader2,
@@ -87,6 +88,7 @@ interface Props {
   onOpenReport: () => void;
   buildShareLink: () => string;
   onRefreshLive: () => void;
+  onSwitchToHome?: () => void;
   onSwitchToCitizen?: () => void;
   onDismissIncident?: (id: number) => void;
   onFlyToIncident?: (inc: FloodIncident) => void;
@@ -127,6 +129,7 @@ export function KpiHeaderBar({
   onOpenReport,
   buildShareLink,
   onRefreshLive,
+  onSwitchToHome,
   onSwitchToCitizen,
   onDismissIncident,
   onFlyToIncident,
@@ -293,24 +296,36 @@ export function KpiHeaderBar({
     : (prediction?.extra_stagnation_p95_hours ?? 0);
 
   const opsTitle = opsSummary
-    ? t.opsTitleSummary(
-        opsSummary.open_incidents_count,
-        opsSummary.verified_field_checkpoints,
-        opsSummary.total_field_checkpoints
-      )
+    ? t.opsTitleSummary(opsSummary.open_incidents_count)
     : t.opsTitleDefault;
 
   const showIncidentChip = Boolean(latestOpenIncident && latestOpenIncident.id !== dismissedIncidentId);
 
   return (
     <header className="workspace-header no-print">
-      <div className="brand">
-        <BrandLogoMark size={36} />
-        <div>
-          <h1><BrandWordmark /></h1>
-          <span>{uiLang === "vi" ? "Hạ du sông Ba" : "Lower Ba River"} · v3.1</span>
+      {onSwitchToHome ? (
+        <button
+          type="button"
+          onClick={onSwitchToHome}
+          title={uiLang === "vi" ? "Quay về Trang chủ Công trình" : "Back to Project Home"}
+          aria-label={uiLang === "vi" ? "BaHa-FloodGuard — Quay về Trang chủ" : "BaHa-FloodGuard — Back to Home"}
+          className="brand brand-home-btn"
+        >
+          <BrandLogoMark size={36} />
+          <div>
+            <h1><BrandWordmark /></h1>
+            <span>{uiLang === "vi" ? "Hạ du sông Ba" : "Lower Ba River"} · v3.1</span>
+          </div>
+        </button>
+      ) : (
+        <div className="brand">
+          <BrandLogoMark size={36} />
+          <div>
+            <h1><BrandWordmark /></h1>
+            <span>{uiLang === "vi" ? "Hạ du sông Ba" : "Lower Ba River"} · v3.1</span>
+          </div>
         </div>
-      </div>
+      )}
 
       <div data-tour-id="dss-kpi-summary" className="summary" ref={summaryRef}>
         <div className="summary-row">
@@ -594,6 +609,19 @@ export function KpiHeaderBar({
             </button>
           );
         })()}
+
+        {onSwitchToHome && (
+          <button
+            type="button"
+            onClick={onSwitchToHome}
+            title={uiLang === "vi" ? "Quay về Trang chủ Công trình" : "Back to Project Home"}
+            aria-label={uiLang === "vi" ? "Trang chủ" : "Home"}
+            className="tool-btn ops-btn"
+          >
+            <Home className="h-3.5 w-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
+            <span className="hidden xl:inline">{uiLang === "vi" ? "Trang chủ" : "Home"}</span>
+          </button>
+        )}
 
         {onSwitchToCitizen && (
           <button

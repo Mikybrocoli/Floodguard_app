@@ -750,8 +750,8 @@ const DSS_GROUPS: TutorialGroup[] = [
           en: "Operations Center",
         },
         body: {
-          vi: "Nơi theo dõi công điện xả đập, bản tin điều hành, báo cáo sự cố từ người dân và các mốc khảo sát vết lũ. Bạn có thể mở xem tự do; chỉ khi lưu/duyệt thay đổi chính thức mới cần mã khóa vận hành.",
-          en: "View reservoir dispatches, official bulletins, community incident reports, and field survey checkpoints. Viewing is open; an operator API key is only needed when saving official edits.",
+          vi: "Nơi theo dõi công điện xả đập, bản tin điều hành và báo cáo sự cố từ người dân. Bạn có thể mở xem tự do; chỉ khi lưu/duyệt thay đổi chính thức mới cần mã khóa vận hành.",
+          en: "View reservoir dispatches, official bulletins, and community incident reports. Viewing is open; an operator API key is only needed when saving official edits.",
         },
       },
       {

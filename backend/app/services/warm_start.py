@@ -27,6 +27,7 @@ class Snapshot:
     end: float = 0
     mesh_id: str = ""
     reset_at: float = 0
+    window_sig: str = ""
     states: dict = field(default_factory=dict)
 
     def summary(self):
@@ -157,24 +158,60 @@ class WarmStartManager:
                 grid = np.r_[start, grid[grid > start]]
                 flow = np.interp(grid, ts, q)
                 total = np.interp(grid, edges, cumulative) - np.interp(start, edges, cumulative)
-            version = signature(slice(None))
-            if version == prior.version:
+            window_sig = signature(slice(None))
+            if window_sig == prior.window_sig or window_sig == prior.version:
                 return prior
-            snap = Snapshot(status, version, start, end, mesh_id, prior.reset_at)
             if status == "ready":
-                resume = (prior.states and prior.start == start and prior.end in grid
-                          and signature(grid <= prior.end) == prior.version)
-                begin = prior.end if resume else start
+                exact_resume = bool(
+                    prior.states
+                    and prior.mesh_id == mesh_id
+                    and prior.start == start
+                    and prior.end in grid
+                    and signature(grid <= prior.end) == prior.version
+                )
+                rolling_resume = bool(
+                    not exact_resume
+                    and prior.states
+                    and prior.mesh_id == mesh_id
+                    and prior.reset_at <= prior.start
+                    and start > prior.start
+                    and start <= prior.end < end
+                    and (end - prior.start) <= 120 * 3600
+                    and (not dry_days.any() or grid[dry_days][-1] <= prior.start)
+                )
+                if rolling_resume:
+                    if prior.end not in grid:
+                        grid = np.unique(np.r_[grid, prior.end])
+                        flow = np.interp(grid, ts, q)
+                        total = np.interp(grid, edges, cumulative) - np.interp(start, edges, cumulative)
+                    snap_start = prior.start
+                    begin = prior.end
+                    resume = True
+                    tail = grid >= prior.end
+                    tail_total = total[tail] - np.interp(prior.end, grid, total)
+                    d_chain = hashlib.sha256(mesh_id.encode())
+                    d_chain.update(prior.version.encode())
+                    for arr in (grid[tail], flow[tail], tail_total):
+                        d_chain.update(arr.tobytes())
+                    version = d_chain.hexdigest()
+                else:
+                    snap_start = start
+                    begin = prior.end if exact_resume else start
+                    resume = exact_resume
+                    version = window_sig
+                snap = Snapshot(status, version, snap_start, end, mesh_id, prior.reset_at, window_sig)
                 for state in ("S0", "S1", "S2"):
                     diag = {}
                     run_2d_inertial_solver(
                         mesh, 0., 0., 1.4, infra_state=state, sim_hours=(end - begin) / 3600,
-                        dt_max=18., dynamic_tide=True, tide_offset_s=begin - start,
+                        dt_max=18., dynamic_tide=True, tide_offset_s=begin - snap_start,
                         inflow_series=(grid - begin, flow), hourly_rain=(grid - begin, total),
                         initial_state=prior.states[state] if resume else None,
                         diagnostics=diag, capture_final_state=True,
                     )
                     snap.states[state] = diag["final_state"]
+            else:
+                snap = Snapshot(status, window_sig, start, end, mesh_id, prior.reset_at, window_sig)
             with self.lock:
                 if self._read() is prior:  # A manual reset can supersede a running replay.
                     self._save(snap)
@@ -185,12 +222,21 @@ manager = WarmStartManager(OPS_DIR / "warm_start_state_300m.npz")
 
 
 def refresh_from_weather(hourly):
-    from app.models.surrogate_engine import get_engine
+    from app.models import surrogate_engine
 
     try:
-        engine = get_engine()
-        if engine.c4_lsg_available:
-            manager.update(engine.coarse_300m_c4_mesh, engine.warm_mesh_id,
-                           ops_db.list_scada_history(hours=96), hourly, datetime.now(timezone.utc))
+        engine = surrogate_engine.engine
+        if engine is None or not engine.c4_lsg_available:
+            return
+        if not ops_db._is_postgres() and not ops_db.OPS_DB_PATH.exists():
+            return
+        try:
+            rows = ops_db.list_scada_history(hours=96)
+        except Exception as exc:
+            if "no such table" in str(exc).lower():
+                return
+            raise
+        manager.update(engine.coarse_300m_c4_mesh, engine.warm_mesh_id,
+                       rows, hourly, datetime.now(timezone.utc))
     except Exception:
         logging.getLogger(__name__).exception("SCADA warm-start refresh failed")

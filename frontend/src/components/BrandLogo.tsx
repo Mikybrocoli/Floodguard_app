@@ -56,52 +56,58 @@ export function BrandLogoMark({
           <path d={MID_DIAMOND} />
         </clipPath>
       </defs>
-      <path d={BOT_DIAMOND} fill={`url(#${uid}-bot)`} stroke="#0ea5e9" strokeOpacity={0.7} strokeWidth={1.5} />
-      <path
-        d="M22 49.5 L42 39.5"
-        stroke="#38bdf8"
-        strokeOpacity={0.38}
-        strokeWidth={1.5}
-        strokeDasharray="3 2.5"
-        strokeLinecap="round"
-      />
-      <path d={MID_DIAMOND} fill={`url(#${uid}-mid)`} fillOpacity={0.95} />
-      <g clipPath={`url(#${uid}-clip)`}>
+      <g className="brand-layer-bot">
+        <path d={BOT_DIAMOND} fill={`url(#${uid}-bot)`} stroke="#0ea5e9" strokeOpacity={0.7} strokeWidth={1.5} />
         <path
-          d="M13 36.5 C20 38 25 34.5 31 32 C37 29.5 42 32.5 51 28.5"
-          stroke="#0369a1"
+          d="M22 49.5 L42 39.5"
+          stroke="#38bdf8"
           strokeOpacity={0.38}
-          strokeWidth={6.2}
+          strokeWidth={1.5}
+          strokeDasharray="3 2.5"
           strokeLinecap="round"
-          fill="none"
-        />
-        <path
-          d="M13 36.5 C20 38 25 34.5 31 32 C37 29.5 42 32.5 51 28.5"
-          stroke="#e0f2fe"
-          strokeWidth={3.6}
-          strokeLinecap="round"
-          fill="none"
         />
       </g>
-      <path d={MID_DIAMOND} fill="none" stroke="#bae6fd" strokeOpacity={0.85} strokeWidth={1.5} />
-      <path d={TOP_DIAMOND} fill={`url(#${uid}-top)`} stroke={`url(#${uid}-rim)`} strokeWidth={1.8} />
-      <path
-        d="M21.5 15.2 L42.5 25.8 M42.5 15.2 L21.5 25.8"
-        stroke="#7dd3fc"
-        strokeOpacity={0.4}
-        strokeWidth={1.15}
-        strokeLinecap="round"
-      />
-      <path
-        d="M32 22.5 V31.2"
-        stroke="#fbbf24"
-        strokeWidth={1.4}
-        strokeDasharray="2 2"
-        strokeLinecap="round"
-      />
-      <circle cx="32" cy="18.5" r="6.4" fill="#f59e0b" fillOpacity={0.25} />
-      <circle cx="32" cy="18.5" r="3.4" fill={`url(#${uid}-amber)`} />
-      <circle cx="31.0" cy="17.5" r="0.9" fill="#fef9c3" />
+      <g className="brand-layer-mid">
+        <path d={MID_DIAMOND} fill={`url(#${uid}-mid)`} fillOpacity={0.95} />
+        <g clipPath={`url(#${uid}-clip)`}>
+          <path
+            d="M13 36.5 C20 38 25 34.5 31 32 C37 29.5 42 32.5 51 28.5"
+            stroke="#0369a1"
+            strokeOpacity={0.38}
+            strokeWidth={6.2}
+            strokeLinecap="round"
+            fill="none"
+          />
+          <path
+            d="M13 36.5 C20 38 25 34.5 31 32 C37 29.5 42 32.5 51 28.5"
+            stroke="#e0f2fe"
+            strokeWidth={3.6}
+            strokeLinecap="round"
+            fill="none"
+          />
+        </g>
+        <path d={MID_DIAMOND} fill="none" stroke="#bae6fd" strokeOpacity={0.85} strokeWidth={1.5} />
+      </g>
+      <g className="brand-layer-top">
+        <path d={TOP_DIAMOND} fill={`url(#${uid}-top)`} stroke={`url(#${uid}-rim)`} strokeWidth={1.8} />
+        <path
+          d="M21.5 15.2 L42.5 25.8 M42.5 15.2 L21.5 25.8"
+          stroke="#7dd3fc"
+          strokeOpacity={0.4}
+          strokeWidth={1.15}
+          strokeLinecap="round"
+        />
+        <path
+          d="M32 22.5 V31.2"
+          stroke="#fbbf24"
+          strokeWidth={1.4}
+          strokeDasharray="2 2"
+          strokeLinecap="round"
+        />
+        <circle className="brand-beacon-halo" cx="32" cy="18.5" r="6.4" fill="#f59e0b" fillOpacity={0.28} />
+        <circle className="brand-beacon-core" cx="32" cy="18.5" r="3.4" fill={`url(#${uid}-amber)`} />
+        <circle cx="31.0" cy="17.5" r="0.9" fill="#fef9c3" />
+      </g>
     </svg>
   );
 }

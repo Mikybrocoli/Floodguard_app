@@ -606,6 +606,8 @@
 .legend-scale span:last-child::before { right: 0; }
 .legend-scale.depth { --ramp: linear-gradient(90deg, #38bdf8, #0263da, #7c3aed); }
 .legend-scale.duration { --ramp: linear-gradient(90deg, #facc15, #991b1b); }
+.legend-scale.hazard { --ramp: linear-gradient(90deg, #fde047, #f59e0b 40%, #dc2626 70%, #7e22ce); }
+.legend-scale.arrival { --ramp: linear-gradient(90deg, #dc2626, #f97316 20%, #facc15 50%, #14b8a6 78%, #0284c7); }
 .legend-scale.difference {
   --low: #1d81d8;
   --high: #dc2626;
@@ -1362,6 +1364,96 @@ dialog.dialog-backdrop::backdrop { background: transparent; }
   from { opacity: 0; transform: translateY(6px); }
 }
 
+@keyframes home-ticker-scroll {
+  0% { transform: translateX(0%); }
+  100% { transform: translateX(-50%); }
+}
+
+@keyframes home-tab-progress {
+  0% { transform: scaleX(0); }
+  100% { transform: scaleX(1); }
+}
+
+.home-ticker-track {
+  display: inline-flex;
+  white-space: nowrap;
+  animation: home-ticker-scroll 30s linear infinite;
+}
+.home-ticker-track:hover {
+  animation-play-state: paused;
+}
+
+.home-progress-fill {
+  transform-origin: left center;
+  animation: home-tab-progress 8s linear forwards;
+}
+
+/* Luminous interactive BrandLogo with layered hover motion */
+.brand-home-btn {
+  display: inline-flex;
+  align-items: center;
+  border: 0;
+  background: transparent;
+  padding: 2px 6px 2px 2px;
+  border-radius: 10px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 180ms var(--ease-unslop);
+}
+.brand-home-btn:hover {
+  background: rgba(14, 165, 233, 0.08);
+}
+.brand-home-btn .brand-logo {
+  overflow: visible;
+  filter: drop-shadow(0 0 4px rgba(14, 165, 233, 0.35)) drop-shadow(0 0 8px rgba(245, 158, 11, 0.2));
+  transition: transform 280ms var(--ease-unslop), filter 280ms var(--ease-unslop);
+}
+.brand-home-btn .brand-layer-top,
+.brand-home-btn .brand-layer-mid,
+.brand-home-btn .brand-layer-bot,
+.brand-home-btn .brand-beacon-halo {
+  transition: transform 320ms var(--ease-unslop), opacity 280ms var(--ease-unslop);
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.brand-home-btn:hover .brand-logo,
+.brand-home-btn:focus-visible .brand-logo {
+  transform: scale(1.07);
+  filter: drop-shadow(0 0 9px rgba(56, 189, 248, 0.72)) drop-shadow(0 0 16px rgba(245, 158, 11, 0.45));
+}
+.brand-home-btn:hover .brand-layer-top,
+.brand-home-btn:focus-visible .brand-layer-top {
+  animation: brand-layer-float-top 1.4s ease-in-out infinite;
+}
+.brand-home-btn:hover .brand-layer-mid,
+.brand-home-btn:focus-visible .brand-layer-mid {
+  animation: brand-layer-float-mid 1.4s ease-in-out infinite;
+}
+.brand-home-btn:hover .brand-layer-bot,
+.brand-home-btn:focus-visible .brand-layer-bot {
+  transform: translateY(1.2px);
+}
+.brand-home-btn:hover .brand-beacon-halo,
+.brand-home-btn:focus-visible .brand-beacon-halo {
+  animation: brand-beacon-glow 1.1s ease-in-out infinite;
+}
+.brand-home-btn:active .brand-logo {
+  transform: scale(0.99);
+}
+
+@keyframes brand-layer-float-top {
+  0%, 100% { transform: translateY(-2.4px); }
+  50% { transform: translateY(-4.2px); }
+}
+@keyframes brand-layer-float-mid {
+  0%, 100% { transform: translateY(-0.6px); }
+  50% { transform: translateY(-1.8px); }
+}
+@keyframes brand-beacon-glow {
+  0%, 100% { transform: scale(1); opacity: 0.42; }
+  50% { transform: scale(1.38); opacity: 0.85; }
+}
+
 @media (max-width: 639px) {
   .phao-panel {
     width: auto;
@@ -1392,7 +1484,14 @@ dialog.dialog-backdrop::backdrop { background: transparent; }
   .phao-float,
   .phao-eyes,
   .phao-ripple,
-  .phao-beacon-active {
+  .phao-beacon-active,
+  .home-ticker-track,
+  .home-progress-fill,
+  .brand-home-btn .brand-logo,
+  .brand-home-btn .brand-layer-top,
+  .brand-home-btn .brand-layer-mid,
+  .brand-home-btn .brand-layer-bot,
+  .brand-home-btn .brand-beacon-halo {
     animation: none !important;
     transition: none !important;
   }

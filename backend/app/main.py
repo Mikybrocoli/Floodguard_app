@@ -17,6 +17,7 @@ from app.core.config import (
     APP_TITLE,
     APP_VERSION,
     CORS_ORIGINS,
+    FIGURES_DIR,
     FRONTEND_DIST_DIR,
     LIVE_AUTO_REFRESH_S,
     TILES_DIR,
@@ -74,7 +75,7 @@ async def add_security_and_timing_headers(request: Request, call_next):
         )
     else:
         response.headers["X-Frame-Options"] = "SAMEORIGIN"
-    if request.url.path.startswith("/static/tiles/"):
+    if request.url.path.startswith("/static/tiles/") or request.url.path.startswith("/static/figures/"):
         response.headers.setdefault("Cache-Control", "public, max-age=3600")
     return response
 
@@ -86,6 +87,8 @@ async def global_exception_handler(_request: Request, exc: Exception):
 
 app.include_router(flood_router)
 app.mount("/static/tiles", StaticFiles(directory=str(TILES_DIR)), name="sar_tiles")
+if FIGURES_DIR.exists():
+    app.mount("/static/figures", StaticFiles(directory=str(FIGURES_DIR)), name="research_figures")
 
 
 @app.get("/tg-map", include_in_schema=False)

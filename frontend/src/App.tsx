@@ -4,6 +4,7 @@ import { AnalyticsDrawer, type AnalyticsTabId } from "./components/AnalyticsDraw
 import { CitizenView } from "./components/CitizenView";
 import { KpiHeaderBar } from "./components/KpiHeaderBar";
 import { MapView } from "./components/MapView";
+import { ProjectHomeView } from "./components/ProjectHomeView";
 import { ScenarioControlPanel, type FloatingControlGroup } from "./components/ScenarioControlPanel";
 import { StationChartModal } from "./components/StationChartModal";
 import { TutorialChatbot } from "./components/TutorialChatbot";
@@ -57,6 +58,7 @@ import type {
   SelectedMonitoringStation,
   SyncStatus,
   UiTheme,
+  WarmStartSummary,
 } from "./types/flood";
 
 const OpsCenterModal = lazy(() =>
@@ -114,7 +116,7 @@ function liveScenarioInputs(live: LiveConditionsResponse | null, ops: OpsSummary
 }
 
 function readInitialTheme(): UiTheme {
-  let theme: UiTheme = "dark";
+  let theme: UiTheme = "light";
   try {
     const saved = window.localStorage.getItem("baha_ui_theme");
     if (saved === "light" || saved === "dark") {
@@ -189,6 +191,7 @@ interface DssWorkspaceProps {
   onChangeTheme: (theme: UiTheme) => void;
   onChangeLang: (lang: UiLang) => void;
   onChangeBasemap: (mode: BasemapMode) => void;
+  onSwitchToHome: () => void;
   onSwitchToCitizen: () => void;
 }
 
@@ -199,6 +202,7 @@ function DssWorkspace({
   onChangeTheme,
   onChangeLang,
   onChangeBasemap,
+  onSwitchToHome,
   onSwitchToCitizen,
 }: DssWorkspaceProps) {
   const initRef = useRef(parseInitialParams());
@@ -225,14 +229,21 @@ function DssWorkspace({
   const [infraState, setInfraState] = useState<InfraState>(init.s);
   const [compareBaseline, setCompareBaseline] = useState<BaselineState>(init.b);
   const [initStateMode, setInitStateMode] = useState<"cold" | "warm_live">(init.warm ? "warm_live" : "cold");
-  const [liveWarmVersion, setLiveWarmVersion] = useState<string | null>(null);
+  const [liveWarmStatus, setLiveWarmStatus] = useState<WarmStartSummary | null>(null);
+  const liveWarmVersion = liveWarmStatus?.version ?? null;
   useEffect(() => {
-    if (!autoLiveMode || initStateMode !== "warm_live") return;
+    if (initStateMode !== "warm_live") {
+      setLiveWarmStatus(null);
+      return;
+    }
     const ctrl = new AbortController();
     const refresh = () => getWarmStartStatus(ctrl.signal)
-      .then((status) => { if (!ctrl.signal.aborted) setLiveWarmVersion(status.version); })
+      .then((status) => { if (!ctrl.signal.aborted) setLiveWarmStatus(status); })
       .catch(() => {});
     void refresh();
+    if (!autoLiveMode) {
+      return () => { ctrl.abort(); };
+    }
     const timer = window.setInterval(refresh, 60_000);
     return () => { ctrl.abort(); window.clearInterval(timer); };
   }, [autoLiveMode, initStateMode]);
@@ -294,7 +305,7 @@ function DssWorkspace({
   const [bulletins, setBulletins] = useState<OperationalBulletin[]>([]);
 
   const [opsOpen, setOpsOpen] = useState(false);
-  const [opsInitialTab, setOpsInitialTab] = useState<"telemetry" | "bulletins" | "incidents" | "surveys">("telemetry");
+  const [opsInitialTab, setOpsInitialTab] = useState<"telemetry" | "bulletins" | "incidents">("telemetry");
   const [reportLatLon, setReportLatLon] = useState<{ lat: number; lon: number } | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -1463,6 +1474,7 @@ function DssWorkspace({
         buildShareLink={buildShareLink}
         shareAvailable={!use4ZoneRain && customBarriers.length === 0}
         onRefreshLive={() => refreshLive(true)}
+        onSwitchToHome={onSwitchToHome}
         onSwitchToCitizen={onSwitchToCitizen}
         onDismissIncident={(id) => setDismissedIncidentId(id)}
         onFlyToIncident={(inc) => {
@@ -1550,7 +1562,7 @@ function DssWorkspace({
         initStateMode={initStateMode}
         warmStartAvailable={Boolean(metadata?.warm_start_available)}
         onInitStateModeChange={setInitStateMode}
-        warmInfo={prediction?.warm_start_info}
+        warmInfo={prediction?.warm_start_info ?? (initStateMode === "warm_live" ? liveWarmStatus : null)}
         uiLang={uiLang}
         activeGroup={activePanel === "analytics" ? null : activePanel}
         presets={metadata?.presets ?? []}
@@ -1650,6 +1662,7 @@ function DssWorkspace({
         isD00BaselineActive={isD00BaselineActive}
         activeRetrofitDesign={retrofitDesignId}
         requestedTab={tutorialAnalyticsTab}
+        tutorialTargetId={tutorial.phase === "active" && !tutorial.hubOpen ? (tutorial.currentStep?.targetId ?? null) : null}
         onApplyPaper2Portfolio={handleApplyPaper2Portfolio}
         onApplyForecastQ={(qBal) => {
           setAutoLiveMode(false);
@@ -1705,7 +1718,6 @@ function DssWorkspace({
             tideLevel={tideLevel}
             infraState={infraState}
             culvertAlpha={culvertAlpha}
-            fieldSurveys={fieldSurveys}
             incidents={incidents}
             bulletins={bulletins}
             fieldCalibration={opsSummary?.field_calibration ?? metadata?.field_calibration ?? null}
@@ -1804,34 +1816,55 @@ function DssWorkspace({
   );
 }
 
-type AppRoute = "citizen" | "dss";
+type AppRoute = "home" | "citizen" | "dss";
+
+const LEGACY_DSS_QUERY_KEYS = ["q", "r", "t", "s", "b", "m", "a", "p", "lat", "warm", "ch", "l1", "ra", "qa", "l3", "sa"];
 
 function readInitialRoute(): AppRoute {
-  if (typeof window === "undefined") return "citizen";
-  if (window.location.pathname.startsWith("/dss")) return "dss";
-  if (window.location.search.length > 0) return "dss";
-  return "citizen";
+  if (typeof window === "undefined") return "home";
+  const path = window.location.pathname;
+  if (path === "/dss" || path.startsWith("/dss/")) return "dss";
+  if (path === "/citizen" || path.startsWith("/citizen/")) return "citizen";
+  if (window.location.search.length > 1) {
+    const sp = new URLSearchParams(window.location.search);
+    if (LEGACY_DSS_QUERY_KEYS.some((k) => sp.has(k))) return "dss";
+  }
+  return "home";
 }
 
 export function App() {
   const [route, setRoute] = useState<AppRoute>(readInitialRoute);
+  const [dssNavNonce, setDssNavNonce] = useState<number>(0);
   const [uiTheme, setUiTheme] = useState<UiTheme>(readInitialTheme);
   const [uiLang, setUiLang] = useState<UiLang>(readInitialLang);
   const [basemapMode, setBasemapMode] = useState<BasemapMode>(() => (uiTheme === "light" ? "topo" : "dark"));
   const basemapManualRef = useRef<boolean>(false);
 
   useEffect(() => {
-    const onPopState = () => setRoute(readInitialRoute());
+    const onPopState = () => {
+      const next = readInitialRoute();
+      setRoute(next);
+      if (next === "dss") setDssNavNonce((n) => n + 1);
+    };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
-  const navigate = useCallback((next: AppRoute) => {
-    const target = next === "dss" ? "/dss" : "/";
-    if (window.location.pathname !== target || (next === "citizen" && window.location.search)) {
+  const navigate = useCallback((next: AppRoute, presetQuery?: string) => {
+    const target =
+      next === "dss"
+        ? presetQuery
+          ? `/dss?${presetQuery}`
+          : "/dss"
+        : next === "citizen"
+          ? "/citizen"
+          : "/";
+    const currentFull = `${window.location.pathname}${window.location.search}`;
+    if (currentFull !== target) {
       window.history.pushState(null, "", target);
     }
     setRoute(next);
+    if (next === "dss") setDssNavNonce((n) => n + 1);
   }, []);
 
   useEffect(() => {
@@ -1867,6 +1900,19 @@ export function App() {
     [basemapMode]
   );
 
+  if (route === "home") {
+    return (
+      <ProjectHomeView
+        uiTheme={uiTheme}
+        uiLang={uiLang}
+        onChangeTheme={handleChangeTheme}
+        onChangeLang={setUiLang}
+        onSwitchToCitizen={() => navigate("citizen")}
+        onSwitchToDss={(presetQuery) => navigate("dss", presetQuery)}
+      />
+    );
+  }
+
   if (route === "citizen") {
     return (
       <CitizenView
@@ -1876,6 +1922,7 @@ export function App() {
         onChangeTheme={handleChangeTheme}
         onChangeLang={setUiLang}
         onChangeBasemap={handleChangeBasemap}
+        onSwitchToHome={() => navigate("home")}
         onSwitchToDss={() => navigate("dss")}
       />
     );
@@ -1883,12 +1930,14 @@ export function App() {
 
   return (
     <DssWorkspace
+      key={dssNavNonce}
       uiTheme={uiTheme}
       uiLang={uiLang}
       basemapMode={basemapMode}
       onChangeTheme={handleChangeTheme}
       onChangeLang={setUiLang}
       onChangeBasemap={handleChangeBasemap}
+      onSwitchToHome={() => navigate("home")}
       onSwitchToCitizen={() => navigate("citizen")}
     />
   );

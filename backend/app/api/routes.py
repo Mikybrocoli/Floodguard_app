@@ -1199,6 +1199,14 @@ def get_paper2_predictability():
     return paper2_forecast.load_paper2_predictability_summary()
 
 
+@router.get("/validation/holdout-2026")
+def get_holdout_2026_validation():
+    path = core_config.SPATIAL_DIR / "holdout_2026_validation.json"
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Holdout 2026 validation bundle not available")
+    return json.loads(path.read_text(encoding="utf-8-sig"))
+
+
 @router.post("/paper2/forecast-envelope", response_model=ForecastEnvelopeResponse, dependencies=[Depends(_prediction_slot)])
 def post_paper2_forecast_envelope(req: ForecastEnvelopeRequest):
     version = sync_manager.data_version

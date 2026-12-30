@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
-import { popupContent } from "./popupContent";
+import { formatHazardEverydayHint, popupContent } from "./popupContent";
 import { AlertCircle, ChevronDown, ChevronUp, Crosshair, LocateFixed, Minus, Plus, RotateCcw, Ruler, X } from "lucide-react";
 import { UI_TEXT, type UiLang } from "../i18n";
 import type {
@@ -8,6 +8,7 @@ import type {
   CustomBarrierSpec,
   FieldSurveyRecord,
   FloodIncident,
+  HazardTier,
   MetadataResponse,
   MonitoringStationsResponse,
   OverlayMode,
@@ -86,6 +87,15 @@ const RISK_TIER_BADGE: Record<PointInspectResponse["risk_tier"], string> = {
   SAFE: "bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-500/20 dark:text-emerald-200 dark:border-emerald-500/40",
 };
 
+const HAZARD_TIER_BADGE: Record<HazardTier, string> = {
+  SAFE: "bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-500/20 dark:text-emerald-200 dark:border-emerald-500/40",
+  CAUTION_VEHICLES: "bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-500/20 dark:text-amber-200 dark:border-amber-500/40",
+  DANGER_PEDESTRIANS: "bg-orange-100 text-orange-800 border-orange-300 dark:bg-orange-500/20 dark:text-orange-200 dark:border-orange-500/40",
+  EXTREME_STRUCTURAL: "bg-purple-100 text-purple-900 border-purple-300 dark:bg-purple-500/20 dark:text-purple-200 dark:border-purple-500/40",
+};
+
+const TRANSPARENT_PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=";
+
 // Fit the floodplain on first load and reset without overriding pans on resize.
 function overviewZoom(container: HTMLElement) {
   return Math.min(10.6, 10.6 + Math.log2(Math.min(container.clientWidth / 840, container.clientHeight / 720) || 1));
@@ -156,6 +166,8 @@ export function MapView({
   const legendName = overlayMode === "depth" ? t.legendDepth
     : overlayMode === "duration" ? t.legendDuration
     : overlayMode === "delta_h" ? t.legendDeltaH
+    : overlayMode === "hazard" ? t.legendHazard
+    : overlayMode === "arrival" ? t.legendArrival
     : isHotspot ? t.legendHotspot30m : t.legendSar;
   const clickModeRef = useRef(clickMode);
   clickModeRef.current = clickMode;
@@ -674,7 +686,11 @@ export function MapView({
           ? prediction.delta_h_overlay_data_url
           : overlayMode === "duration"
             ? prediction.duration_overlay_data_url
-            : prediction.depth_overlay_data_url;
+            : overlayMode === "hazard"
+              ? (prediction.hazard_overlay_data_url || TRANSPARENT_PNG)
+              : overlayMode === "arrival"
+                ? (prediction.arrival_overlay_data_url || TRANSPARENT_PNG)
+                : prediction.depth_overlay_data_url;
       imgSrc.updateImage({
         url,
         coordinates: prediction.mesh_corners_lonlat as [[number, number], [number, number], [number, number], [number, number]],
@@ -1167,6 +1183,39 @@ export function MapView({
                 </div>
               </div>}
 
+              {inspectedPoint.in_active_floodplain && (() => {
+                const hazTier: HazardTier = inspectedPoint.hazard_tier ?? "SAFE";
+                return (
+                  <div className="grid grid-cols-3 gap-1.5 text-center">
+                    <div className="rounded border border-slate-200 bg-slate-50 p-1.5 dark:border-[var(--line)] dark:bg-[var(--subtle)]">
+                      <div className="text-xs text-slate-500 dark:text-slate-400">{t.arrivalLabel}</div>
+                      <div className="font-mono text-[13px] font-semibold tabular-nums text-sky-700 dark:text-sky-300">
+                        {inspectedPoint.arrival_time_hours != null
+                          ? `${inspectedPoint.arrival_time_hours.toFixed(1)}h`
+                          : t.notFloodedShort}
+                      </div>
+                    </div>
+                    <div className="rounded border border-slate-200 bg-slate-50 p-1.5 dark:border-[var(--line)] dark:bg-[var(--subtle)]">
+                      <div className="text-xs text-slate-500 dark:text-slate-400">{t.riseRateLabel}</div>
+                      <div className="font-mono text-[13px] font-semibold tabular-nums text-amber-700 dark:text-amber-300">
+                        {inspectedPoint.rise_rate_m_per_h != null
+                          ? `${inspectedPoint.rise_rate_m_per_h.toFixed(2)} m/h`
+                          : "—"}
+                      </div>
+                    </div>
+                    <div className="rounded border border-slate-200 bg-slate-50 p-1.5 dark:border-[var(--line)] dark:bg-[var(--subtle)]">
+                      <div className="text-xs text-slate-500 dark:text-slate-400">{t.flowHazardLabel}</div>
+                      <div className="font-mono text-[13px] font-semibold leading-tight tabular-nums text-slate-900 dark:text-white">
+                        {(inspectedPoint.flow_hazard_index ?? 0).toFixed(2)}
+                      </div>
+                      <span className={`mt-0.5 inline-block rounded border px-1 py-0.5 text-[10px] font-semibold leading-tight ${HAZARD_TIER_BADGE[hazTier]}`}>
+                        {t.hazardTiers[hazTier]}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
+
               {inspectedPoint.in_active_floodplain && <div className="flex items-center justify-between border-t border-slate-200 pt-1.5 text-xs dark:border-slate-800/80">
                 <span className="text-slate-500 dark:text-slate-400">{t.waterGroundLabel}</span>
                 <span className="font-mono font-semibold tabular-nums text-slate-800 dark:text-slate-200">
@@ -1188,6 +1237,17 @@ export function MapView({
               <div className="text-xs leading-snug text-slate-700 dark:text-slate-300">
                 {inspectedPoint.advisory_vi}
               </div>
+
+              {inspectedPoint.in_active_floodplain && (inspectedPoint.hazard_advice_vi || inspectedPoint.hazard_advice_en) && (() => {
+                const hazTier: HazardTier = inspectedPoint.hazard_tier ?? "SAFE";
+                const hazText = uiLang === "vi" ? inspectedPoint.hazard_advice_vi : inspectedPoint.hazard_advice_en;
+                return (
+                  <div className={`rounded border px-2 py-1.5 text-[11px] leading-snug ${HAZARD_TIER_BADGE[hazTier]}`}>
+                    <div className="font-semibold">{formatHazardEverydayHint(hazTier, uiLang)}</div>
+                    {hazText && <div className="mt-0.5 opacity-95">{hazText}</div>}
+                  </div>
+                );
+              })()}
 
               <div className="flex gap-1.5 pt-0.5">
                 {onSelectCrossSectionLat && (
@@ -1255,6 +1315,28 @@ export function MapView({
             <span>{t.durMin}</span>
             <span>{antecedentHours ? decimal(6 + antecedentHours / 2) + " h" : t.durMid}</span>
             <span>{antecedentHours ? "≥ " + decimal(11.75 + antecedentHours) + " h" : t.durMax}</span>
+          </div>
+        )}
+        {overlayMode === "hazard" && (
+          <>
+            <div className="legend-scale hazard">
+              <span>{t.hazardLow}</span>
+              <span>{t.hazardMid}</span>
+              <span>{t.hazardHigh}</span>
+            </div>
+            {prediction?.high_hazard_area_km2 != null && (
+              <p className="mt-1 text-[var(--muted)]">
+                {uiLang === "vi" ? "Vùng cực nguy hiểm (≥ 1,25):" : "Extreme hazard (≥ 1.25):"}{" "}
+                <span className="font-mono font-medium tabular-nums">{decimal(prediction.high_hazard_area_km2)} km²</span>
+              </p>
+            )}
+          </>
+        )}
+        {overlayMode === "arrival" && (
+          <div className="legend-scale arrival">
+            <span>{t.arrivalUrgent}</span>
+            <span>{t.arrivalMid}</span>
+            <span>{t.arrivalLate}</span>
           </div>
         )}
         {overlayMode === "sar_20251121" && (

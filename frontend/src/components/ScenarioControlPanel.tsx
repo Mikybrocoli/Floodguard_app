@@ -1038,17 +1038,26 @@ export function ScenarioControlPanel({
                     {t.engineLsg}
                   </button>
                 </div>
-                <label className="mt-3 block text-xs">
+                <label className="mt-3 block text-xs font-medium text-zinc-600 dark:text-[#a1a5b0]">
                   {t.initialWater}
-                  <select className="mt-1 block w-full rounded border p-1 dark:bg-zinc-900"
+                  <select
+                    className="mt-1.5 block w-full rounded-md border border-zinc-200 bg-white px-2 py-1.5 text-xs font-medium text-zinc-900 focus:border-sky-500 focus:outline-none dark:border-white/[0.08] dark:bg-[#0f1114] dark:text-[#ededef]"
                     value={initStateMode}
-                    onChange={(e) => onInitStateModeChange(e.target.value as InitStateMode)}>
+                    onChange={(e) => onInitStateModeChange(e.target.value as InitStateMode)}
+                  >
                     <option value="cold">{t.cold12}</option>
                     <option value="warm_live" disabled={!warmStartAvailable}>{t.warm12}</option>
                   </select>
                 </label>
                 {initStateMode === "warm_live" && warmInfo && (
-                  <p role="status" className="mt-1 text-xs">
+                  <p
+                    role="status"
+                    className={`mt-1.5 rounded border px-2 py-1 text-[11px] leading-snug ${
+                      warmInfo.status === "ready"
+                        ? "border-emerald-200/80 bg-emerald-50/70 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200"
+                        : "border-amber-200/80 bg-amber-50/70 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200"
+                    }`}
+                  >
                     {warmInfo.status === "ready"
                       ? t.warmHours.replace("{h}", warmInfo.antecedent_hours.toFixed(1))
                       : warmInfo.status === "auto_reset_dry" ? t.dryReset
@@ -1380,6 +1389,8 @@ export function ScenarioControlPanel({
                   { id: "depth" as const, label: t.overlayDepth },
                   { id: "delta_h" as const, label: t.overlayDeltaH },
                   { id: "duration" as const, label: t.overlayDuration },
+                  { id: "hazard" as const, label: t.overlayHazard },
+                  { id: "arrival" as const, label: t.overlayArrival },
                 ].map((item) => (
                   <button
                     key={item.id}

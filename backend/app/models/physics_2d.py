@@ -326,6 +326,17 @@ def run_2d_inertial_solver(
             target[:] = source
         h_max = h.copy()
 
+    t_arrival_h: Optional[np.ndarray] = None
+    dh_dt_max_mh: Optional[np.ndarray] = None
+    h_prev: Optional[np.ndarray] = None
+    t_prev = 0.0
+    if diagnostics is not None:
+        t_arrival_h = np.full((H, W), -1.0, dtype=np.float32)
+        dh_dt_max_mh = np.zeros((H, W), dtype=np.float32)
+        if initial_state is not None:
+            t_arrival_h[(~ocean_mask) & (h >= 0.15)] = np.float32(0.0)
+        h_prev = h.copy()
+
     rain_denom_s = 86400.0 if rain_rate_per_24h else (sim_hours * 3600.0)
     rain_grid_ms: Optional[np.ndarray] = None
     if (
@@ -449,6 +460,11 @@ def run_2d_inertial_solver(
         h = np.maximum(0.0, h + dh)
         h[ocean_mask] = np.maximum(0.0, np.float32(tide_cur) - z[ocean_mask])
 
+        if t_arrival_h is not None:
+            newly_wet = (t_arrival_h < 0.0) & (~ocean_mask) & (h >= 0.15)
+            if newly_wet.any():
+                t_arrival_h[newly_wet] = np.float32(t / 3600.0)
+
         h_max = np.maximum(h_max, h)
         dur_h += np.where(h >= 0.30, np.float32(dt / 3600.0), np.float32(0.0))
 
@@ -461,6 +477,13 @@ def run_2d_inertial_solver(
             vy[1:, :] += 0.5 * np.abs(qy)
             v_mag = np.minimum(np.hypot(vx, vy) / np.maximum(h, 0.08), 8.0)
             haz_max = np.maximum(haz_max, h * (v_mag + 0.5))
+            if dh_dt_max_mh is not None and h_prev is not None and step_cnt > 0:
+                dt_win_h = (t + dt - t_prev) / 3600.0
+                if dt_win_h > 1e-6:
+                    rate_mh = (h - h_prev) / np.float32(dt_win_h)
+                    dh_dt_max_mh = np.maximum(dh_dt_max_mh, np.where(~ocean_mask, rate_mh, np.float32(0.0)))
+                    h_prev[:] = h
+                    t_prev = t + dt
 
         step_cnt += 1
         t += dt
@@ -469,6 +492,14 @@ def run_2d_inertial_solver(
         diagnostics["l3_overtopped_faces"] = int(l3_over_x.sum() + l3_over_y.sum())
         diagnostics["l3_total_faces"] = int(l3_ix[0].size + l3_iy[0].size)
         diagnostics["l3_max_head_m"] = round(float(l3_max_head), 3) if l3_max_head > -900.0 else None
+
+    if diagnostics is not None and t_arrival_h is not None and dh_dt_max_mh is not None:
+        if h_prev is not None and t > t_prev + 1e-6:
+            dt_win_h = (t - t_prev) / 3600.0
+            rate_mh = (h - h_prev) / np.float32(dt_win_h)
+            dh_dt_max_mh = np.maximum(dh_dt_max_mh, np.where(~ocean_mask, rate_mh, np.float32(0.0)))
+        diagnostics["t_arrival_h"] = t_arrival_h
+        diagnostics["dh_dt_max_mh"] = dh_dt_max_mh
 
     if capture_final_state and diagnostics is not None:
         diagnostics["final_state"] = {"h": h, "qx": qx, "qy": qy, "dur_h": dur_h}

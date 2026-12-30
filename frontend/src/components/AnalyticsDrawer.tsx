@@ -33,6 +33,7 @@ interface Props {
   onApplyPaper2Portfolio?: (item: Paper2DefensePortfolioItem) => void;
   onApplyForecastQ?: (qBalance24h: number) => void;
   requestedTab?: { tab: AnalyticsTabId; seq: number } | null;
+  tutorialTargetId?: string | null;
   onClose: () => void;
 }
 
@@ -50,6 +51,7 @@ export function AnalyticsDrawer({
   onApplyPaper2Portfolio,
   onApplyForecastQ,
   requestedTab = null,
+  tutorialTargetId = null,
   onClose,
 }: Props) {
   const [tab, setTab] = useState<AnalyticsTabId>("transect");
@@ -165,6 +167,7 @@ export function AnalyticsDrawer({
             uiLang={uiLang}
             activeRetrofitDesign={activeRetrofitDesign}
             isD00BaselineActive={isD00BaselineActive}
+            tutorialTargetId={tutorialTargetId}
             onApplyPaper2Portfolio={onApplyPaper2Portfolio}
           />
         )}
@@ -688,6 +691,7 @@ function ForecastEnvelopeView({
   const [metric, setMetric] = useState<"q" | "area">("q");
   const [trend, setTrend] = useState<number>(0);
   const [scadaLag, setScadaLag] = useState<number>(1);
+  const [hoverLeadIdx, setHoverLeadIdx] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -771,6 +775,15 @@ function ForecastEnvelopeView({
       : "";
   const bal24Q = pts.length ? pts[pts.length - 1].balance_q_m3s : null;
   const subzones = (liveConditions?.subzones_8 ?? []).slice().sort((a, b) => b.rain_last_24h_mm - a.rain_last_24h_mm);
+  const maxSubzoneRain = Math.max(
+    1,
+    ...subzones.flatMap((sz) => [sz.rain_last_24h_mm, sz.rain_next_24h_mm])
+  );
+  const hoveredPt = hoverLeadIdx !== null && pts[hoverLeadIdx] ? pts[hoverLeadIdx] : null;
+  const fmtMetric = (v: number) =>
+    metric === "q"
+      ? `${Math.round(v).toLocaleString(uiLang === "vi" ? "vi-VN" : "en-US")} m³/s`
+      : `${v.toFixed(2)} km²`;
 
   return (
     <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
@@ -832,7 +845,26 @@ function ForecastEnvelopeView({
         ) : err ? (
           <div className="rounded border border-rose-300 bg-rose-50 p-2 text-xs text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-200">{err}</div>
         ) : (
-          <svg viewBox={`0 0 ${W} ${H}`} className="h-44 w-full">
+          <svg
+            viewBox={`0 0 ${W} ${H}`}
+            onPointerLeave={() => setHoverLeadIdx(null)}
+            onPointerMove={(e) => {
+              if (!pts.length) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const relX = ((e.clientX - rect.left) / rect.width) * W;
+              let bestIdx = 0;
+              let bestDist = Math.abs(xS(pts[0].lead_h) - relX);
+              for (let i = 1; i < pts.length; i++) {
+                const dist = Math.abs(xS(pts[i].lead_h) - relX);
+                if (dist < bestDist) {
+                  bestDist = dist;
+                  bestIdx = i;
+                }
+              }
+              setHoverLeadIdx(bestIdx);
+            }}
+            className="h-44 w-full cursor-crosshair"
+          >
             <rect x={xS(1)} y={padT} width={Math.max(1, xS(2) - xS(1))} height={H - padT - padB} fill="#10b981" opacity={0.08} />
             <rect x={xS(2)} y={padT} width={xS(12) - xS(2)} height={H - padT - padB} fill="#0ea5e9" opacity={0.07} />
             <rect x={xS(12)} y={padT} width={xS(24) - xS(12)} height={H - padT - padB} fill="#f59e0b" opacity={0.07} />
@@ -852,6 +884,43 @@ function ForecastEnvelopeView({
             <path d={buildPath((p) => (metric === "q" ? p.hold_q_m3s : p.hold_area_km2))} fill="none" stroke="#64748b" strokeWidth="1.8" strokeDasharray="4 3" />
             <path d={buildPath((p) => (metric === "q" ? p.trend_q_m3s : p.trend_area_km2))} fill="none" stroke="#f59e0b" strokeWidth="2" />
             <path d={buildPath((p) => (metric === "q" ? p.balance_q_m3s : p.balance_area_km2))} fill="none" stroke="#0ea5e9" strokeWidth="2.2" />
+            {hoveredPt && (
+              <g pointerEvents="none">
+                <line
+                  x1={xS(hoveredPt.lead_h)}
+                  x2={xS(hoveredPt.lead_h)}
+                  y1={padT}
+                  y2={H - padB}
+                  stroke="#0284c7"
+                  strokeWidth="1.1"
+                  strokeDasharray="2 2"
+                />
+                <circle
+                  cx={xS(hoveredPt.lead_h)}
+                  cy={yS(metric === "q" ? hoveredPt.hold_q_m3s : hoveredPt.hold_area_km2)}
+                  r="3.8"
+                  fill="#64748b"
+                  stroke="#fff"
+                  strokeWidth="1"
+                />
+                <circle
+                  cx={xS(hoveredPt.lead_h)}
+                  cy={yS(metric === "q" ? hoveredPt.trend_q_m3s : hoveredPt.trend_area_km2)}
+                  r="3.8"
+                  fill="#f59e0b"
+                  stroke="#fff"
+                  strokeWidth="1"
+                />
+                <circle
+                  cx={xS(hoveredPt.lead_h)}
+                  cy={yS(metric === "q" ? hoveredPt.balance_q_m3s : hoveredPt.balance_area_km2)}
+                  r="4.2"
+                  fill="#0ea5e9"
+                  stroke="#fff"
+                  strokeWidth="1.1"
+                />
+              </g>
+            )}
             {pts.map((p) => (
               <g key={p.lead_h}>
                 <circle cx={xS(p.lead_h)} cy={yS(metric === "q" ? p.balance_q_m3s : p.balance_area_km2)} r="3" fill="#0ea5e9" />
@@ -864,11 +933,29 @@ function ForecastEnvelopeView({
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="text-slate-500">--- {uiLang === "vi" ? "Giữ mức xả" : "Hold Release"}</span>
-            <span className="text-amber-600 dark:text-amber-300">— {uiLang === "vi" ? "Theo đà nước" : "Current Trend"}</span>
-            <span className="text-sky-600 dark:text-sky-300">— {uiLang === "vi" ? "Xả bằng nước về" : "Match Inflow"}</span>
-          </div>
+          {hoveredPt ? (
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 font-mono tabular-nums text-[var(--popup-text)]">
+              <span className="rounded bg-sky-100 px-1.5 py-0.5 font-semibold text-sky-800 dark:bg-sky-500/20 dark:text-sky-200">
+                +{hoveredPt.lead_h}h
+              </span>
+              <span className="text-slate-600 dark:text-slate-300">
+                {uiLang === "vi" ? "Giữ xả" : "Hold"}: <b>{fmtMetric(metric === "q" ? hoveredPt.hold_q_m3s : hoveredPt.hold_area_km2)}</b>
+              </span>
+              <span className="text-amber-700 dark:text-amber-300">
+                {uiLang === "vi" ? "Đà nước" : "Trend"}: <b>{fmtMetric(metric === "q" ? hoveredPt.trend_q_m3s : hoveredPt.trend_area_km2)}</b>
+              </span>
+              <span className="text-sky-700 dark:text-sky-300">
+                {uiLang === "vi" ? "Cân bằng" : "Match"}: <b>{fmtMetric(metric === "q" ? hoveredPt.balance_q_m3s : hoveredPt.balance_area_km2)}</b>
+              </span>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="text-slate-500">--- {uiLang === "vi" ? "Giữ mức xả" : "Hold Release"}</span>
+              <span className="text-amber-600 dark:text-amber-300">— {uiLang === "vi" ? "Theo đà nước" : "Current Trend"}</span>
+              <span className="text-sky-600 dark:text-sky-300">— {uiLang === "vi" ? "Xả bằng nước về" : "Match Inflow"}</span>
+              <span className="hidden text-[var(--muted)] xl:inline">· {uiLang === "vi" ? "Rê chuột đọc từng mốc" : "Hover for lead readout"}</span>
+            </div>
+          )}
           {bal24Q != null && onApplyForecastQ && (
             <button
               type="button"
@@ -923,18 +1010,36 @@ function ForecastEnvelopeView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--line)]">
-                {subzones.map((sz) => (
-                  <tr key={sz.id}>
-                    <td className="py-0.5">
-                      {sz.name}{" "}
-                      <span className="text-[11px] text-[var(--muted)]">
-                        ({sz.zone_group === "upstream" ? (uiLang === "vi" ? "TN" : "US") : (uiLang === "vi" ? "HD" : "DS")})
-                      </span>
-                    </td>
-                    <td className="text-right font-mono tabular-nums">{sz.rain_last_24h_mm.toFixed(1)}</td>
-                    <td className="text-right font-mono tabular-nums">{sz.rain_next_24h_mm.toFixed(1)}</td>
-                  </tr>
-                ))}
+                {subzones.map((sz) => {
+                  const pastPct = Math.min(100, (sz.rain_last_24h_mm / maxSubzoneRain) * 100);
+                  const nextPct = Math.min(100, (sz.rain_next_24h_mm / maxSubzoneRain) * 100);
+                  return (
+                    <tr key={sz.id}>
+                      <td className="py-0.5 pr-2">
+                        {sz.name}{" "}
+                        <span className="text-[11px] text-[var(--muted)]">
+                          ({sz.zone_group === "upstream" ? (uiLang === "vi" ? "TN" : "US") : (uiLang === "vi" ? "HD" : "DS")})
+                        </span>
+                      </td>
+                      <td className="relative w-24 py-0.5 pl-1 pr-1.5 text-right font-mono tabular-nums">
+                        <span
+                          aria-hidden="true"
+                          style={{ width: `${pastPct}%` }}
+                          className="pointer-events-none absolute inset-y-0.5 right-0 rounded-l bg-sky-500/20 dark:bg-sky-400/20"
+                        />
+                        <span className="relative z-10">{sz.rain_last_24h_mm.toFixed(1)}</span>
+                      </td>
+                      <td className="relative w-24 py-0.5 pl-1.5 text-right font-mono tabular-nums">
+                        <span
+                          aria-hidden="true"
+                          style={{ width: `${nextPct}%` }}
+                          className="pointer-events-none absolute inset-y-0.5 right-0 rounded-l bg-indigo-500/18 dark:bg-indigo-400/22"
+                        />
+                        <span className="relative z-10">{sz.rain_next_24h_mm.toFixed(1)}</span>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}
@@ -961,46 +1066,102 @@ function RoadsSafetyView({
     );
   }
   const t = UI_TEXT[uiLang].analytics;
+  const segs = prediction.cut_off_segments;
+  const safeCount = segs.filter((s) => s.status === "SAFE").length;
+  const cautionCount = segs.filter((s) => s.status === "CAUTION").length;
+  const impassableCount = segs.filter((s) => s.status === "IMPASSABLE").length;
+  const barCapM = Math.max(0.6, ...segs.map((s) => s.max_depth_m));
+  const cutoffPct = Math.min(100, (0.3 / barCapM) * 100);
+
+  const badgeText = (status: string) => {
+    if (uiLang !== "vi") return status;
+    if (status === "IMPASSABLE") return "CẮT NGẬP · IMPASSABLE";
+    if (status === "CAUTION") return "CẢNH BÁO · CAUTION";
+    return "AN TOÀN · SAFE";
+  };
 
   return (
-    <div data-tour-id="dss-roads-table" className="rounded border border-slate-200 bg-slate-50/70 p-2.5 dark:border-[var(--line)] dark:bg-[var(--subtle)]">
-      <div className="mb-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
-        {t.roadsTitle}
+    <div data-tour-id="dss-roads-table" className="space-y-2 rounded border border-slate-200 bg-slate-50/70 p-2.5 dark:border-[var(--line)] dark:bg-[var(--subtle)]">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+          {t.roadsTitle}
+        </span>
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium tabular-nums">
+          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200">
+            {uiLang === "vi" ? `An toàn: ${safeCount}` : `Safe: ${safeCount}`}
+          </span>
+          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200">
+            {uiLang === "vi"
+              ? `Cảnh báo: ${cautionCount} đoạn · ${prediction.road_caution_pct.toFixed(1)}% tuyến`
+              : `Caution: ${cautionCount} seg · ${prediction.road_caution_pct.toFixed(1)}% len`}
+          </span>
+          <span className="rounded-full bg-rose-100 px-2 py-0.5 text-rose-800 dark:bg-rose-500/20 dark:text-rose-200">
+            {uiLang === "vi"
+              ? `Cắt ngập: ${impassableCount} đoạn · ${prediction.road_impassable_pct.toFixed(1)}% tuyến`
+              : `Impassable: ${impassableCount} seg · ${prediction.road_impassable_pct.toFixed(1)}% len`}
+          </span>
+        </div>
       </div>
       <div className="overflow-x-auto">
-      <table className="w-full min-w-[380px] text-left text-xs">
+      <table className="w-full min-w-[520px] text-left text-xs">
         <thead className="border-b border-slate-200 text-slate-500 dark:border-[#1E293B] dark:text-slate-400">
           <tr>
-            <th className="py-1">{t.roadsColSeg}</th>
-            <th>{t.roadsColStatus}</th>
-            <th className="text-right">{t.roadsColDepth}</th>
+            <th className="py-1 pr-2">{t.roadsColSeg}</th>
+            <th className="pr-2">{t.roadsColStatus}</th>
+            <th className="w-40 pr-2">{uiLang === "vi" ? "Thước sâu (vạch 0,30 m)" : "Depth vs. 0.30 m cutoff"}</th>
+            <th className="pr-2 text-right">{t.roadsColDepth}</th>
             <th className="text-right">{t.roadsColCutoff}</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-200/80 dark:divide-[#1E293B]/70">
-          {prediction.cut_off_segments.map((s) => (
-            <tr key={s.segment_name}>
-              <td className="py-1 text-slate-800 dark:text-slate-200">{s.segment_name}</td>
-              <td>
-                <span
-                  className={`rounded px-1.5 py-0.5 font-mono text-xs font-bold ${s.status === "IMPASSABLE"
-                    ? "bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300"
-                    : s.status === "CAUTION"
-                      ? "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
-                      : "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300"
-                    }`}
-                >
-                  {s.status}
-                </span>
-              </td>
-              <td className="text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
-                {s.max_depth_m.toFixed(2)} m
-              </td>
-              <td className="text-right font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-200">
-                {s.impassable_pct.toFixed(1)}%
-              </td>
-            </tr>
-          ))}
+          {segs.map((s) => {
+            const widthPct = Math.min(100, (Math.max(0, s.max_depth_m) / barCapM) * 100);
+            const barColor =
+              s.status === "IMPASSABLE"
+                ? "bg-rose-500"
+                : s.status === "CAUTION"
+                  ? "bg-amber-500"
+                  : "bg-emerald-500";
+            return (
+              <tr key={s.segment_name}>
+                <td className="py-1.5 pr-2 text-slate-800 dark:text-slate-200">{s.segment_name}</td>
+                <td className="pr-2">
+                  <span
+                    className={`whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[11px] font-bold ${s.status === "IMPASSABLE"
+                      ? "bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300"
+                      : s.status === "CAUTION"
+                        ? "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
+                        : "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300"
+                      }`}
+                  >
+                    {badgeText(s.status)}
+                  </span>
+                </td>
+                <td className="pr-2">
+                  <div
+                    className="relative h-2.5 w-full overflow-hidden rounded-full bg-slate-200/90 dark:bg-slate-800"
+                    title={uiLang === "vi" ? `Sâu nhất ${s.max_depth_m.toFixed(2)} m (mốc xe chết máy: 0,30 m · thang 0–${barCapM.toFixed(2)} m)` : `Max ${s.max_depth_m.toFixed(2)} m (vehicle cutoff: 0.30 m · scale 0–${barCapM.toFixed(2)} m)`}
+                  >
+                    <div
+                      className={`h-full rounded-full transition-[width] ${barColor}`}
+                      style={{ width: `${widthPct}%` }}
+                    />
+                    <span
+                      aria-hidden="true"
+                      style={{ left: `${cutoffPct}%` }}
+                      className="absolute inset-y-0 w-0.5 bg-slate-900/75 dark:bg-white/80"
+                    />
+                  </div>
+                </td>
+                <td className="pr-2 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                  {s.max_depth_m.toFixed(2)} m
+                </td>
+                <td className="text-right font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-200">
+                  {s.impassable_pct.toFixed(1)}%
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
       </div>
@@ -1008,15 +1169,19 @@ function RoadsSafetyView({
   );
 }
 
+type DefenseSubView = "plans" | "equity" | "firo" | "all";
+
 function Paper2DefenseCbaView({
   uiLang,
   activeRetrofitDesign,
   isD00BaselineActive = false,
+  tutorialTargetId = null,
   onApplyPaper2Portfolio,
 }: {
   uiLang: UiLang;
   activeRetrofitDesign: string | null;
   isD00BaselineActive?: boolean;
+  tutorialTargetId?: string | null;
   onApplyPaper2Portfolio?: (item: Paper2DefensePortfolioItem) => void;
 }) {
   const td = UI_TEXT[uiLang].defense;
@@ -1025,6 +1190,22 @@ function Paper2DefenseCbaView({
   const [err, setErr] = useState<string | null>(null);
   const [sigma, setSigma] = useState<"sigma_10pct" | "sigma_20pct" | "sigma_30pct">("sigma_20pct");
   const [firoStorm, setFiroStorm] = useState<"Storm_H" | "Storm_X">("Storm_H");
+  const [subView, setSubView] = useState<DefenseSubView>("plans");
+
+  useEffect(() => {
+    if (!tutorialTargetId) return;
+    if (
+      tutorialTargetId === "dss-defense-calibration" ||
+      tutorialTargetId === "dss-defense-table" ||
+      tutorialTargetId === "dss-defense-bcr-delay"
+    ) {
+      setSubView("plans");
+    } else if (tutorialTargetId === "dss-defense-equity") {
+      setSubView("equity");
+    } else if (tutorialTargetId === "dss-defense-firo") {
+      setSubView("firo");
+    }
+  }, [tutorialTargetId]);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -1186,9 +1367,45 @@ function Paper2DefenseCbaView({
     }
   }
   const hasStormX = Boolean(data.firo_uncertainty?.lead_time_summary?.Storm_X);
+  const showPlans = subView === "plans" || subView === "all";
+  const showEquity = (subView === "equity" || subView === "all") && equityDesigns.length > 0;
+  const showFiro = (subView === "firo" || subView === "all") && firoSeries.length > 0;
+  const subViewTabs: Array<{ id: DefenseSubView; label: string }> = [
+    { id: "plans", label: uiLang === "vi" ? "1. Chọn phương án & Chi phí" : "1. Plans & Cost" },
+    ...(equityDesigns.length > 0
+      ? [{ id: "equity" as const, label: uiLang === "vi" ? "2. Công bằng 3 vùng" : "2. Spatial Equity" }]
+      : []),
+    ...(firoSeries.length > 0
+      ? [{ id: "firo" as const, label: uiLang === "vi" ? "3. Xả sớm đón lũ" : "3. Early Release" }]
+      : []),
+    { id: "all", label: uiLang === "vi" ? "Xem tất cả" : "Show all" },
+  ];
 
   return (
     <div className="space-y-2.5 text-xs">
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--line)] pb-2">
+        {subViewTabs.map((sv) => {
+          const active = subView === sv.id;
+          return (
+            <button
+              key={sv.id}
+              type="button"
+              aria-pressed={active}
+              onClick={() => setSubView(sv.id)}
+              className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                active
+                  ? "border-sky-600 bg-sky-600 text-white dark:border-sky-500 dark:bg-sky-500"
+                  : "border-[var(--line)] bg-[var(--panel)] text-[var(--muted)] hover:bg-[var(--subtle)] hover:text-[var(--popup-text)]"
+              }`}
+            >
+              {sv.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {showPlans && (
+      <div className="space-y-2.5">
       {c0 && c4 && (
         <div data-tour-id="dss-defense-calibration" className="grid grid-cols-2 gap-2 rounded-lg border border-[var(--line)] bg-[var(--subtle)] p-2 sm:grid-cols-4">
           <div className="col-span-2 sm:col-span-4 text-[11px] font-semibold text-zinc-900 dark:text-[#ededef]">
@@ -1415,10 +1632,13 @@ function Paper2DefenseCbaView({
           <p className="text-[11px] leading-snug text-[var(--muted)]">{td.tradeoff}</p>
         </div>
       </div>
+      </div>
+      )}
 
+      {(showEquity || showFiro) && (
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
-        {equityDesigns.length > 0 && (
-          <div data-tour-id="dss-defense-equity" className="space-y-2 rounded-lg border border-[var(--line)] bg-[var(--subtle)] p-2.5 lg:col-span-7">
+        {showEquity && (
+          <div data-tour-id="dss-defense-equity" className={`space-y-2 rounded-lg border border-[var(--line)] bg-[var(--subtle)] p-2.5 ${showFiro ? "lg:col-span-7" : "lg:col-span-12"}`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-semibold">
                 {uiLang === "vi"
@@ -1561,8 +1781,8 @@ function Paper2DefenseCbaView({
           </div>
         )}
 
-        {firoSeries.length > 0 && (
-          <div data-tour-id="dss-defense-firo" className={`space-y-2 rounded-lg border border-[var(--line)] bg-[var(--subtle)] p-2.5 ${equityDesigns.length > 0 ? "lg:col-span-5" : "lg:col-span-12"}`}>
+        {showFiro && (
+          <div data-tour-id="dss-defense-firo" className={`space-y-2 rounded-lg border border-[var(--line)] bg-[var(--subtle)] p-2.5 ${showEquity ? "lg:col-span-5" : "lg:col-span-12"}`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-semibold">
                 {uiLang === "vi"
@@ -1648,6 +1868,7 @@ function Paper2DefenseCbaView({
           </div>
         )}
       </div>
+      )}
     </div>
   );
 }

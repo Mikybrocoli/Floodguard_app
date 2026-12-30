@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 
 AlertLevel = Literal["LEVEL_1_NORMAL", "LEVEL_2_WATCH", "LEVEL_3_WARNING", "LEVEL_4_EMERGENCY"]
+HazardTier = Literal["SAFE", "CAUTION_VEHICLES", "DANGER_PEDESTRIANS", "EXTREME_STRUCTURAL"]
 
 
 class CustomBarrierSpec(BaseModel):
@@ -185,6 +186,10 @@ class PredictFloodResponse(BaseModel):
     depth_overlay_data_url: str
     delta_h_overlay_data_url: str
     duration_overlay_data_url: str
+    hazard_overlay_data_url: str = ""
+    arrival_overlay_data_url: str = ""
+    max_flow_hazard_index: float = 0.0
+    high_hazard_area_km2: float = 0.0
     mesh_corners_lonlat: List[List[float]]
     cross_section: CrossSectionResponse
     custom_barrier_summary: Optional[CustomBarrierImpactSummary] = None
@@ -221,6 +226,12 @@ class PointInspectResponse(BaseModel):
     nested_30m_available: bool = False
     nested_30m_delta_h_m: Optional[float] = None
     nested_30m_dem_m: Optional[float] = None
+    arrival_time_hours: Optional[float] = None
+    rise_rate_m_per_h: Optional[float] = None
+    flow_hazard_index: float = 0.0
+    hazard_tier: HazardTier = "SAFE"
+    hazard_advice_vi: str = ""
+    hazard_advice_en: str = ""
 
 
 class FieldSurveyUpdate(BaseModel):

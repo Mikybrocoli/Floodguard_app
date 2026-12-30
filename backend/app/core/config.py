@@ -29,6 +29,7 @@ DATA_DIR = BASE_DIR / "data"
 SPATIAL_DIR = DATA_DIR / "spatial"
 SAR_CATALOG_PATH = SPATIAL_DIR / "sar_catalog.json"
 TILES_DIR = DATA_DIR / "tiles"
+FIGURES_DIR = DATA_DIR / "figures"
 WEIGHTS_DIR = DATA_DIR / "weights"
 OPS_DIR = DATA_DIR / "operational"
 OPS_DIR.mkdir(parents=True, exist_ok=True)

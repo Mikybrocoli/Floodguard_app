@@ -32,11 +32,24 @@ ROOT_XU_LY = Path(os.environ["BAHA_RESEARCH_ROOT"]) if os.environ.get("BAHA_RESE
 
 DATA_SPATIAL = APP_BACKEND / "data" / "spatial"
 DATA_TILES = APP_BACKEND / "data" / "tiles"
+DATA_FIGURES = APP_BACKEND / "data" / "figures"
 DATA_WEIGHTS = APP_BACKEND / "data" / "weights"
+
+CURATED_Q1_FIGURES = (
+    "Q1_Fig1_Study_Area_DEM_RTC.png",
+    "Q1_Fig2_Nov2025_RTC_DiD_TreeSHAP.png",
+    "Q1_Fig3_CT01_QL1A_3Zone_D8_Separation.png",
+    "Q1_Fig4_Upstream_SCADA_VPMC_Routing.png",
+    "Q1_Fig6_ThreeState_Counterfactual_and_Clogging.png",
+    "Q1_Fig7_LSG_v3_Culvert12h_CSI_VPMC_Synthesis.png",
+    "Q1_Fig8_Holdout_2026_OutOfTime_Validation.png",
+    "Paper2_Fig4_Economic_CBA_and_Equity.png",
+    "Paper2_Fig5_Spatial_Decision_Map_5in1.png",
+)
 
 
 def ensure_data_dirs() -> None:
-    for p in (DATA_SPATIAL, DATA_TILES, DATA_WEIGHTS):
+    for p in (DATA_SPATIAL, DATA_TILES, DATA_FIGURES, DATA_WEIGHTS):
         p.mkdir(parents=True, exist_ok=True)
 
 
@@ -519,6 +532,20 @@ def sync_lightweight_assets() -> dict:
             DATA_SPATIAL / "paper2_predictability_bundle.json",
             json.dumps(_sanitize_json_numbers(predictability_bundle), ensure_ascii=False, indent=2, allow_nan=False),
         )
+    holdout_2026 = _read_opt_json_sig("holdout_2026_validation_results.json")
+    if holdout_2026:
+        _atomic_write_text(
+            DATA_SPATIAL / "holdout_2026_validation.json",
+            json.dumps(_sanitize_json_numbers(holdout_2026), ensure_ascii=False, indent=2, allow_nan=False),
+        )
+    synced_figures = 0
+    src_fig_dir = ROOT_XU_LY / "figures"
+    if src_fig_dir.is_dir():
+        for fname in CURATED_Q1_FIGURES:
+            src_f = src_fig_dir / fname
+            if src_f.is_file():
+                shutil.copy2(src_f, DATA_FIGURES / fname)
+                synced_figures += 1
     return {
         "mode": "lightweight",
         "corridors": len(corridor_feats),
@@ -526,7 +553,9 @@ def sync_lightweight_assets() -> dict:
         "has_admin_boundaries": admin_src.exists(),
         "has_paper2_defense_cba": bool(paper2_defense_cba),
         "has_paper2_predictability_bundle": bool(predictability_bundle),
+        "has_holdout_2026_validation": bool(holdout_2026),
         "has_lsg_v3_bench": lsg_v3_benchmark is not None,
+        "synced_q1_figures": synced_figures,
     }
 
 
@@ -1086,6 +1115,8 @@ if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "upgrade"
     if mode == "full":
         res = rebuild_full_bundle()
+    elif mode in ("light", "lightweight", "sync"):
+        res = sync_lightweight_assets()
     else:
         res = upgrade_bundle_assets()
     print("WEBAPP_BUNDLE_READY:", res)

@@ -7,6 +7,7 @@ import {
   ChevronUp,
   Droplets,
   Globe,
+  Home,
   LocateFixed,
   Moon,
   RefreshCw,
@@ -55,6 +56,7 @@ interface Props {
   onChangeTheme: (theme: UiTheme) => void;
   onChangeLang: (lang: UiLang) => void;
   onChangeBasemap: (mode: BasemapMode) => void;
+  onSwitchToHome?: () => void;
   onSwitchToDss: () => void;
 }
 
@@ -91,6 +93,7 @@ export function CitizenView({
   onChangeTheme,
   onChangeLang,
   onChangeBasemap,
+  onSwitchToHome,
   onSwitchToDss,
 }: Props) {
   const locale = uiLang === "en" ? "en-US" : "vi-VN";
@@ -421,15 +424,37 @@ export function CitizenView({
       {/* Citizen Top Header */}
       <header className="relative z-30 flex min-h-14 flex-wrap items-center justify-between gap-2 border-b border-[var(--popup-border)] bg-[var(--popup-bg)] px-3 py-2 sm:px-4">
         <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
-          <BrandLogoMark size={30} className="h-[26px] w-[26px] sm:h-[30px] sm:w-[30px]" />
-          <div>
-            <div className="text-sm font-bold leading-tight tracking-tight">
-              <BrandWordmark />
-            </div>
-            <div className="text-[11px] text-[var(--popup-muted)]">
-              {uiLang === "vi" ? "Cổng cảnh báo người dân" : "Citizen Flood Watch"}
-            </div>
-          </div>
+          {onSwitchToHome ? (
+            <button
+              type="button"
+              onClick={onSwitchToHome}
+              title={uiLang === "vi" ? "Quay về Trang chủ Công trình" : "Back to Project Home"}
+              aria-label={uiLang === "vi" ? "BaHa-FloodGuard — Quay về Trang chủ" : "BaHa-FloodGuard — Back to Home"}
+              className="brand-home-btn gap-2.5"
+            >
+              <BrandLogoMark size={30} className="h-[26px] w-[26px] sm:h-[30px] sm:w-[30px]" />
+              <div>
+                <div className="text-sm font-bold leading-tight tracking-tight">
+                  <BrandWordmark />
+                </div>
+                <div className="text-[11px] text-[var(--popup-muted)]">
+                  {uiLang === "vi" ? "Cổng cảnh báo người dân" : "Citizen Flood Watch"}
+                </div>
+              </div>
+            </button>
+          ) : (
+            <>
+              <BrandLogoMark size={30} className="h-[26px] w-[26px] sm:h-[30px] sm:w-[30px]" />
+              <div>
+                <div className="text-sm font-bold leading-tight tracking-tight">
+                  <BrandWordmark />
+                </div>
+                <div className="text-[11px] text-[var(--popup-muted)]">
+                  {uiLang === "vi" ? "Cổng cảnh báo người dân" : "Citizen Flood Watch"}
+                </div>
+              </div>
+            </>
+          )}
           <span
             data-tour-id="citizen-status-badge"
             className={`ml-1 inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
@@ -534,6 +559,19 @@ export function CitizenView({
             {uiTheme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </button>
           </div>
+
+          {onSwitchToHome && (
+            <button
+              type="button"
+              onClick={onSwitchToHome}
+              title={uiLang === "vi" ? "Quay về Trang chủ Công trình" : "Back to Project Home"}
+              aria-label={uiLang === "vi" ? "Trang chủ" : "Home"}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--popup-border)] px-2.5 text-xs font-semibold hover:bg-black/5 dark:hover:bg-white/10"
+            >
+              <Home className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+              <span className="hidden md:inline">{uiLang === "vi" ? "Trang chủ" : "Home"}</span>
+            </button>
+          )}
 
           <button
             data-tour-id="citizen-expert-btn"

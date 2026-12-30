@@ -2,9 +2,6 @@ import { useEffect, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
-  ClipboardCheck,
-  Download,
-  MapPin,
   Megaphone,
   Plus,
   Radio,
@@ -27,14 +24,11 @@ import {
   recordDamTelemetry,
   runIncidentAiFilter,
   searchSentinel1Stac,
-  updateFieldSurvey,
   updateIncidentStatus,
-  verifyFieldSurvey,
 } from "../services/api";
 import type {
   DamTelemetryRecord,
   FieldCalibrationProfile,
-  FieldSurveyRecord,
   FloodIncident,
   OperationalBulletin,
   PredictFloodResponse,
@@ -47,7 +41,7 @@ interface Props {
   apiKey: string;
   onApiKeyChange: (key: string) => void;
   open: boolean;
-  initialTab?: "telemetry" | "bulletins" | "incidents" | "surveys" | "sar_stac";
+  initialTab?: "telemetry" | "bulletins" | "incidents" | "sar_stac";
   prefillLatLon?: { lat: number; lon: number } | null;
   prediction: PredictFloodResponse | null;
   dischargeRate: number;
@@ -55,7 +49,6 @@ interface Props {
   tideLevel: number;
   infraState: "S0" | "S1" | "S2";
   culvertAlpha?: number;
-  fieldSurveys: FieldSurveyRecord[];
   incidents: FloodIncident[];
   bulletins: OperationalBulletin[];
   fieldCalibration?: FieldCalibrationProfile | null;
@@ -81,7 +74,6 @@ export function OpsCenterModal({
   rainfall24h,
   tideLevel,
   infraState,
-  fieldSurveys,
   incidents,
   bulletins,
   fieldCalibration,
@@ -89,7 +81,7 @@ export function OpsCenterModal({
   onRefreshOps,
   onRefreshMetadata,
 }: Props) {
-  const [tab, setTab] = useState<"telemetry" | "bulletins" | "incidents" | "surveys" | "sar_stac">(initialTab);
+  const [tab, setTab] = useState<"telemetry" | "bulletins" | "incidents" | "sar_stac">(initialTab);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   // Tier-2 Dam Telemetry form state
@@ -129,19 +121,6 @@ export function OpsCenterModal({
   const [aiFiltering, setAiFiltering] = useState(false);
   const [aiFilterView, setAiFilterView] = useState<"ALL" | "UNCHECKED" | "VALID" | "SPAM">("ALL");
 
-  // Field survey edit state
-  const [selectedCpId, setSelectedCpId] = useState<string>(fieldSurveys[0]?.checkpoint_id ?? "CT01-CP-07");
-  const [svChainage, setSvChainage] = useState("");
-  const [svType, setSvType] = useState("Cống hộp BTCT");
-  const [svWidth, setSvWidth] = useState("");
-  const [svBarrels, setSvBarrels] = useState("");
-  const [svWestHwm, setSvWestHwm] = useState("");
-  const [svEastHwm, setSvEastHwm] = useState("");
-  const [svBlockage, setSvBlockage] = useState("");
-  const [svSurveyor, setSvSurveyor] = useState("");
-  const [svNotes, setSvNotes] = useState("");
-  const [reviewerName, setReviewerName] = useState("");
-
   const loadTelemetry = () => {
     getDamTelemetry(15)
       .then((res) => {
@@ -167,12 +146,6 @@ export function OpsCenterModal({
   };
 
   useEffect(() => {
-    if (fieldSurveys.length > 0 && !fieldSurveys.some((s) => s.checkpoint_id === selectedCpId)) {
-      setSelectedCpId(fieldSurveys[0].checkpoint_id);
-    }
-  }, [fieldSurveys, selectedCpId]);
-
-  useEffect(() => {
     if (open) {
       setTab(initialTab);
       loadTelemetry();
@@ -186,7 +159,6 @@ export function OpsCenterModal({
 
   if (!open) return null;
 
-  const verifiedCount = fieldSurveys.filter((f) => f.survey_status === "VERIFIED").length;
   const fieldCulvertReady = Boolean(fieldCalibration?.ready_for_simulation);
 
   const handleRecordTelemetry = async (e: React.FormEvent) => {
@@ -362,27 +334,6 @@ export function OpsCenterModal({
     }
   };
 
-  const handleSaveSurvey = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      await updateFieldSurvey(selectedCpId, {
-        observed_chainage_km: svChainage || undefined,
-        structure_type: svType || undefined,
-        aperture_width_m: svWidth ? Number(svWidth) : undefined,
-        barrel_count: svBarrels ? Number(svBarrels) : undefined,
-        west_hwm_m: svWestHwm ? Number(svWestHwm) : undefined,
-        east_hwm_m: svEastHwm ? Number(svEastHwm) : undefined,
-        debris_blockage_pct: svBlockage ? Number(svBlockage) : undefined,
-        surveyor_name: svSurveyor || undefined,
-        notes: svNotes || undefined,
-      }, apiKey);
-      setStatusMsg(`Đã lưu số đo ${selectedCpId}; cần xác minh riêng trước khi sử dụng làm dữ liệu đã duyệt.`);
-      onRefreshOps();
-    } catch (err) {
-      setStatusMsg(`Lỗi cập nhật khảo sát: ${(err as Error).message}`);
-    }
-  };
-
   const handleRunIncidentAiFilter = async () => {
     setAiFiltering(true);
     try {
@@ -428,10 +379,10 @@ export function OpsCenterModal({
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 dark:border-[var(--line)]">
           <div>
             <h2 id="ops-modal-title" className="text-sm font-semibold text-slate-900 dark:text-white sm:text-base">
-              Điều hành và khảo sát hiện trường
+              Trung tâm điều hành
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Theo dõi lưu lượng xả, sự cố và các điểm khảo sát trên bản đồ.
+              Theo dõi lưu lượng xả, bản tin, sự cố và ảnh SAR.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -489,17 +440,6 @@ export function OpsCenterModal({
           >
             <AlertTriangle className="h-3.5 w-3.5" />
             <span className="tabular-nums">Sự cố ({incidents.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("surveys")}
-            aria-pressed={tab === "surveys"}
-            className="tool-btn"
-          >
-            <MapPin className="h-3.5 w-3.5" />
-            <span className="tabular-nums">
-              Khảo sát ({verifiedCount}/{fieldSurveys.length})
-            </span>
           </button>
           <button
             type="button"
@@ -1174,212 +1114,6 @@ export function OpsCenterModal({
                     </div>
                   </div>
                 ))}
-              </div>
-            </div>
-          )}
-
-          {tab === "surveys" && (
-            <div className="space-y-3">
-              <div className="flex items-start gap-2 rounded-lg border border-amber-400/70 bg-amber-50 p-2.5 text-xs text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/30 dark:text-amber-200">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                <div>
-                  <span className="font-semibold">Cảnh báo hệ cao độ (Hòn Dấu ↔ EGM2008): </span>
-                  Dấu lũ HWM bắt buộc đo theo <b>chiều sâu trên mặt đất tại chỗ</b> hoặc đo cặp chênh mực nước{" "}
-                  <b>Tây − Đông</b> qua cùng một công trình. Tuyệt đối <b>không</b> lấy mực nước Hòn Dấu trừ trực tiếp
-                  vào DEM Copernicus (EGM2008) để tránh sai số hệ quy chiếu.
-                </div>
-              </div>
-              {fieldCalibration && (
-                <div className="rounded-lg border border-amber-300/70 bg-amber-50/70 p-2.5 text-xs dark:border-amber-500/30 dark:bg-amber-950/20">
-                  <div className="flex flex-wrap items-center justify-between gap-2 font-semibold text-amber-900 dark:text-amber-200">
-                    <span>Đối soát Mô hình vs. HWM &amp; Khẩu độ Thực địa (FIELD_VERIFIED)</span>
-                    <span className="font-mono text-xs">
-                      {fieldCalibration.n_verified_surveys}/{fieldCalibration.total_checkpoints} điểm VERIFIED
-                    </span>
-                  </div>
-                  <div className="mt-1 flex flex-wrap gap-3 font-mono text-xs text-slate-700 dark:text-slate-300">
-                    <span>
-                      α 4 phân đoạn: [{fieldCalibration.seg_alphas.map((a) => `${(a * 100).toFixed(1)}%`).join(", ")}]
-                    </span>
-                    <span>
-                      MAE: {fieldCalibration.mae_m !== null ? `${fieldCalibration.mae_m.toFixed(3)} m` : "—"}
-                    </span>
-                    <span>
-                      RMSE: {fieldCalibration.rmse_m !== null ? `${fieldCalibration.rmse_m.toFixed(3)} m` : "—"}
-                    </span>
-                    <span>
-                      Bias: {fieldCalibration.mean_bias_m !== null ? `${fieldCalibration.mean_bias_m >= 0 ? "+" : ""}${fieldCalibration.mean_bias_m.toFixed(3)} m` : "—"}
-                    </span>
-                  </div>
-                </div>
-              )}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="text-xs text-slate-700 dark:text-slate-300">
-                  Cập nhật số đo thực địa HWM (Phương án A) cho{" "}
-                  <b className="font-mono tabular-nums">{fieldSurveys.length}</b> điểm khảo sát dọc tuyến CT.01 (12 ưu
-                  tiên + 4 đối chứng).
-                </div>
-                <a
-                  href="/api/ops/field-surveys/export.csv"
-                  download
-                  className="flex items-center gap-1.5 rounded border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/20 dark:text-emerald-200 dark:hover:bg-emerald-500/30"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  Tải CSV Chuẩn Khảo sát
-                </a>
-              </div>
-
-              <form
-                onSubmit={handleSaveSurvey}
-                className="grid grid-cols-2 gap-2 rounded-lg border border-slate-200 bg-slate-50/80 p-3 dark:border-[var(--line)] dark:bg-[var(--subtle)] sm:grid-cols-4"
-              >
-                <select
-                  value={selectedCpId}
-                  onChange={(e) => setSelectedCpId(e.target.value)}
-                  className={`${selectCls} font-mono`}
-                >
-                  {fieldSurveys.map((s) => (
-                    <option key={s.checkpoint_id} value={s.checkpoint_id}>
-                      {s.checkpoint_id} ({s.corridor_zone})
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  value={svChainage}
-                  onChange={(e) => setSvChainage(e.target.value)}
-                  placeholder="Lý trình (VD: Km1312+466)"
-                  className={inputCls}
-                />
-                <input
-                  type="text"
-                  value={svType}
-                  onChange={(e) => setSvType(e.target.value)}
-                  placeholder="Loại cống (Hộp/Tròn/Cầu)"
-                  className={inputCls}
-                />
-                <input
-                  type="number"
-                  step="0.1"
-                  min="0.1"
-                  value={svWidth}
-                  onChange={(e) => setSvWidth(e.target.value)}
-                  placeholder="Rộng cửa cống (m)"
-                  className={`${inputCls} font-mono tabular-nums`}
-                />
-                <input
-                  type="number"
-                  step="1"
-                  min="1"
-                  value={svBarrels}
-                  onChange={(e) => setSvBarrels(e.target.value)}
-                  placeholder="Số khoang"
-                  className={`${inputCls} font-mono tabular-nums`}
-                />
-                <input
-                  type="number"
-                  step="0.01"
-                  value={svBlockage}
-                  onChange={(e) => setSvBlockage(e.target.value)}
-                  placeholder="% Tắc rác/bùn"
-                  className={`${inputCls} font-mono tabular-nums`}
-                />
-                <input
-                  type="number"
-                  step="0.01"
-                  value={svWestHwm}
-                  onChange={(e) => setSvWestHwm(e.target.value)}
-                  placeholder="HWM Tây (m)"
-                  className={`${inputCls} font-mono tabular-nums`}
-                />
-                <input
-                  type="number"
-                  step="0.01"
-                  value={svEastHwm}
-                  onChange={(e) => setSvEastHwm(e.target.value)}
-                  placeholder="HWM Đông (m)"
-                  className={`${inputCls} font-mono tabular-nums`}
-                />
-                <input
-                  type="text"
-                  value={svSurveyor}
-                  onChange={(e) => setSvSurveyor(e.target.value)}
-                  placeholder="Người đo"
-                  className={inputCls}
-                />
-                <button
-                  type="submit"
-                  className="flex items-center justify-center gap-1 rounded bg-amber-500 px-2.5 py-1.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-amber-400"
-                >
-                  <ClipboardCheck className="h-3.5 w-3.5" />
-                  Lưu Số đo
-                </button>
-                <input
-                  type="text"
-                  value={svNotes}
-                  onChange={(e) => setSvNotes(e.target.value)}
-                  placeholder="Ghi chú hiện trường / Mã ảnh"
-                  className={`${inputCls} col-span-2 sm:col-span-4`}
-                />
-              </form>
-
-              <div className="flex flex-wrap gap-2">
-                <input value={reviewerName} onChange={(e) => setReviewerName(e.target.value)} placeholder="Tên người duyệt số đo" className={`${inputCls} min-w-[200px] flex-1 sm:w-auto`} />
-                <button type="button" disabled={!apiKey || reviewerName.trim().length < 2}
-                  className="shrink-0 rounded bg-emerald-700 px-3 py-2 text-xs text-white disabled:opacity-50"
-                  onClick={() => verifyFieldSurvey(selectedCpId, reviewerName, apiKey)
-                    .then(() => { setStatusMsg(`Đã xác minh ${selectedCpId}; lịch sử duyệt đã được lưu.`); onRefreshOps(); })
-                    .catch((err: Error) => setStatusMsg(err.message))}>
-                  Xác minh số đo đã lưu tại {selectedCpId}
-                </button>
-              </div>
-              <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-[var(--line)]">
-                <table className="w-full min-w-xl text-left text-xs">
-                  <thead className="border-b border-slate-200 bg-slate-100 text-slate-600 dark:border-[var(--line)] dark:bg-[var(--subtle)] dark:text-slate-400">
-                    <tr>
-                      <th className="px-2.5 py-1.5 font-semibold">Điểm GPS</th>
-                      <th className="font-semibold">Phân vùng</th>
-                      <th className="text-right font-semibold">DEM</th>
-                      <th className="text-right font-semibold">ΔH Mô hình</th>
-                      <th className="text-right font-semibold">ΔH Thực đo</th>
-                      <th className="pl-2 font-semibold">Công trình</th>
-                      <th className="pr-2.5 text-right font-semibold">Trạng thái</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 bg-white dark:divide-[#1E293B] dark:bg-[var(--subtle)]">
-                    {fieldSurveys.map((s) => (
-                      <tr key={s.checkpoint_id} className="hover:bg-slate-50 dark:hover:bg-slate-900/50">
-                        <td className="px-2.5 py-1.5 font-mono font-semibold text-amber-700 dark:text-amber-300">
-                          {s.checkpoint_id}
-                        </td>
-                        <td className="text-slate-700 dark:text-slate-300">{s.corridor_zone}</td>
-                        <td className="text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
-                          {s.dem_elev_m.toFixed(2)}m
-                        </td>
-                        <td className="text-right font-mono tabular-nums text-rose-700 dark:text-rose-300">
-                          +{s.modeled_delta_h_m.toFixed(3)}m
-                        </td>
-                        <td className="text-right font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">
-                          {s.observed_delta_h_m !== null
-                            ? `${s.observed_delta_h_m >= 0 ? "+" : ""}${s.observed_delta_h_m.toFixed(3)}m`
-                            : "—"}
-                        </td>
-                        <td className="pl-2 text-slate-700 dark:text-slate-300">{s.structure_type || "—"}</td>
-                        <td className="pr-2.5 text-right">
-                          {s.survey_status === "VERIFIED" ? (
-                            <span className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-emerald-50 px-1.5 py-0.5 font-mono text-xs font-semibold text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/20 dark:text-emerald-300">
-                              <CheckCircle2 className="h-3 w-3" /> ĐÃ ĐO
-                            </span>
-                          ) : (
-                            <span className="rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-600 dark:border-[var(--line)] dark:bg-slate-800 dark:text-slate-400">
-                              CHỜ ĐO
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
               </div>
             </div>
           )}

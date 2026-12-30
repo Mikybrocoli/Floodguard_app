@@ -2,21 +2,25 @@
 
 import argparse
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import urllib.parse
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 import numpy as np
 from PIL import Image
 import rasterio
 from rasterio.windows import Window
+from rasterio.enums import Resampling
 from scipy import ndimage
 from scipy.interpolate import LinearNDInterpolator
+from shapely import contains_xy
+from shapely.geometry import shape
 
 from app.core.config import SAR_CATALOG_PATH, SAR_OVERLAY_META, SPATIAL_DIR, TILES_DIR
 
@@ -90,16 +94,20 @@ def register_local_sar_tile(entry: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def _lee_filter(img: np.ndarray, size: int = 5) -> np.ndarray:
-    arr = img.astype(np.float64)
+    arr = np.asarray(img, dtype=np.float32)
     valid = arr > 0
-    clean = np.where(valid, arr, 1.0)
+    clean = np.where(valid, arr, np.float32(1.0))
     mean = ndimage.uniform_filter(clean, size=size)
-    sq_mean = ndimage.uniform_filter(clean ** 2, size=size)
-    var = np.maximum(sq_mean - mean ** 2, 0.0)
-    noise_var = np.median(var[valid]) if valid.any() else 1.0
-    k = np.clip(1.0 - noise_var / np.maximum(var, 1e-6), 0.0, 1.0)
+    sq_mean = ndimage.uniform_filter(clean * clean, size=size)
+    var = np.maximum(sq_mean - mean * mean, np.float32(0.0))
+    noise_var = np.float32(np.median(var[valid])) if valid.any() else np.float32(1.0)
+    k = np.clip(
+        np.float32(1.0) - noise_var / np.maximum(var, np.float32(1e-6)),
+        np.float32(0.0),
+        np.float32(1.0),
+    )
     out = mean + k * (clean - mean)
-    return np.where(valid, np.maximum(out, 1.0), np.nan)
+    return np.where(valid, np.maximum(out, np.float32(1.0)), np.float32(np.nan))
 
 
 def _otsu_threshold(values: np.ndarray, nbins: int = 256) -> float:
@@ -116,15 +124,56 @@ def _otsu_threshold(values: np.ndarray, nbins: int = 256) -> float:
     return float(centers[int(np.argmax(var_between))])
 
 
+def _water_threshold(values: np.ndarray, neg_cap: float, proxy_drop_db: float = 5.5) -> float:
+    vals = values[np.isfinite(values)]
+    otsu = _otsu_threshold(vals)
+    if len(vals) < 16:
+        return min(neg_cap, otsu)
+    p75 = float(np.percentile(vals, 75))
+    if p75 > 0.0:
+        return min(otsu, p75 - proxy_drop_db)
+    return min(neg_cap, otsu)
+
+
+@lru_cache(maxsize=1)
+def _load_active_fp_coords() -> Optional[Tuple[np.ndarray, np.ndarray]]:
+    grid_path = SPATIAL_DIR / "webapp_grid_150m.npz"
+    if not grid_path.exists():
+        return None
+    with np.load(grid_path) as grid:
+        active_fp = grid["active_fp"].astype(bool)
+        lons = grid["lon_grid"][active_fp].astype(np.float64)
+        lats = grid["lat_grid"][active_fp].astype(np.float64)
+    if lons.size == 0:
+        return None
+    return lons, lats
+
+
+def _scene_covers_active_fp(geometry: Optional[Dict[str, Any]], min_coverage: float = 0.05) -> bool:
+    coords = _load_active_fp_coords()
+    if coords is None:
+        return True
+    if not geometry:
+        return False
+    try:
+        geom = shape(geometry)
+        cov = float(contains_xy(geom, coords[0], coords[1]).mean())
+        return cov >= min_coverage
+    except Exception:
+        return False
+
+
 def search_sentinel1_stac(days_back: int = 45, limit: int = 8) -> Dict[str, Any]:
     """Query Microsoft Planetary Computer STAC API for recent Sentinel-1 GRD scenes over Song Ba Ha."""
     now = datetime.now(timezone.utc)
     start = now - timedelta(days=max(1, min(365, int(days_back))))
+    target_limit = max(1, min(20, int(limit)))
+    fetch_limit = min(50, max(target_limit * 2, target_limit + 4))
     body = {
         "collections": ["sentinel-1-grd"],
         "bbox": BBOX_WGS84,
         "datetime": f"{start.strftime('%Y-%m-%dT%H:%M:%SZ')}/{now.strftime('%Y-%m-%dT%H:%M:%SZ')}",
-        "limit": max(1, min(20, int(limit))),
+        "limit": fetch_limit,
     }
     with httpx.Client(timeout=10.0) as client:
         resp = client.post(PC_STAC_SEARCH_URL, json=body)
@@ -138,6 +187,8 @@ def search_sentinel1_stac(days_back: int = 45, limit: int = 8) -> Dict[str, Any]
     }
     scenes: List[Dict[str, Any]] = []
     for feat in data.get("features", []):
+        if not _scene_covers_active_fp(feat.get("geometry")):
+            continue
         props = feat.get("properties", {})
         assets = feat.get("assets", {})
         iid = str(feat.get("id", ""))
@@ -150,6 +201,8 @@ def search_sentinel1_stac(days_back: int = 45, limit: int = 8) -> Dict[str, Any]
             "has_vv_vh": ("vv" in assets and "vh" in assets),
             "already_ingested": iid in existing_stac_ids,
         })
+        if len(scenes) >= target_limit:
+            break
     return {
         "provider": "Microsoft Planetary Computer STAC (sentinel-1-grd)",
         "bbox": BBOX_WGS84,
@@ -186,13 +239,25 @@ def _read_cog_on_grid(signed_url: str, lon_grid: np.ndarray, lat_grid: np.ndarra
         r1 = min(src.height, int(np.ceil(target_r[in_swath].max())) + 16)
         c0 = max(0, int(np.floor(target_c[in_swath].min())) - 16)
         c1 = min(src.width, int(np.ceil(target_c[in_swath].max())) + 16)
-        patch = src.read(1, window=Window(c0, r0, c1 - c0, r1 - r0)).astype(np.float64)
-        intensity = np.where(patch > 0, patch ** 2, 0.0)
-        lee_int = _lee_filter(intensity, size=5)
-        db_patch = 10.0 * np.log10(np.maximum(lee_int, 1.0))
+        win_h = r1 - r0
+        win_w = c1 - c0
+        scale = 8 if min(win_h, win_w) >= 256 else 1
+        out_h = max(1, win_h // scale)
+        out_w = max(1, win_w // scale)
+        patch = src.read(
+            1,
+            window=Window(c0, r0, win_w, win_h),
+            out_shape=(out_h, out_w),
+            resampling=Resampling.average,
+        ).astype(np.float32)
+        intensity = np.where(patch > 0, patch * patch, np.float32(0.0))
+        lee_int = _lee_filter(intensity, size=3 if scale > 1 else 5)
+        db_patch = np.float32(10.0) * np.log10(np.maximum(lee_int, np.float32(1.0)))
         db_patch[~np.isfinite(lee_int)] = np.nan
-        rr_local = np.where(in_swath, target_r - r0, -1.0)
-        cc_local = np.where(in_swath, target_c - c0, -1.0)
+        scale_r = out_h / float(win_h)
+        scale_c = out_w / float(win_w)
+        rr_local = np.where(in_swath, (target_r - r0) * scale_r, -1.0)
+        cc_local = np.where(in_swath, (target_c - c0) * scale_c, -1.0)
         sampled = ndimage.map_coordinates(
             np.nan_to_num(db_patch, nan=-9999.0),
             [rr_local, cc_local],
@@ -241,12 +306,12 @@ def ingest_sentinel1_scene(item_id: str) -> Dict[str, Any]:
     if not valid_mask.any():
         raise ValueError(f"Scene {clean_id} does not cover Song Ba Ha active floodplain")
 
-    otsu_vv = min(-13.5, _otsu_threshold(vv_db[valid_mask]))
+    otsu_vv = _water_threshold(vv_db[valid_mask], neg_cap=-13.5, proxy_drop_db=5.5)
     flood_mask = valid_mask & (vv_db < otsu_vv)
     if vh_db is not None:
         valid_vh = valid_mask & np.isfinite(vh_db)
         if valid_vh.any():
-            otsu_vh = min(-18.0, _otsu_threshold(vh_db[valid_vh]))
+            otsu_vh = _water_threshold(vh_db[valid_vh], neg_cap=-18.0, proxy_drop_db=5.5)
             flood_mask = flood_mask | (valid_vh & (vh_db < otsu_vh) & (vv_db < otsu_vv + 1.5))
 
     flood_mask = ndimage.binary_opening(flood_mask, structure=np.ones((2, 2)))

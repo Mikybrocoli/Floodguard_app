@@ -981,9 +981,13 @@ def test_physics_2d_solver_unit():
     print("13. Physics 2D solver direct unit test OK")
 
 
-def test_warm_start_replay_and_resets(tmp_path):
+def test_warm_start_replay_and_resets(tmp_path=None):
     import numpy as np
     from app.services import warm_start
+
+    if tmp_path is None:
+        with tempfile.TemporaryDirectory() as d:
+            return test_warm_start_replay_and_resets(Path(d))
 
     # Small synthetic floodplain, with its outlet at the opposite end.
     z = np.tile(np.linspace(3, 0, 8, dtype="f4"), (4, 1))
@@ -1034,63 +1038,102 @@ def test_warm_start_replay_and_resets(tmp_path):
     reference = warm_start.WarmStartManager(tmp_path / "reference.npz").update(mesh, "c4", rows, rain, now)
     for field in ("h", "qx", "qy", "dur_h"):
         np.testing.assert_allclose(updated.states["S2"][field], reference.states["S2"][field], atol=.01)
+
+    # Multi-day rolling resume past 72 h (72 h -> 84 h increments by 12 h only)
+    start84 = start - timedelta(hours=36)
+    rows84 = []
+    hours84 = []
+    for i in range(85):
+        stamp = start84 + timedelta(hours=i)
+        hours84.append(int(stamp.timestamp()))
+        for rid, flow in (("27", 3200.), ("71", 600.)):
+            rows84.append(dict(reservoir_id=rid, obs_datetime_iso=stamp.isoformat(),
+                               sum_qx_m3s=flow, qxm_m3s=0., qc_flag="OK"))
+    rain84 = dict(time=hours84, precipitation=[1.] * len(hours84))
+    now84 = start84 + timedelta(hours=84)
+    mgr84 = warm_start.WarmStartManager(tmp_path / "rolling84.npz")
+    s72 = mgr84.update(mesh, "c4", rows84[:146], rain84, now84)
+    assert s72.summary()["antecedent_hours"] == 72
+    with patch.object(warm_start, "run_2d_inertial_solver", wraps=run_2d_inertial_solver) as solver84:
+        s84 = mgr84.update(mesh, "c4", rows84, rain84, now84)
+        assert len(solver84.call_args_list) == 3
+        assert all(call.kwargs["sim_hours"] == 12 for call in solver84.call_args_list)
+        assert mgr84.update(mesh, "c4", rows84, rain84, now84) is s84
+        assert solver84.call_count == 3
+    assert s84.summary()["antecedent_hours"] == 84
+
     low = [dict(row, sum_qx_m3s=10.) for row in rows]
     dry = restored.update(mesh, "c4", low, dict(time=hours, precipitation=[0.] * len(hours)), now)
     assert dry.status == "auto_reset_dry" and not dry.states
     assert not restored.reset().states
     assert restored.update(mesh, "c4", rows, rain, now).status == "manual_reset"
+    print("13b. Warm-start replay, rolling >72h resume & resets OK")
 
 
-def test_warm_start_api_and_cache(tmp_path, monkeypatch):
+def test_warm_start_api_and_cache(tmp_path=None, monkeypatch=None):
     import numpy as np
     from app.models.surrogate_engine import get_engine
     from app.services import warm_start
 
+    if tmp_path is None:
+        with tempfile.TemporaryDirectory() as d:
+            return test_warm_start_api_and_cache(Path(d), monkeypatch)
+
     mgr = warm_start.WarmStartManager(tmp_path / "api.npz")
-    monkeypatch.setattr(warm_start, "manager", mgr)
-    ops_db.init_db()
-    client = TestClient(app)
-    assert client.get("/api/warm-start/status").json()["status"] == "missing_history"
-    assert client.post("/api/warm-start/reset").status_code == 401
-    engine = get_engine()
-    req = dict(infra_state="S2", compare_baseline="S2", discharge_rate=1000., rainfall_24h=0.,
-               tide_level=1.4, engine_mode="lsg_hybrid")
-    url = "/api/predict-flood"
-    cold = client.post(url, json=req).json()
-    explicit = client.post(url, json=dict(req, init_state_mode="cold")).json()
-    assert explicit["depth_overlay_data_url"] == cold["depth_overlay_data_url"]
-    assert explicit["warm_start_info"] is None
-    warm_req = dict(req, init_state_mode="warm_live", engine_mode="fast_lgbm")
-    fallback = client.post(url, json=warm_req).json()
-    assert fallback["warm_start_info"]["status"] == "missing_history"
-    assert fallback["depth_overlay_data_url"] == cold["depth_overlay_data_url"]
-    # Inject a controlled physical restart to check the production C4 path.
-    shape = engine.coarse_300m_c4_mesh["dem_S0"].shape
-    state = dict(h=np.full(shape, .6, dtype="f4"), dur_h=np.full(shape, 24., dtype="f4"),
-                 qx=np.zeros((shape[0], shape[1]-1), dtype="f4"), qy=np.zeros((shape[0]-1, shape[1]), dtype="f4"))
-    end = datetime.now(timezone.utc).timestamp()
-    mgr._save(warm_start.Snapshot("ready", "observed", end-86400, end, engine.warm_mesh_id,
-                                  states={s: state for s in ("S0", "S1", "S2")}))
-    result = client.post(url, json=warm_req).json()
-    assert result["engine_mode_used"] == "lsg_hybrid" and result["stagnation_p95_hours"] > 12
-    assert result["warm_start_info"]["antecedent_hours"] == 24
-    pinned = dict(warm_req, warm_start_version="observed")
-    geo = client.get("/api/export/scenario.geojson", params=pinned).json()
-    assert geo["metadata"]["warm_start_info"] == result["warm_start_info"]
-    pt = client.get("/api/point-inspect", params=dict(pinned, lat=12.946, lon=109.205))
-    assert pt.status_code == 200
-    assert client.get("/api/cross-section", params=pinned).status_code == 200
-    from io import BytesIO
-    from zipfile import ZipFile
-    from unittest.mock import AsyncMock
-    with patch("app.services.live_weather.get_live_conditions", AsyncMock(return_value={})):
-        exported = client.get("/api/export/report.xlsx", params=pinned)
-    assert exported.status_code == 200
-    with ZipFile(BytesIO(exported.content)) as book:
-        assert b"observed" in book.read("xl/worksheets/sheet1.xml")
-    reset = client.post("/api/warm-start/reset", headers={"X-API-Key": OPERATOR_API_KEY})
-    assert reset.json()["status"] == "manual_reset"
-    assert client.get("/api/export/scenario.geojson", params=pinned).status_code == 409
+    mgr_patch = patch.object(warm_start, "manager", mgr) if monkeypatch is None else None
+    if monkeypatch is not None:
+        monkeypatch.setattr(warm_start, "manager", mgr)
+    else:
+        mgr_patch.start()
+    try:
+        with patch("app.services.ops_db.OPS_DB_PATH", _TMP_DB):
+            ops_db.init_db()
+            client = TestClient(app)
+            assert client.get("/api/warm-start/status").json()["status"] == "missing_history"
+            assert client.post("/api/warm-start/reset").status_code == 401
+            engine = get_engine()
+            req = dict(infra_state="S2", compare_baseline="S2", discharge_rate=1000., rainfall_24h=0.,
+                       tide_level=1.4, engine_mode="lsg_hybrid")
+            url = "/api/predict-flood"
+            cold = client.post(url, json=req).json()
+            explicit = client.post(url, json=dict(req, init_state_mode="cold")).json()
+            assert explicit["depth_overlay_data_url"] == cold["depth_overlay_data_url"]
+            assert explicit["warm_start_info"] is None
+            warm_req = dict(req, init_state_mode="warm_live", engine_mode="fast_lgbm")
+            fallback = client.post(url, json=warm_req).json()
+            assert fallback["warm_start_info"]["status"] == "missing_history"
+            assert fallback["depth_overlay_data_url"] == cold["depth_overlay_data_url"]
+            # Inject a controlled physical restart to check the production C4 path.
+            shape = engine.coarse_300m_c4_mesh["dem_S0"].shape
+            state = dict(h=np.full(shape, .6, dtype="f4"), dur_h=np.full(shape, 24., dtype="f4"),
+                         qx=np.zeros((shape[0], shape[1]-1), dtype="f4"), qy=np.zeros((shape[0]-1, shape[1]), dtype="f4"))
+            end = datetime.now(timezone.utc).timestamp()
+            mgr._save(warm_start.Snapshot("ready", "observed", end-86400, end, engine.warm_mesh_id,
+                                          states={s: state for s in ("S0", "S1", "S2")}))
+            result = client.post(url, json=warm_req).json()
+            assert result["engine_mode_used"] == "lsg_hybrid" and result["stagnation_p95_hours"] > 12
+            assert result["warm_start_info"]["antecedent_hours"] == 24
+            pinned = dict(warm_req, warm_start_version="observed")
+            geo = client.get("/api/export/scenario.geojson", params=pinned).json()
+            assert geo["metadata"]["warm_start_info"] == result["warm_start_info"]
+            pt = client.get("/api/point-inspect", params=dict(pinned, lat=12.946, lon=109.205))
+            assert pt.status_code == 200
+            assert client.get("/api/cross-section", params=pinned).status_code == 200
+            from io import BytesIO
+            from zipfile import ZipFile
+            from unittest.mock import AsyncMock
+            with patch("app.services.live_weather.get_live_conditions", AsyncMock(return_value={})):
+                exported = client.get("/api/export/report.xlsx", params=pinned)
+            assert exported.status_code == 200
+            with ZipFile(BytesIO(exported.content)) as book:
+                assert b"observed" in book.read("xl/worksheets/sheet1.xml")
+            reset = client.post("/api/warm-start/reset", headers={"X-API-Key": OPERATOR_API_KEY})
+            assert reset.json()["status"] == "manual_reset"
+            assert client.get("/api/export/scenario.geojson", params=pinned).status_code == 409
+    finally:
+        if mgr_patch is not None:
+            mgr_patch.stop()
+    print("13c. Warm-start API, cache & export parity OK")
 
 
 def test_task1_hardening_and_bundle():
@@ -1237,13 +1280,152 @@ def test_assistant_chat_endpoint():
     print("16. Assistant chat endpoint tests OK")
 
 
+def test_task3_dynamic_hazard_and_arrival():
+    import numpy as np
+
+    # 1. Direct solver diagnostics contract (keeps 3-tuple return signature)
+    H, W = 6, 6
+    dem = np.full((H, W), 2.0, dtype=np.float32)
+    dem[:, -1] = -1.0
+    ocean = np.zeros((H, W), dtype=bool)
+    ocean[:, -1] = True
+    inflow = np.zeros((H, W), dtype=bool)
+    inflow[2, 0] = True
+    mesh = {
+        "dx": 300.0,
+        "dem_S0": dem,
+        "manning": np.full((H, W), 0.04, dtype=np.float32),
+        "inflow_mask": inflow,
+        "ocean_mask": ocean,
+    }
+    diag = {}
+    out = run_2d_inertial_solver(
+        mesh, 2500.0, 120.0, 1.0, infra_state="S0", sim_hours=2.0, dt_max=18.0, diagnostics=diag
+    )
+    assert isinstance(out, tuple) and len(out) == 3
+    h_max, dur_h, haz_max = out
+    assert "t_arrival_h" in diag and "dh_dt_max_mh" in diag
+    assert diag["t_arrival_h"].shape == (H, W) and diag["dh_dt_max_mh"].shape == (H, W)
+    assert float(haz_max.max()) > 0.0
+    assert float(diag["dh_dt_max_mh"][~ocean].max()) > 0.0
+    assert bool((diag["t_arrival_h"][inflow] >= 0.0).all())
+    assert h_max.shape == dur_h.shape == haz_max.shape == (H, W)
+
+    # 2. API tests: predict-flood + point-inspect (lsg_hybrid & fast_lgbm)
+    with (
+        patch("app.services.ops_db.OPS_DB_PATH", _TMP_DB),
+        patch("app.services.sar_stac_ingest.SAR_CATALOG_PATH", _TMP_SAR_CAT),
+        TestClient(app) as client,
+    ):
+        r_pred = client.post(
+            "/api/predict-flood",
+            json={
+                "discharge_rate": 16100.0,
+                "rainfall_24h": 260.0,
+                "tide_level": 1.9,
+                "infra_state": "S2",
+                "compare_baseline": "S1",
+                "engine_mode": "lsg_hybrid",
+            },
+        )
+        assert r_pred.status_code == 200, r_pred.text
+        pd = r_pred.json()
+        assert pd["max_flow_hazard_index"] > 0.0
+        assert pd["high_hazard_area_km2"] >= 0.0
+        assert pd["hazard_overlay_data_url"].startswith("data:image/png;base64,")
+        assert pd["arrival_overlay_data_url"].startswith("data:image/png;base64,")
+
+        # Flooded Hoa Thinh hotspot (lsg_hybrid)
+        r_wet = client.get(
+            "/api/point-inspect?lat=13.0004&lon=109.2938&discharge_rate=16100&rainfall_24h=260&tide_level=1.9"
+            "&infra_state=S2&compare_baseline=S1&engine_mode=lsg_hybrid"
+        )
+        assert r_wet.status_code == 200, r_wet.text
+        pw = r_wet.json()
+        assert pw["flood_depth_m"] >= 0.15
+        assert pw["arrival_time_hours"] is not None and 0.0 <= pw["arrival_time_hours"] <= 12.0
+        assert pw["rise_rate_m_per_h"] is not None and pw["rise_rate_m_per_h"] >= 0.0
+        assert pw["flow_hazard_index"] > 0.0
+        assert pw["hazard_tier"] != "SAFE"
+        assert pw["hazard_advice_vi"] and pw["hazard_advice_en"]
+
+        # Dry upland high-ground cell (lsg_hybrid)
+        r_high = client.get(
+            "/api/point-inspect?lat=12.92&lon=109.05&discharge_rate=16100&rainfall_24h=260&tide_level=1.9"
+            "&infra_state=S2&compare_baseline=S1&engine_mode=lsg_hybrid"
+        )
+        assert r_high.status_code == 200, r_high.text
+        ph = r_high.json()
+        assert ph["in_active_floodplain"] is False
+        assert ph["arrival_time_hours"] is None
+        assert ph["flow_hazard_index"] == 0.0
+        assert ph["hazard_tier"] == "SAFE"
+
+        # Dry floodplain cell (lsg_hybrid)
+        r_dry_fp = client.get(
+            "/api/point-inspect?lat=12.978&lon=109.245&discharge_rate=16100&rainfall_24h=260&tide_level=1.9"
+            "&infra_state=S2&compare_baseline=S1&engine_mode=lsg_hybrid"
+        )
+        assert r_dry_fp.status_code == 200, r_dry_fp.text
+        pfp = r_dry_fp.json()
+        assert pfp["flood_depth_m"] < 0.15
+        assert pfp["arrival_time_hours"] is None
+
+        # Fast LGBM heuristic disclaimer (mentions LSG 2D)
+        r_fast_pt = client.get(
+            "/api/point-inspect?lat=13.0004&lon=109.2938&discharge_rate=16100&rainfall_24h=260&tide_level=1.9"
+            "&infra_state=S2&compare_baseline=S1&engine_mode=fast_lgbm"
+        )
+        assert r_fast_pt.status_code == 200, r_fast_pt.text
+        pfast = r_fast_pt.json()
+        assert pfast["flow_hazard_index"] > 0.0
+        assert "LSG 2D" in pfast["hazard_advice_vi"]
+        assert "LSG 2D" in pfast["hazard_advice_en"]
+
+    print("17. Task 3 dynamic hazard (h*v), t_arrival & dh/dt tests OK")
+
+
+def test_holdout_2026_validation_endpoint():
+    with (
+        patch("app.services.ops_db.OPS_DB_PATH", _TMP_DB),
+        patch("app.services.sar_stac_ingest.SAR_CATALOG_PATH", _TMP_SAR_CAT),
+        TestClient(app) as client,
+    ):
+        r = client.get("/api/validation/holdout-2026")
+        assert r.status_code == 200, r.text
+        data = r.json()
+        assert data["schema"] == "baha.holdout_2026_validation.v1"
+        prov = data["provenance"]
+        assert prov["training_cutoff_year"] == 2025
+        assert prov["w7_2026_used_to_fit"] is False
+        assert prov["model_modified"] is False
+        assert len(prov["frozen_artifacts"]) >= 8
+        for key in (
+            "pillar_a_sar_12h_comparison",
+            "pillar_b_warmstart_multiday_2026",
+            "pillar_c_physics_150m_fidelity_2026",
+            "pillar_d_inflow_and_gauge_2026",
+            "web_highlights",
+        ):
+            assert key in data, f"Missing section: {key}"
+        c4_fast = data["pillar_a_sar_12h_comparison"]["profiles"]["c4_d35_n025"]["modes"]["fast_lgbm"]
+        assert len(c4_fast["events_le2025"]) == 9
+        assert len(c4_fast["events_2026_rtc_v1"]) == 2
+        assert len(c4_fast["events_2026_dry2026_core"]) == 2
+    print("18. Holdout 2026 validation endpoint OK")
+
+
 if __name__ == "__main__":
     try:
         test_production_suite()
         test_physics_2d_solver_unit()
+        test_warm_start_replay_and_resets()
+        test_warm_start_api_and_cache()
         test_task1_hardening_and_bundle()
         test_task2_paper2_defense_equity()
         test_assistant_chat_endpoint()
+        test_task3_dynamic_hazard_and_arrival()
+        test_holdout_2026_validation_endpoint()
         print("ALL_PRODUCTION_TESTS_PASSED")
     finally:
         gc.collect()

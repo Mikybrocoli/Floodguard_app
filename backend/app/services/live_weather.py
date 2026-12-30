@@ -518,7 +518,7 @@ async def _fetch_from_open_meteo() -> Dict[str, Any]:
         except Exception:
             evn_data.setdefault("routing_method", "fallback_096_factor")
         global _warm_refresh_task
-        if (weather_source == "open_meteo" and om_stations
+        if (weather_source == "open_meteo" and om_stations and len(om_stations) > 2
                 and (_warm_refresh_task is None or _warm_refresh_task.done())):
             hourly = om_stations[2].get("hourly", {})
             _warm_refresh_task = asyncio.create_task(asyncio.to_thread(warm_start.refresh_from_weather, hourly))

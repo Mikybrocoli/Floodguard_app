@@ -198,6 +198,100 @@ def _colorize_duration(dur_grid: np.ndarray, antecedent_hours: float = 0.) -> st
     return _encode_rgba_data_url(rgba)
 
 
+def _colorize_hazard(haz_grid: np.ndarray) -> str:
+    h, w = haz_grid.shape
+    rgba = np.zeros((h, w, 4), dtype=np.uint8)
+    wet = haz_grid >= 0.15
+    if not np.any(wet):
+        return _encode_rgba_data_url(rgba)
+    v = haz_grid[wet]
+    r = np.empty_like(v)
+    g = np.empty_like(v)
+    b = np.empty_like(v)
+    a = np.empty_like(v)
+    m1 = v < 0.75
+    m2 = (v >= 0.75) & (v < 1.25)
+    m3 = v >= 1.25
+    u1 = np.clip((v[m1] - 0.15) / 0.60, 0.0, 1.0)
+    r[m1], g[m1], b[m1], a[m1] = 253 - 8 * u1, 224 - 66 * u1, 71 - 60 * u1, 145 + 50 * u1
+    u2 = np.clip((v[m2] - 0.75) / 0.50, 0.0, 1.0)
+    r[m2], g[m2], b[m2], a[m2] = 245 - 25 * u2, 158 - 120 * u2, 11 + 27 * u2, 195 + 30 * u2
+    u3 = np.clip((v[m3] - 1.25) / 1.25, 0.0, 1.0)
+    r[m3], g[m3], b[m3], a[m3] = 220 - 94 * u3, 38 - 4 * u3, 38 + 168 * u3, 225 + 20 * u3
+    rgba[wet, 0] = r.astype(np.uint8)
+    rgba[wet, 1] = g.astype(np.uint8)
+    rgba[wet, 2] = b.astype(np.uint8)
+    rgba[wet, 3] = a.astype(np.uint8)
+    return _encode_rgba_data_url(rgba)
+
+
+def _colorize_arrival(t_arr_grid: np.ndarray, sim_hours: float = 12.0) -> str:
+    h, w = t_arr_grid.shape
+    rgba = np.zeros((h, w, 4), dtype=np.uint8)
+    wet = t_arr_grid >= 0.0
+    if not np.any(wet):
+        return _encode_rgba_data_url(rgba)
+    t = np.clip(t_arr_grid[wet], 0.0, sim_hours)
+    r = np.empty_like(t)
+    g = np.empty_like(t)
+    b = np.empty_like(t)
+    a = np.empty_like(t)
+    m1 = t <= 2.0
+    m2 = (t > 2.0) & (t <= 6.0)
+    m3 = t > 6.0
+    u1 = t[m1] / 2.0
+    r[m1], g[m1], b[m1], a[m1] = 220 + 29 * u1, 38 + 77 * u1, 38 - 16 * u1, 235 - 20 * u1
+    u2 = (t[m2] - 2.0) / 4.0
+    r[m2], g[m2], b[m2], a[m2] = 249 + 1 * u2, 115 + 89 * u2, 22 - 1 * u2, 215 - 30 * u2
+    u3 = np.clip((t[m3] - 6.0) / max(sim_hours - 6.0, 1.0), 0.0, 1.0)
+    r[m3], g[m3], b[m3], a[m3] = 20 - 18 * u3, 184 - 52 * u3, 166 + 33 * u3, 185 - 35 * u3
+    rgba[wet, 0] = r.astype(np.uint8)
+    rgba[wet, 1] = g.astype(np.uint8)
+    rgba[wet, 2] = b.astype(np.uint8)
+    rgba[wet, 3] = a.astype(np.uint8)
+    return _encode_rgba_data_url(rgba)
+
+
+def _upsample_arrival_grid(
+    t_arr_coarse: np.ndarray, zoom_factors: Tuple[float, float], target_shape: Tuple[int, int]
+) -> np.ndarray:
+    valid = (t_arr_coarse >= 0.0).astype(np.float32)
+    vals = np.where(valid > 0.5, t_arr_coarse, 0.0).astype(np.float32)
+    num = ndimage.zoom(vals, zoom_factors, order=1).astype(np.float32)[: target_shape[0], : target_shape[1]]
+    den = ndimage.zoom(valid, zoom_factors, order=1).astype(np.float32)[: target_shape[0], : target_shape[1]]
+    out = np.full(target_shape, -1.0, dtype=np.float32)
+    ok = den > 0.05
+    out[ok] = np.clip(num[ok] / den[ok], 0.0, 12.0)
+    return out
+
+
+def _classify_flow_hazard(
+    haz: float, depth: float, is_physics: bool, in_active_fp: bool
+) -> Tuple[str, str, str]:
+    if not in_active_fp or (haz < 0.25 and depth < 0.15):
+        return (
+            "SAFE",
+            "An toàn: người đi bộ và xe máy có thể di chuyển bình thường.",
+            "Safe: pedestrians and motorbikes can pass normally.",
+        )
+    if haz < 0.75:
+        tier = "CAUTION_VEHICLES"
+        vi = "Cẩn trọng phương tiện: xe máy và ô tô gầm thấp có thể chết máy; không để trẻ em lội nước."
+        en = "Vehicle caution: motorbikes and low-clearance cars may stall; keep children out of floodwater."
+    elif haz < 1.25:
+        tier = "DANGER_PEDESTRIANS"
+        vi = "Nguy hiểm người đi bộ: dòng chảy có thể cuốn trôi người lớn và xe máy — tuyệt đối không băng qua."
+        en = "Pedestrian danger: current can sweep away adults and motorbikes — do not cross."
+    else:
+        tier = "EXTREME_STRUCTURAL"
+        vi = "Cực kỳ nguy hiểm: dòng chảy xiết có thể cuốn trôi ô tô và gây hư hại nhà tạm/công trình nhẹ."
+        en = "Extreme hazard: strong current can sweep away cars and damage lightweight structures."
+    if not is_physics and (depth >= 0.15 or haz >= 0.25):
+        vi += " (Ước tính tốc độ cao từ AI — chuyển sang LSG 2D để tính vận tốc dòng xiết & giờ nước về chính xác.)"
+        en += " (Fast AI depth-based estimate — switch to LSG 2D physics for exact flow velocity & arrival time.)"
+    return tier, vi, en
+
+
 class SurrogateEngine:
     def __init__(self) -> None:
         with np.load(SPATIAL_DIR / "webapp_grid_150m.npz") as grid:
@@ -654,7 +748,7 @@ class SurrogateEngine:
                 static = self.static_feats_v3_c4 if use_c4_lsg else self.static_feats_v3
                 gap = self.elev_gap_c4_2d if use_c4_lsg else self.elev_gap_2d
                 lsg_model = self.lsg_v3_c4_depth_model if use_c4_lsg else self.lsg_v3_depth_model
-                hc_300, dur_300, _ = run_2d_inertial_solver(
+                hc_300, dur_300, haz_300 = run_2d_inertial_solver(
                     mesh,
                     q,
                     r_eff,
@@ -673,10 +767,12 @@ class SurrogateEngine:
                     runoff_coeff=0.72,
                     dynamic_tide=True,
                     rain_rate_per_24h=True,
-                    diagnostics=diag if norm_l3 else None,
+                    diagnostics=diag,
                     initial_state=warm.states.get(state) if warm else None,
                     tide_offset_s=(warm.end - warm.start) if warm and warm.states else 0.,
                 )
+                t_arr_300 = diag.pop("t_arrival_h", None)
+                dhdt_300 = diag.pop("dh_dt_max_mh", None)
                 wse_mat, hc_bilin_v = _compute_wse_features_v3(hc_300, gap, self.active_fp)
                 l3_needs_bgeom = (
                     norm_l3
@@ -744,6 +840,20 @@ class SurrogateEngine:
                     d_v = np.clip(dur_up, 0., 12. + (warm.end - warm.start) / 3600).astype(np.float32)
                 else:
                     d_v = np.where(h_v < 0.05, 0.0, np.clip(dur_up, 0.0, 12.0)).astype(np.float32)
+                haz_up = np.maximum(0.0, ndimage.zoom(haz_300, (2, 2), order=1))[: self.H, : self.W].astype(np.float32)[self.active_fp]
+                diag["haz_v"] = np.where(h_v < 0.05, 0.0, np.maximum(haz_up, h_v * 0.5)).astype(np.float32)
+                if dhdt_300 is not None:
+                    dhdt_up = np.maximum(0.0, ndimage.zoom(dhdt_300, (2, 2), order=1))[: self.H, : self.W].astype(np.float32)[self.active_fp]
+                    diag["dhdt_v"] = np.where(h_v < 0.05, 0.0, dhdt_up).astype(np.float32)
+                else:
+                    diag["dhdt_v"] = np.zeros_like(h_v)
+                if t_arr_300 is not None:
+                    t_arr_up = _upsample_arrival_grid(t_arr_300, (2.0, 2.0), (self.H, self.W))[self.active_fp]
+                    t_arr_fb = np.clip(12.0 - np.maximum(d_v, 0.5), 0.0, 12.0).astype(np.float32)
+                    diag["t_arr_v"] = np.where(h_v < 0.15, -1.0, np.where(t_arr_up >= 0.0, t_arr_up, t_arr_fb)).astype(np.float32)
+                else:
+                    diag["t_arr_v"] = np.full_like(h_v, -1.0)
+                diag["is_physics_hazard"] = True
                 inf_ms = (time.perf_counter() - t0) * 1000.0
             elif (
                 mode_used == "lsg_hybrid"
@@ -753,7 +863,7 @@ class SurrogateEngine:
             ):
                 Hc, Wc = self.coarse_mesh["dem_bare"].shape
                 zf = (self.H / Hc, self.W / Wc)
-                hc, _, _ = run_2d_inertial_solver(
+                hc, _, haz_c = run_2d_inertial_solver(
                     self.coarse_mesh,
                     q,
                     r_eff,
@@ -769,8 +879,10 @@ class SurrogateEngine:
                     dt_max=24.0,
                     downstream_rain_4zones_mm=norm_rain4,
                     custom_barriers=custom_barriers,
-                    diagnostics=diag if norm_l3 else None,
+                    diagnostics=diag,
                 )
+                t_arr_c = diag.pop("t_arrival_h", None)
+                dhdt_c = diag.pop("dh_dt_max_mh", None)
                 hc_up = ndimage.zoom(hc, zf, order=1).astype(np.float32)[self.active_fp]
                 X_lsg = _build_lsg_features(self.static_feats, q, r_eff, tide, state_id, hc_up)
                 # Paper 2 post-lock finding: avoid clamping dry 600 m parents (LSG_raw recovers overbank storage)
@@ -781,11 +893,29 @@ class SurrogateEngine:
                 d_v = np.where(
                     h_v < 0.05, 0.0, np.clip(self.lsg_dur_model.predict(X_lsg), 0.0, 12.0)
                 ).astype(np.float32)
+                haz_up = np.maximum(0.0, ndimage.zoom(haz_c, zf, order=1))[: self.H, : self.W].astype(np.float32)[self.active_fp]
+                diag["haz_v"] = np.where(h_v < 0.05, 0.0, np.maximum(haz_up, h_v * 0.5)).astype(np.float32)
+                if dhdt_c is not None:
+                    dhdt_up = np.maximum(0.0, ndimage.zoom(dhdt_c, zf, order=1))[: self.H, : self.W].astype(np.float32)[self.active_fp]
+                    diag["dhdt_v"] = np.where(h_v < 0.05, 0.0, dhdt_up).astype(np.float32)
+                else:
+                    diag["dhdt_v"] = np.zeros_like(h_v)
+                if t_arr_c is not None:
+                    t_arr_up = _upsample_arrival_grid(t_arr_c, zf, (self.H, self.W))[self.active_fp]
+                    t_arr_fb = np.clip(12.0 - np.maximum(d_v, 0.5), 0.0, 12.0).astype(np.float32)
+                    diag["t_arr_v"] = np.where(h_v < 0.15, -1.0, np.where(t_arr_up >= 0.0, t_arr_up, t_arr_fb)).astype(np.float32)
+                else:
+                    diag["t_arr_v"] = np.full_like(h_v, -1.0)
+                diag["is_physics_hazard"] = True
                 inf_ms = (time.perf_counter() - t0) * 1000.0
             else:
                 if is_dry_forcing:
                     h_v = np.zeros(self.static_feats.shape[0], dtype=np.float32)
                     d_v = np.zeros(self.static_feats.shape[0], dtype=np.float32)
+                    diag["haz_v"] = np.zeros_like(h_v)
+                    diag["t_arr_v"] = np.full_like(h_v, -1.0)
+                    diag["dhdt_v"] = np.zeros_like(h_v)
+                    diag["is_physics_hazard"] = False
                     inf_ms = (time.perf_counter() - t0) * 1000.0
                 else:
                     depth_model = self.depth_c4_model if use_c4_fast else self.depth_model
@@ -818,6 +948,18 @@ class SurrogateEngine:
                         h_v = np.clip(depth_model.predict(X_d), 0.0, None).astype(np.float32)
                         inf_ms = (time.perf_counter() - t0) * 1000.0
                         d_v = np.clip(dur_model.predict(X_t), 0.0, 12.0).astype(np.float32)
+                    diag["haz_v"] = np.where(
+                        h_v >= 0.05,
+                        h_v * (0.5 + np.minimum(0.6 * np.sqrt(np.maximum(h_v, 0.0)), 1.5)),
+                        0.0,
+                    ).astype(np.float32)
+                    diag["t_arr_v"] = np.where(
+                        h_v >= 0.15, np.clip(12.0 - np.maximum(d_v, 0.5), 0.5, 11.5), -1.0
+                    ).astype(np.float32)
+                    diag["dhdt_v"] = np.where(
+                        h_v >= 0.15, np.clip(h_v / 4.8, 0.0, 5.0), 0.0
+                    ).astype(np.float32)
+                    diag["is_physics_hazard"] = False
 
             entry = (h_v, d_v, inf_ms, diag)
             with self._cache_lock:
@@ -1232,6 +1374,16 @@ class SurrogateEngine:
         warm_info = diag["warm"].summary() if "warm" in diag else None
         dur_url = _colorize_duration(np.where(self.flood_display_mask, d_act, 0.0),
                                      warm_info["antecedent_hours"] if warm_info else 0.)
+        haz_act = np.zeros((self.H, self.W), dtype=np.float32)
+        if diag.get("haz_v") is not None:
+            haz_act[self.active_fp] = diag["haz_v"]
+        t_arr_act = np.full((self.H, self.W), -1.0, dtype=np.float32)
+        if diag.get("t_arr_v") is not None:
+            t_arr_act[self.active_fp] = diag["t_arr_v"]
+        hazard_url = _colorize_hazard(np.where(self.flood_display_mask, haz_act, 0.0))
+        arrival_url = _colorize_arrival(np.where(self.flood_display_mask, t_arr_act, -1.0))
+        max_haz = round(float(haz_act[self.active_fp].max()), 2) if self.active_fp.any() else 0.0
+        high_haz_km2 = round(float(self.land_frac[self.active_fp & (haz_act >= 1.25)].sum() * self.cell_area_km2), 2)
         xs = self.extract_cross_section_from_grids(
             h_act, h_base, req.cross_section_lat, infra_state, req.compare_baseline,
             l3_floodway=params.l3_floodway,
@@ -1357,6 +1509,10 @@ class SurrogateEngine:
             depth_overlay_data_url=depth_url,
             delta_h_overlay_data_url=dh_url,
             duration_overlay_data_url=dur_url,
+            hazard_overlay_data_url=hazard_url,
+            arrival_overlay_data_url=arrival_url,
+            max_flow_hazard_index=max_haz,
+            high_hazard_area_km2=high_haz_km2,
             mesh_corners_lonlat=self.mesh_corners_lonlat,
             cross_section=xs,
             custom_barrier_summary=custom_summary,
@@ -1386,7 +1542,7 @@ class SurrogateEngine:
         init_state_mode: str = "cold",
         warm_start_version: Optional[str] = None,
     ) -> PointInspectResponse:
-        h_act, h_base, d_act, d_base, _, _, _, _ = self._predict_grids(
+        grids, _, diag = self._predict_grids_with_meta(
             discharge_rate,
             rainfall_24h,
             tide_level,
@@ -1401,6 +1557,7 @@ class SurrogateEngine:
             channel_profile, l1_tier, rail_alpha, ql1a_alpha, l3_floodway,
             init_state_mode, warm_start_version,
         )
+        h_act, h_base, d_act, d_base, _, _, _, _ = grids
         x_utm, y_utm = self._wgs_to_utm.transform(lon, lat)
         col = int((x_utm - self.mesh_xmin) // self.dx)
         row = int((self.mesh_ymax - y_utm) // self.dx)
@@ -1448,6 +1605,12 @@ class SurrogateEngine:
                 risk_tier="OUT_OF_DOMAIN",
                 surface_type="OUT_OF_DOMAIN",
                 advisory_vi="Vị trí nằm ngoài ranh giới lưới mô phỏng thủy lực Hạ du Sông Ba Hạ.",
+                arrival_time_hours=None,
+                rise_rate_m_per_h=None,
+                flow_hazard_index=0.0,
+                hazard_tier="SAFE",
+                hazard_advice_vi="",
+                hazard_advice_en="",
             )
 
         in_fp = bool(self.active_fp[row, col])
@@ -1514,6 +1677,31 @@ class SurrogateEngine:
                 "phần diện tích lòng dẫn đã được tách khỏi diện tích ngập đất liền ròng.)"
             )
 
+        haz_val = 0.0
+        arr_h: Optional[float] = None
+        rise_mh: Optional[float] = None
+        if in_fp:
+            haz_v = diag.get("haz_v")
+            if haz_v is not None:
+                haz_grid = np.zeros((self.H, self.W), dtype=np.float32)
+                haz_grid[self.active_fp] = haz_v
+                haz_val = round(float(haz_grid[row, col]), 2)
+            t_arr_v = diag.get("t_arr_v")
+            if t_arr_v is not None and depth >= 0.15:
+                t_arr_grid = np.full((self.H, self.W), -1.0, dtype=np.float32)
+                t_arr_grid[self.active_fp] = t_arr_v
+                raw_arr = float(t_arr_grid[row, col])
+                if raw_arr >= 0.0:
+                    arr_h = round(raw_arr, 2)
+            dhdt_v = diag.get("dhdt_v")
+            if dhdt_v is not None and depth >= 0.15:
+                dhdt_grid = np.zeros((self.H, self.W), dtype=np.float32)
+                dhdt_grid[self.active_fp] = dhdt_v
+                rise_mh = round(float(dhdt_grid[row, col]), 2)
+        haz_tier, haz_adv_vi, haz_adv_en = _classify_flow_hazard(
+            haz_val, depth, bool(diag.get("is_physics_hazard", False)), in_fp
+        )
+
         return PointInspectResponse(
             latitude_deg=round(lat, 5),
             longitude_deg=round(lon, 5),
@@ -1536,6 +1724,12 @@ class SurrogateEngine:
             nested_30m_available=n30_avail,
             nested_30m_delta_h_m=n30_dh,
             nested_30m_dem_m=n30_dem,
+            arrival_time_hours=arr_h,
+            rise_rate_m_per_h=rise_mh,
+            flow_hazard_index=haz_val,
+            hazard_tier=haz_tier,  # type: ignore[arg-type]
+            hazard_advice_vi=haz_adv_vi,
+            hazard_advice_en=haz_adv_en,
         )
 
     def export_scenario_geojson(

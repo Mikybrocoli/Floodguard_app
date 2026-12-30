@@ -23,6 +23,7 @@ import type {
   ShapExplainResponse,
   ForecastEnvelopeRequest,
   ForecastEnvelopeResponse,
+  Holdout2026ValidationReport,
   Paper2DefenseParams,
   Paper2DefensePortfolioSummary,
   Paper2PredictabilitySummary,
@@ -91,6 +92,27 @@ function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+function formatHttpError(status: number, bodyText: string): string {
+  const trimmed = bodyText.trim();
+  if (!trimmed) return `HTTP ${status}`;
+  if (/^\s*<!doctype\s+html|^\s*<html|<head[\s>]|<style[\s>]/i.test(trimmed)) {
+    if (status === 502 || status === 503 || status === 504) {
+      return `HTTP ${status}: Máy chủ backend đang quá tải hoặc vừa khởi động lại, vui lòng thử lại sau ít giây.`;
+    }
+    return `HTTP ${status}: Máy chủ trả về trang lỗi HTML.`;
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as { detail?: unknown };
+    if (typeof parsed?.detail === "string" && parsed.detail.trim()) {
+      return `HTTP ${status}: ${parsed.detail}`;
+    }
+  } catch {
+    // Non-JSON error body; fall through to bounded snippet.
+  }
+  const snippet = trimmed.length > 240 ? `${trimmed.slice(0, 240)}...` : trimmed;
+  return `HTTP ${status}: ${snippet}`;
+}
+
 async function fetchJson<T>(
   url: string,
   init?: RequestInit,
@@ -125,7 +147,7 @@ async function fetchJson<T>(
       }
       if (!res.ok) {
         const text = await res.text();
-        throw new Error(`HTTP ${res.status}: ${text}`);
+        throw new Error(formatHttpError(res.status, text));
       }
       return (await res.json()) as Promise<T>;
     } finally {
@@ -555,11 +577,15 @@ export function ingestSentinel1Stac(
   itemId: string,
   apiKey: string
 ): Promise<{ ingested: SarOverlayMeta; data_version: number }> {
-  return fetchJson("/api/ops/sar/stac-ingest", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-API-Key": apiKey },
-    body: JSON.stringify({ item_id: itemId }),
-  });
+  return fetchJson(
+    "/api/ops/sar/stac-ingest",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-API-Key": apiKey },
+      body: JSON.stringify({ item_id: itemId }),
+    },
+    60_000
+  );
 }
 
 export function verifyExpertPassword(password: string): Promise<{ authorized: boolean }> {
@@ -652,5 +678,14 @@ export function askTutorialAssistant(
       signal,
     },
     15_000
+  );
+}
+
+export function getHoldout2026Validation(
+  signal?: AbortSignal
+): Promise<Holdout2026ValidationReport> {
+  return fetchJson<Holdout2026ValidationReport>(
+    "/api/validation/holdout-2026",
+    { signal }
   );
 }
