@@ -2,7 +2,6 @@ export type InfraState = "S0" | "S1" | "S2";
 export type BaselineState = "S0" | "S1" | "S2";
 export type EngineMode = "fast_lgbm" | "lsg_hybrid";
 export type ChannelProfile = "paper1_base" | "c4_d35_n025";
-export type L1Tier = "L1_low" | "L1_med" | "L1_high";
 
 export interface CustomBarrierSpec {
   name: string;
@@ -482,15 +481,6 @@ export interface CorridorSegmentStatus {
   caution_pct: number;
 }
 
-export interface Paper2DefenseParams {
-  channel_profile?: ChannelProfile;
-  l1_tier?: L1Tier | null;
-  rail_alpha?: number;
-  ql1a_alpha?: number;
-  l3_floodway?: boolean;
-  seg_alphas?: number[] | null;
-}
-
 export type InitStateMode = "cold" | "warm_live";
 export interface WarmStartSummary {
   status: string;
@@ -499,7 +489,9 @@ export interface WarmStartSummary {
   observed_until: string | null;
 }
 
-export interface PredictFloodRequest extends Paper2DefenseParams {
+export interface PredictFloodRequest {
+  channel_profile?: ChannelProfile;
+  seg_alphas?: number[] | null;
   init_state_mode?: InitStateMode;
   warm_start_version?: string;
   discharge_rate: number;
@@ -528,16 +520,7 @@ export interface SyncStatus {
 export interface PredictFloodResponse {
   warm_start_info?: WarmStartSummary | null;
   channel_profile_used?: ChannelProfile;
-  l1_tier_applied?: L1Tier | string | null;
-  effective_peak_discharge_m3s?: number | null;
-  rail_alpha_applied?: number;
-  ql1a_alpha_applied?: number;
-  l3_floodway_applied?: boolean;
   seg_alphas_applied?: number[] | null;
-  l3_overtopped_faces?: number | null;
-  l3_total_faces?: number | null;
-  l3_max_head_m?: number | null;
-  l3_status_note_vi?: string | null;
   operational_envelope_ok?: boolean;
   operational_envelope_warning_vi?: string | null;
   data_version: number;
@@ -707,152 +690,6 @@ export interface SubzoneRainRow {
   rain_last_24h_mm: number;
   rain_next_24h_mm: number;
   hourly_24h?: HourlyRainPoint[];
-}
-
-export interface Paper2PredictabilityRegime {
-  id: "ROUTING_0_2H" | "AUTOREGRESSIVE_3_12H" | "ENVELOPE_12_24H" | string;
-  horizon_h: string;
-  title_vi: string;
-  summary_vi: string;
-}
-
-type BcrQuantiles = [number, number, number];
-
-export interface Paper2ZoneEquity {
-  Zone_W_BuiltUp?: number;
-  Zone_M_BuiltUp?: number;
-  Zone_E_BuiltUp?: number;
-  hoa_thinh_total?: number;
-  crop_total?: number;
-  all_built_plus_crop?: number;
-}
-
-export interface Paper2FiroZoneMetrics {
-  dose_change_pct?: number;
-  dh_mean_cm?: number;
-  new_wet_pct?: number;
-  zone_mean_pass?: boolean;
-  no_local_increase?: boolean;
-}
-
-export interface Paper2RiskTransferRow {
-  zone_mean_pass?: boolean;
-  no_local_increase?: boolean;
-  ddose_by_zone_mh?: Record<string, number>;
-}
-
-export interface Paper2DefensePortfolioItem {
-  design_id: string;
-  label: string;
-  l1_tier: L1Tier | null;
-  l2_config: string;
-  l3_config: string | null;
-  l3_floodway: boolean;
-  rail_alpha?: number;
-  ql1a_alpha?: number;
-  ct01_alphas?: number[];
-  operational_envelope: boolean;
-  E_dose_red_pct: number;
-  CAPEX_MUSD_central?: number;
-  NPV30_gated_MUSD_p50?: number | null;
-  Delta_EAD_gated_MUSD_yr?: number | null;
-  Zone_Equity_Storm_H_MUSD?: Paper2ZoneEquity | null;
-  BCR_gated_p10_p50_p90?: BcrQuantiles | null;
-  forecast_BCR_common_D08_rule?: Partial<Record<`sigma_${10 | 20 | 30}pct`, {
-    Q_trigger_m3s: number;
-    p10_p50_p90_by_delay_h: Partial<Record<0 | 12 | 24, BcrQuantiles>>;
-  }>> | null;
-}
-
-interface ChannelCalibrationCandidate {
-  nov21_all_valid_bias: number;
-  nov21_all_valid_csi: number;
-  channel_box_wc80: {
-    peak_lag_h_vs_0300: number;
-    variants: { original: { delta_error_rmse_m: number } };
-  };
-}
-
-export interface Paper2DefensePortfolioSummary {
-  available: boolean;
-  c4_available: boolean;
-  channel_calibration: {
-    selected_b0_cal?: string;
-    candidates?: Partial<Record<"C0_uncal" | "C4_d35_n025", ChannelCalibrationCandidate>>;
-  };
-  stage1_ladder?: {
-    risk_transfer_audit?: Record<string, Paper2RiskTransferRow>;
-  } | null;
-  empirical_storage_2020_2025: Record<string, unknown>;
-  l1_storm_h_tiers: Record<string, Record<string, number>>;
-  l3_summary: Record<string, unknown>;
-  portfolios: Paper2DefensePortfolioItem[];
-  pareto_frontier: (string | { design_id: string })[];
-  knee_point: { design_id: string; chord_distance_norm: number } | null;
-  firo_uncertainty: {
-    lead_time_summary: Record<string, Record<string, Partial<Record<
-      `lead_${0 | 18 | 30 | 42}h`, Record<string, Paper2FiroZoneMetrics>
-    >>>>;
-    trigger_curve: Record<string, unknown>;
-  };
-  cba_assumptions: Record<string, unknown>;
-  baseline_storm_h_damage_musd: { All_BuiltUp?: number; Total_Crop?: number } | null;
-}
-
-export interface Paper2PredictabilitySummary {
-  decision: string;
-  regimes: Paper2PredictabilityRegime[];
-  s3_nwp_latency: {
-    w6_cycles: number;
-    w6_lag48_median_h: number;
-    w6_lag48_max_h: number;
-    w7_cycles: number;
-    w7_lag48_median_h: number;
-    w7_lag48_max_h: number;
-    w7_delayed_cycles: number;
-  };
-  zero_s2_ood_16000: {
-    pure_code_csi_015m: number;
-    pure_geometry_csi_015m: number;
-    lsg_conserved_csi_015m: number;
-    lsg_raw_csi_015m: number;
-  };
-}
-
-export interface ForecastEnvelopeRequest extends Omit<PredictFloodRequest, "discharge_rate" | "cross_section_lat" | "engine_mode" | "compare_baseline"> {
-  sbh_release_m3s: number;
-  sh_release_m3s: number;
-  sbh_inflow_m3s?: number | null;
-  sh_inflow_m3s?: number | null;
-  inflow_trend_m3s_per_h?: number;
-  engine_mode?: EngineMode;
-  compare_baseline?: BaselineState;
-  scada_lag_h: number;
-}
-
-export interface ForecastHorizonPoint {
-  lead_h: number;
-  regime: "ROUTING_0_2H" | "AUTOREGRESSIVE_3_12H" | "ENVELOPE_12_24H" | string;
-  regime_label_vi: string;
-  hold_q_m3s: number;
-  trend_q_m3s: number;
-  balance_q_m3s: number;
-  hold_area_km2: number;
-  trend_area_km2: number;
-  balance_area_km2: number;
-  hold_max_depth_m: number;
-  balance_max_depth_m: number;
-  balance_alert_level: string;
-}
-
-export interface ForecastEnvelopeResponse {
-  methodology_note_vi: string;
-  nwp_latency_warning_vi: string;
-  disclaimer_vi: string;
-  scada_lag_h: number;
-  short_lead_096_q_m3s: number;
-  horizons: ForecastHorizonPoint[];
-  balance_24h_prediction: PredictFloodResponse;
 }
 
 export interface FieldSurveyRecord {

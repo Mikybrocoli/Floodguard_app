@@ -17,11 +17,8 @@ import {
 import {
   UI_TEXT,
   friendlyInfraLabel,
-  friendlyL1Label,
-  friendlyPortfolioLabel,
   type UiLang,
 } from "../i18n";
-import { IS_PAPER1_ONLY } from "../services/api";
 import type {
   BaselineState,
   InitStateMode,
@@ -33,10 +30,8 @@ import type {
   FieldCalibrationProfile,
   InfraState,
   KeyLocation,
-  L1Tier,
   LiveConditionsResponse,
   OverlayMode,
-  Paper2DefensePortfolioItem,
   PresetScenario,
   SarOverlayMeta,
 } from "../types/flood";
@@ -66,18 +61,8 @@ interface Props {
   warmInfo?: WarmStartSummary | null;
   culvertAlpha: number;
   segAlphas?: number[] | null;
-  isD00BaselineActive?: boolean;
   retrofitDesignId: string | null;
   channelProfile?: ChannelProfile;
-  l1Tier?: L1Tier | null;
-  railAlpha?: number;
-  ql1aAlpha?: number;
-  l3Floodway?: boolean;
-  l3StatusNote?: string | null;
-  c4Available?: boolean;
-  effectivePeakDischarge?: number | null;
-  operationalEnvelopeOk?: boolean;
-  operationalEnvelopeWarning?: string | null;
   lsgAvailable: boolean;
   crossSectionLat?: number;
   inferenceTimeMs?: number;
@@ -125,12 +110,7 @@ interface Props {
     segAlphas?: number[] | null;
     retrofitDesignId?: string | null;
     channelProfile?: ChannelProfile;
-    l1Tier?: L1Tier | null;
-    railAlpha?: number;
-    ql1aAlpha?: number;
-    l3Floodway?: boolean;
   }) => void;
-  onApplyPaper2Portfolio?: (item: Paper2DefensePortfolioItem) => void;
   onChangeOverlay: (mode: OverlayMode) => void;
   onChangeOpacity: (v: number) => void;
   onToggleCheckpoints: () => void;
@@ -172,17 +152,7 @@ export function ScenarioControlPanel({
   warmInfo,
   culvertAlpha,
   segAlphas = null,
-  isD00BaselineActive = false,
   retrofitDesignId,
-  l1Tier = null,
-  railAlpha = 0.06,
-  ql1aAlpha = 0.06,
-  l3Floodway = false,
-  l3StatusNote = null,
-  c4Available = false,
-  effectivePeakDischarge = null,
-  operationalEnvelopeOk = true,
-  operationalEnvelopeWarning = null,
   lsgAvailable,
   crossSectionLat = 13.0,
   inferenceTimeMs,
@@ -219,7 +189,6 @@ export function ScenarioControlPanel({
   onRemoveBarrier,
   onClearBarriers,
   onChangeParams,
-  onApplyPaper2Portfolio,
   onChangeOverlay,
   onChangeOpacity,
   onToggleCheckpoints,
@@ -239,15 +208,10 @@ export function ScenarioControlPanel({
   const fieldCulvertReady = Boolean(fieldCalibration?.ready_for_simulation);
   const fieldCulvertSelected = retrofitDesignId === "FIELD_VERIFIED" && fieldCulvertReady && lsgAvailable;
   const maxBarriersReached = customBarriers.length >= 5;
-  const L1_PEAK_FACTORS: Record<L1Tier, number> = { L1_low: 0.9022, L1_med: 0.8228, L1_high: 0.7751 };
-  const previewPeakDischarge = l1Tier
-    ? (effectivePeakDischarge ?? Math.round(dischargeRate * L1_PEAK_FACTORS[l1Tier]))
-    : null;
 
   if (!activeGroup) return null;
 
   const t = UI_TEXT[uiLang].panel;
-  const td = UI_TEXT[uiLang].defense;
   const locale = uiLang === "en" ? "en-US" : "vi-VN";
   const selectedWeatherStation = liveConditions?.stations.find((station) => station.id === selectedWeatherStationId);
   const activePreset = presets.find((item) => item.id === activePresetId);
@@ -270,58 +234,6 @@ export function ScenarioControlPanel({
     return raw || (uiLang === "vi" ? "mất kết nối" : "unavailable");
   };
   const HeaderIcon = GROUP_ICONS[activeGroup];
-  const paper2Quick: Paper2DefensePortfolioItem[] = [
-    {
-      design_id: "D00_B0",
-      label: friendlyPortfolioLabel("D00_B0", uiLang, true),
-      l1_tier: null,
-      l2_config: "none",
-      l3_config: null,
-      l3_floodway: false,
-      rail_alpha: 0.06,
-      ql1a_alpha: 0.06,
-      operational_envelope: true,
-      E_dose_red_pct: 0.0,
-    },
-    {
-      design_id: "D06_L1_med",
-      label: friendlyPortfolioLabel("D06_L1_med", uiLang, true),
-      l1_tier: "L1_med",
-      l2_config: "none",
-      l3_config: null,
-      l3_floodway: false,
-      rail_alpha: 0.06,
-      ql1a_alpha: 0.06,
-      operational_envelope: true,
-      E_dose_red_pct: 2.61,
-    },
-    {
-      design_id: "D08_L1med_L2_1500",
-      label: friendlyPortfolioLabel("D08_L1med_L2_1500", uiLang, true),
-      l1_tier: "L1_med",
-      l2_config: "l2_1500_50_20_30",
-      l3_config: null,
-      l3_floodway: false,
-      ct01_alphas: [0.08393, 0.1637, 0.10786, 0.06718],
-      rail_alpha: 0.07515,
-      ql1a_alpha: 0.0725,
-      operational_envelope: true,
-      E_dose_red_pct: 2.74,
-    },
-    {
-      design_id: "D10_L1med_L2_3029_L3_4km",
-      label: friendlyPortfolioLabel("D10_L1med_L2_3029_L3_4km", uiLang, true),
-      l1_tier: "L1_med",
-      l2_config: "l2_3029_50_20_30",
-      l3_config: "l3_4km_080",
-      l3_floodway: true,
-      ct01_alphas: [0.10833, 0.26944, 0.15666, 0.0745],
-      rail_alpha: 0.0906,
-      ql1a_alpha: 0.08525,
-      operational_envelope: true,
-      E_dose_red_pct: 2.82,
-    },
-  ];
 
   return (
     <aside data-tour-id={`dss-${activeGroup}-panel`} className="scenario-panel no-print" aria-label={t.groups[activeGroup]}>
@@ -812,177 +724,6 @@ export function ScenarioControlPanel({
               </div>
             </div>
 
-            {/* Calibrated C4 Channel & 3-Layer Defense (L1 / L2 / L3) */}
-            {!IS_PAPER1_ONLY && (
-            <div data-tour-id="dss-infra-defense" className="space-y-2.5 rounded-lg border border-zinc-200/90 bg-zinc-50/80 p-2.5 dark:border-white/[0.08] dark:bg-[#14161a]/90">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-zinc-900 dark:text-[#ededef]">{td.title}</span>
-                {c4Available ? (
-                  <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[11px] font-medium text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200">
-                    {td.base}
-                  </span>
-                ) : (
-                  <span className="text-[11px] text-amber-700 dark:text-amber-300">{td.unavailable}</span>
-                )}
-              </div>
-
-              <div className="flex flex-wrap gap-1.5">
-                {paper2Quick.map((item) => {
-                  const active = item.design_id === "D00_B0"
-                    ? isD00BaselineActive
-                    : retrofitDesignId === item.design_id && infraState === "S2";
-                  return (
-                    <button
-                      key={item.design_id}
-                      type="button"
-                      aria-pressed={active}
-                      disabled={!lsgAvailable || !c4Available || !onApplyPaper2Portfolio}
-                      onClick={() => onApplyPaper2Portfolio?.(item)}
-                      className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors disabled:opacity-40 ${
-                        active
-                          ? "border-emerald-500/60 bg-emerald-50 text-emerald-800 dark:border-emerald-400/50 dark:bg-emerald-500/15 dark:text-emerald-200"
-                          : "border-zinc-200 bg-white text-zinc-600 hover:text-zinc-900 dark:border-white/[0.08] dark:bg-[#0f1114] dark:text-[#a1a5b0] dark:hover:text-[#ededef]"
-                      }`}
-                    >
-                      {item.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div>
-                <div className="mb-1 flex items-center justify-between gap-2 text-[11px]">
-                  <span className="font-medium text-zinc-700 dark:text-[#a1a5b0]">{td.l1}</span>
-                  {l1Tier && previewPeakDischarge != null && (
-                    <span className="font-mono text-[11px] text-emerald-700 dark:text-emerald-300">
-                      {td.peak}: {Math.round(previewPeakDischarge).toLocaleString(locale)} m³/s
-                    </span>
-                  )}
-                </div>
-                <div className="grid grid-cols-4 gap-0.5 rounded-md border border-zinc-200 bg-white p-0.5 text-[11px] dark:border-white/[0.08] dark:bg-[#0f1114]">
-                  {([null, "L1_low", "L1_med", "L1_high"] as const).map((tierId) => (
-                    <button
-                      key={tierId ?? "off"}
-                      type="button"
-                      aria-pressed={l1Tier === tierId}
-                      disabled={!lsgAvailable && tierId !== null}
-                      onClick={() =>
-                        onChangeParams({
-                          l1Tier: tierId,
-                          retrofitDesignId: retrofitDesignId?.startsWith("D") ? null : retrofitDesignId,
-                          engineMode: tierId ? "lsg_hybrid" : engineMode,
-                        })
-                      }
-                      className={`truncate whitespace-nowrap rounded px-1 py-1 font-medium transition-colors disabled:opacity-40 ${
-                        l1Tier === tierId
-                          ? tierId === "L1_high"
-                            ? "bg-amber-600 text-white"
-                            : "bg-sky-700 text-white"
-                          : "text-zinc-600 dark:text-[#a5afbc]"
-                      }`}
-                    >
-                      {friendlyL1Label(tierId, uiLang)}
-                    </button>
-                  ))}
-                </div>
-                {(l1Tier === "L1_high" || operationalEnvelopeOk === false) && (
-                  <p className="mt-1 rounded border border-amber-300/70 bg-amber-50 px-2 py-1 text-[11px] leading-snug text-amber-900 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-200">
-                    {operationalEnvelopeWarning || td.high}
-                  </p>
-                )}
-              </div>
-
-              <div className="space-y-1.5 border-t border-zinc-200/80 pt-2 dark:border-white/[0.06]">
-                <span className="block text-[11px] font-medium text-zinc-700 dark:text-[#a1a5b0]">{td.l2}</span>
-                {segAlphas && segAlphas.length === 4 && (
-                  <div className="flex items-center justify-between gap-1 rounded border border-emerald-300/70 bg-emerald-50/70 px-2 py-1 font-mono text-[11px] text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200">
-                    <span className="truncate">
-                      {uiLang === "vi" ? "Cống CT.01 (4 đoạn):" : "CT.01 Culverts (4 sec):"}{" "}
-                      [{segAlphas.map((v) => `${(v * 100).toFixed(1)}%`).join(", ")}]
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onChangeParams({
-                          segAlphas: null,
-                          retrofitDesignId: retrofitDesignId?.startsWith("D") ? null : retrofitDesignId,
-                        })
-                      }
-                      className="shrink-0 rounded border border-emerald-400/50 px-1 py-0.5 font-sans text-[10px] hover:bg-emerald-100 dark:hover:bg-emerald-500/20"
-                    >
-                      {uiLang === "vi" ? "Đặt lại" : "Reset"}
-                    </button>
-                  </div>
-                )}
-                <div className={(!lsgAvailable || infraState === "S0") ? "pointer-events-none opacity-45" : ""}>
-                  <SliderField
-                    label={td.rail}
-                    valueText={`${(railAlpha * 100).toFixed(1)}%`}
-                    min={0.04}
-                    max={0.30}
-                    step={0.001}
-                    value={railAlpha}
-                    accent="accent-emerald-600 dark:accent-emerald-400"
-                    minHint="4%"
-                    maxHint="30%"
-                    onChange={(v) =>
-                      onChangeParams({
-                        railAlpha: v,
-                        engineMode: Math.abs(v - 0.06) > 1e-4 ? "lsg_hybrid" : engineMode,
-                        retrofitDesignId: retrofitDesignId?.startsWith("D") ? null : retrofitDesignId,
-                      })
-                    }
-                  />
-                </div>
-                <div className={(!lsgAvailable || infraState === "S0") ? "pointer-events-none opacity-45" : ""}>
-                  <SliderField
-                    label={td.road}
-                    valueText={`${(ql1aAlpha * 100).toFixed(1)}%`}
-                    min={0.04}
-                    max={0.30}
-                    step={0.001}
-                    value={ql1aAlpha}
-                    accent="accent-emerald-600 dark:accent-emerald-400"
-                    minHint="4%"
-                    maxHint="30%"
-                    onChange={(v) =>
-                      onChangeParams({
-                        ql1aAlpha: v,
-                        engineMode: Math.abs(v - 0.06) > 1e-4 ? "lsg_hybrid" : engineMode,
-                        retrofitDesignId: retrofitDesignId?.startsWith("D") ? null : retrofitDesignId,
-                      })
-                    }
-                  />
-                </div>
-                <p className="text-[11px] text-[var(--muted)]">{td.locked}</p>
-              </div>
-
-              <div className="border-t border-zinc-200/80 pt-2 dark:border-white/[0.06]">
-                <label className="flex cursor-pointer items-start gap-2 text-[11px]">
-                  <input
-                    type="checkbox"
-                    checked={l3Floodway}
-                    disabled={!lsgAvailable || infraState !== "S2"}
-                    onChange={(e) =>
-                      onChangeParams({
-                        l3Floodway: e.target.checked,
-                        engineMode: e.target.checked ? "lsg_hybrid" : engineMode,
-                        retrofitDesignId: retrofitDesignId?.startsWith("D") ? null : retrofitDesignId,
-                      })
-                    }
-                    className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded accent-emerald-600 disabled:opacity-40"
-                  />
-                  <span className="leading-snug text-zinc-700 dark:text-[#ededef]">{td.l3}</span>
-                </label>
-                {l3Floodway && l3StatusNote && (
-                  <p className="mt-1 rounded border border-sky-200/80 bg-sky-50/70 px-2 py-1 text-[11px] leading-snug text-sky-900 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-200">
-                    {l3StatusNote}
-                  </p>
-                )}
-              </div>
-            </div>
-            )}
-
             {/* Accordion 1: AI Engine & Baseline ΔH */}
             <div data-tour-id="dss-infra-engine">
             <AccordionSection
@@ -1010,10 +751,6 @@ export function ScenarioControlPanel({
                         culvertAlpha: 0.06,
                         segAlphas: null,
                         retrofitDesignId: null,
-                        l1Tier: null,
-                        railAlpha: 0.06,
-                        ql1aAlpha: 0.06,
-                        l3Floodway: false,
                       });
                     }}
                     className={`rounded px-2 py-1 text-center font-medium transition-colors ${
@@ -1069,8 +806,8 @@ export function ScenarioControlPanel({
                 {initStateMode === "cold" && engineMode === "fast_lgbm" && effectiveMode === "lsg_hybrid" && (
                   <p className="mt-1.5 text-[11px] leading-snug text-amber-700 dark:text-amber-300">
                     {uiLang === "vi"
-                      ? `Tự động chuyển sang Chế độ Chi tiết vì bạn đang bật tùy chọn (${use4ZoneRain ? "mưa riêng 4 vùng / " : ""}giải pháp 3 lớp / cống / công trình tự vẽ).`
-                      : `Auto-switched to Detailed Flow Mode because active options (${use4ZoneRain ? "4-area rain / " : ""}3-layer plan / culverts / custom barrier) require 2D flow simulation.`}
+                      ? `Tự động chuyển sang Chế độ Chi tiết vì bạn đang bật tùy chọn (${use4ZoneRain ? "mưa riêng 4 vùng / " : ""}cống / công trình tự vẽ).`
+                      : `Auto-switched to Detailed Flow Mode because active options (${use4ZoneRain ? "4-area rain / " : ""}culverts / custom barrier) require 2D flow simulation.`}
                   </p>
                 )}
               </div>

@@ -599,70 +599,6 @@ def test_production_suite():
         assert r_bad_json.status_code == 422, f"Expected 422, got {r_bad_json.status_code}: {r_bad_json.text}"
         print(f"16b. Cross-Endpoint Parity & HTTP 422 Guard OK (cs_max_dH={r_cs_bar.json()['max_delta_h_m']:.3f}m, pi_dH={pi_bar['delta_h_m']:.3f}m)")
 
-        # 17. GET /api/paper2/predictability
-        r_p2_pred = client.get("/api/paper2/predictability")
-        assert r_p2_pred.status_code == 200, r_p2_pred.text
-        p2_pred = r_p2_pred.json()
-        assert len(p2_pred.get("regimes", [])) == 3
-        assert "s3_nwp_latency" in p2_pred
-        print("17. Paper 2 Predictability Endpoint OK (3 regimes)")
-
-        # 18. POST /api/paper2/forecast-envelope
-        r_env = client.post(
-            "/api/paper2/forecast-envelope",
-            json={
-                "sbh_release_m3s": 1800.0,
-                "sh_release_m3s": 725.6,
-                "sbh_inflow_m3s": 2100.0,
-                "sh_inflow_m3s": 850.0,
-                "inflow_trend_m3s_per_h": 150.0,
-                "rainfall_24h": 160.0,
-                "downstream_rain_4zones_mm": [110.0, 140.0, 220.0, 130.0],
-                "tide_level": 1.45,
-                "infra_state": "S2",
-                "compare_baseline": "S2",
-                "culvert_alpha": 0.06,
-                "retrofit_design_id": "D08_L1med_L2_1500",
-                "scada_lag_h": 0,
-            },
-        )
-        assert r_env.status_code == 200, r_env.text
-        env_res = r_env.json()
-        assert len(env_res.get("horizons", [])) == 5
-        expected_q096 = round(0.96 * (1800.0 + 725.6), 2)
-        assert abs(env_res["short_lead_096_q_m3s"] - expected_q096) < 0.01
-        h0 = env_res["horizons"][0]
-        assert h0["lead_h"] == 1
-        assert h0["hold_q_m3s"] == h0["trend_q_m3s"] == h0["balance_q_m3s"] == env_res["short_lead_096_q_m3s"]
-        balance = env_res["balance_24h_prediction"]
-        assert balance["active_retrofit_design"] == "D08_L1med_L2_1500"
-        assert balance["seg_alphas_applied"] == [0.08393, 0.1637, 0.10786, 0.06718]
-        assert balance["rail_alpha_applied"] == 0.07515 and balance["ql1a_alpha_applied"] == 0.0725
-        assert balance["compare_baseline"] == "S2"
-        assert env_res["horizons"][-1]["balance_area_km2"] == balance["inundated_area_km2"]
-        assert "Cận trên" not in env_res["methodology_note_vi"]
-        # Verify recession trajectory (inflow < release -> Balance < Hold at +24 h)
-        r_env_rec = client.post(
-            "/api/paper2/forecast-envelope",
-            json={
-                "sbh_release_m3s": 1800.0,
-                "sh_release_m3s": 725.6,
-                "sbh_inflow_m3s": 600.0,
-                "sh_inflow_m3s": 200.0,
-                "inflow_trend_m3s_per_h": -150.0,
-                "rainfall_24h": 100.0,
-                "tide_level": 1.45,
-                "infra_state": "S2",
-                "culvert_alpha": 0.06,
-                "scada_lag_h": 0,
-            },
-        )
-        assert r_env_rec.status_code == 200, r_env_rec.text
-        rec_res = r_env_rec.json()
-        assert rec_res["horizons"][-1]["balance_q_m3s"] < rec_res["horizons"][-1]["hold_q_m3s"]
-        assert "Cận trên" not in rec_res["methodology_note_vi"]
-        print(f"18. Paper 2 Forecast Envelope OK (5 horizons, +1h exact q096={env_res['short_lead_096_q_m3s']}, recession_24h={rec_res['horizons'][-1]['balance_q_m3s']})")
-
         # 19. LSG-v3 4-domain outputs, Monitoring Stations, SCADA QC, VPMC router & XLSX report
         assert "southern_west_strip_p95_delta_H_m" in pp4
         assert "d8_connected_p95_delta_H_m" in pp4
@@ -759,19 +695,8 @@ def test_production_suite():
             f"dry_lsg={r_dry_lsg.json()['inundated_area_km2']}, Q16100 net={pf['inundated_area_km2']}/{pf['gross_active_floodplain_wet_km2']} km2"
         )
 
-        # 21. Paper 2 calibrated channel, layered defenses and portfolio economics
+        # 21. Calibrated channel and layered defense simulation
         assert h["c4_available"] is True
-        response = client.get("/api/paper2/defense-portfolios")
-        assert response.status_code == 200
-        defense = response.json()
-        assert defense["available"] is True and len(defense["portfolios"]) == 12
-        assert defense["knee_point"]["design_id"] == "D08_L1med_L2_1500"
-        designs = {row["design_id"]: row for row in defense["portfolios"]}
-        assert designs["D06_L1_med"]["CAPEX_MUSD_central"] == 2.0
-        candidates = defense["channel_calibration"]["candidates"]
-        rmse = {name: row["channel_box_wc80"]["variants"]["original"]["delta_error_rmse_m"]
-                for name, row in candidates.items()}
-        assert rmse["C4_d35_n025"] < rmse["C0_uncal"]
 
         def predict_defense(**controls):
             response = client.post("/api/predict-flood", json={
@@ -1138,7 +1063,6 @@ def test_warm_start_api_and_cache(tmp_path=None, monkeypatch=None):
 
 def test_task1_hardening_and_bundle():
     from app.core import config as core_config
-    from app.services import paper2_forecast
 
     with (
         patch("app.services.ops_db.OPS_DB_PATH", _TMP_DB),
@@ -1176,46 +1100,7 @@ def test_task1_hardening_and_bundle():
                 except RuntimeError:
                     pass
 
-        # 4. Bundled Paper 2 predictability JSON works even when external results dir is missing
-        bundle_path = core_config.SPATIAL_DIR / "paper2_predictability_bundle.json"
-        assert bundle_path.is_file(), f"Missing bundle: {bundle_path}"
-        with patch.object(paper2_forecast, "RESEARCH_RESULTS_DIR", Path("/nonexistent_results_dir_for_docker_test")):
-            r_pred = client.get("/api/paper2/predictability")
-            assert r_pred.status_code == 200, r_pred.text
-            data = r_pred.json()
-            assert len(data["regimes"]) == 3
-            assert data["s3_nwp_latency"]["w6_cycles"] == 82
-            assert data["s3_nwp_latency"]["w7_cycles"] == 26
-            assert data["zero_s2_ood_16000"]["lsg_raw_csi_015m"] > 0.2
-
-    print("14. Task 1 hardening & Paper 2 bundle tests OK")
-
-
-def test_task2_paper2_defense_equity():
-    with (
-        patch("app.services.ops_db.OPS_DB_PATH", _TMP_DB),
-        patch("app.services.sar_stac_ingest.SAR_CATALOG_PATH", _TMP_SAR_CAT),
-        TestClient(app) as client,
-    ):
-        r = client.get("/api/paper2/defense-portfolios")
-        assert r.status_code == 200, r.text
-        d = r.json()
-        assert d["available"] is True and len(d["portfolios"]) >= 10
-        base = d["baseline_storm_h_damage_musd"]
-        assert base["All_BuiltUp"] > 100 and base["Total_Crop"] > 5
-        by_id = {p["design_id"]: p for p in d["portfolios"]}
-        d01_eq = by_id["D01_P07_single"]["Zone_Equity_Storm_H_MUSD"]
-        d10_eq = by_id["D10_L1med_L2_3029_L3_4km"]["Zone_Equity_Storm_H_MUSD"]
-        assert d01_eq["Zone_M_BuiltUp"] < 0.0, f"Expected D01 risk transfer in Middle zone: {d01_eq}"
-        for k in ("Zone_W_BuiltUp", "Zone_M_BuiltUp", "Zone_E_BuiltUp", "hoa_thinh_total", "crop_total"):
-            assert d10_eq[k] > 0.0, f"Expected D10 positive avoided damage for {k}: {d10_eq}"
-        rta = d["stage1_ladder"]["risk_transfer_audit"]
-        assert rta["P07_single"]["zone_mean_pass"] is False
-        assert rta["L1_L2_L3"]["zone_mean_pass"] is True
-        l1_leads = d["firo_uncertainty"]["lead_time_summary"]["Storm_H"]["L1_only"]
-        for lk in ("lead_0h", "lead_18h", "lead_30h", "lead_42h"):
-            assert lk in l1_leads, f"Missing {lk} in FIRO lead_time_summary"
-    print("15. Task 2 Paper 2 spatial equity & FIRO lead-time tests OK")
+    print("14. Task 1 hardening tests OK")
 
 
 def test_assistant_chat_endpoint():
@@ -1422,7 +1307,6 @@ if __name__ == "__main__":
         test_warm_start_replay_and_resets()
         test_warm_start_api_and_cache()
         test_task1_hardening_and_bundle()
-        test_task2_paper2_defense_equity()
         test_assistant_chat_endpoint()
         test_task3_dynamic_hazard_and_arrival()
         test_holdout_2026_validation_endpoint()

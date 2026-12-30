@@ -117,29 +117,11 @@ export function answerLocalTutorialQuestion(
     };
   }
 
-  if (/(công bằng|đẩy ngập|xóm bên|risk transfer|equity|fairness)/.test(q)) {
-    return {
-      reply: isEn
-        ? "If you widen culverts at only one bottleneck (CT.01), water drains faster from the West but can push extra flooding into the Middle zone (red negative bar). Combining early release, wider culverts, and a farmland floodway helps all zones together."
-        : "Nếu chỉ mở cống ở 1 nút thắt (như CT.01), nước rút nhanh ở phía Tây nhưng lại dồn sang gây ngập thêm cho vùng Giữa (cột đỏ âm). Kết hợp cả 3 biện pháp (xả sớm + mở cống + tràn ruộng) giúp cả 3 vùng và ruộng lúa cùng giảm thiệt hại.",
-      suggestedFollowups,
-    };
-  }
-
   if (/(cống|culvert|tắc rác|2%|6%|độ rộng|mở rộng)/.test(q)) {
     return {
       reply: isEn
         ? "Culvert opening % acts like a sink drain: 2% is heavily clogged with debris, 6% is the current baseline, and 12%–20% tests widened culverts. Set infrastructure to S2 in Expert mode to compare options."
         : "Độ rộng thoát nước của cống (%) giống như miệng cống thoát bồn rửa: 2% là tắc rác nặng, 6% là mức nền hiện tại, còn 12%–20% là phương án mở rộng thêm cống. Chuyển hạ tầng sang S2 để thử các mức này.",
-      suggestedFollowups,
-    };
-  }
-
-  if (/(dự báo|24h|1–24|1-24|trễ tin|firo|xả đón lũ|early release)/.test(q)) {
-    return {
-      reply: isEn
-        ? "Hours 1–2 track water already released into the river (most reliable); 2–12h follow reservoir trend; 12–24h show a wider band because of weather-bulletin delay. Earlier warning (up to 42h) boosts early dam pre-release savings."
-        : "Khung 1–2h là nước đang truyền trên sông (rõ nhất), 2–12h theo xu thế hồ, còn 12–24h hiển thị dải rộng hơn do độ trễ bản tin mưa quốc tế. Càng biết lũ sớm (tới 42h) thì xả đón lũ càng hiệu quả.",
       suggestedFollowups,
     };
   }

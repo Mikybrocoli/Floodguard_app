@@ -34,43 +34,6 @@ const ALERT_LEVEL_VI: Record<PredictFloodResponse["alert_level"], string> = {
 
 export const UI_TEXT = {
   vi: {
-    defense: {
-      title: "Giải pháp giảm ngập 3 lớp",
-      base: "Lòng sông đã hiệu chỉnh",
-      c4: "Lòng sông đã hiệu chỉnh",
-      unavailable: "Chưa có dữ liệu lòng sông hiệu chỉnh",
-      l1: "Bước 1 · Xả nước hồ đón lũ sớm",
-      off: "Tắt",
-      l2: "Bước 2 · Mở rộng cống thoát nước",
-      rail: "Cống qua Đường sắt",
-      road: "Cống qua Quốc lộ 1A",
-      locked: "Cống QL.25/29 giữ nguyên 6% để bảo vệ xã Hòa Thịnh",
-      l3: "Bước 3 · Hạ thấp đoạn đường qua ruộng để xả tràn khẩn cấp (dài 4,2 km, cách nhà dân ≥450 m)",
-      high: "Mực nước hồ hạ xuống 101,77 m — thấp hơn mức thấp nhất ghi nhận 102,00 m",
-      peak: "Đỉnh xả sau điều tiết",
-      threeLayers: "3 biện pháp",
-      within: "An toàn hồ",
-      outside: "Vượt mức đáy",
-      forecast: "Độ tin cậy dự báo lũ 1–24 giờ",
-      loading: "Đang tải phương án…",
-      empty: "Chưa có dữ liệu phương án giảm ngập.",
-      error: "Không tải được dữ liệu phương án.",
-      stage: "Kiểm chuẩn độ chính xác lòng sông",
-      lag: "Độ trễ đỉnh lũ so với 03:00 (giờ)",
-      bias: "Tỷ lệ vùng ngập vệ tinh (21/11)",
-      csi: "Độ khớp ảnh vệ tinh (21/11)",
-      table: "So sánh 12 phương án chống ngập (Chi phí & Hiệu quả)",
-      code: "Phương án",
-      layers: "Biện pháp",
-      envelope: "An toàn hồ",
-      action: "Thao tác",
-      apply: "Áp dụng",
-      active: "Đang chạy",
-      delay: "Hiệu quả đầu tư khi dự báo mưa bị chậm",
-      tradeoff: "Chỉ xả đón lũ (Vừa) ít tốn vốn nhất. Kết hợp thêm mở cống giúp giảm ngập sâu hơn nhưng cần chi phí xây dựng cao hơn.",
-      hydraulic: "Kiểm tra theo thời gian báo trước",
-      noSeries: "Chưa có dữ liệu cho mức sai số mưa này.",
-    },
     alertLevel: ALERT_LEVEL_VI,
     status: {
       computingLsg: "Đang chạy mô phỏng dòng chảy chi tiết...",
@@ -374,8 +337,6 @@ export const UI_TEXT = {
     },
     analytics: {
       tabTransect: "Mặt cắt",
-      tabForecast: "Dự báo 1–24h",
-      tabDefenseCba: "Giải pháp chống ngập & Chi phí",
       tabShapDid: "Nguyên nhân ngập",
       tabRoadsPareto: "An toàn giao thông",
       tabValidation: "Kiểm chứng mô hình",
@@ -441,43 +402,6 @@ export const UI_TEXT = {
     },
   },
   en: {
-    defense: {
-      title: "3-Layer Flood Defense",
-      base: "Calibrated Riverbed",
-      c4: "Calibrated Riverbed",
-      unavailable: "Calibrated riverbed unavailable",
-      l1: "Step 1 · Early Dam Release",
-      off: "Off",
-      l2: "Step 2 · Widen Road Culverts",
-      rail: "Railway Culverts",
-      road: "Highway 1A Culverts",
-      locked: "QL.25/29 kept at 6% to protect Hoa Thinh",
-      l3: "Step 3 · Emergency Farmland Overflow (4.2 km, ≥450 m from homes)",
-      high: "Reservoir dips to 101.77 m — below observed minimum 102.00 m",
-      peak: "Adjusted peak release",
-      threeLayers: "3 Measures",
-      within: "Safe level",
-      outside: "Below min",
-      forecast: "1–24h Flood Forecast Reliability",
-      loading: "Loading options…",
-      empty: "Flood defense options are unavailable.",
-      error: "Could not load flood defense options.",
-      stage: "Riverbed Accuracy Check",
-      lag: "Peak time lag vs. 03:00 (h)",
-      bias: "Satellite area ratio (21 Nov)",
-      csi: "Satellite match (21 Nov)",
-      table: "Compare 12 Flood Defense Plans (Cost & Value)",
-      code: "Plan",
-      layers: "Measures",
-      envelope: "Dam safety",
-      action: "Action",
-      apply: "Apply",
-      active: "Active",
-      delay: "Return on Investment When Rain Forecast Is Late",
-      tradeoff: "Early release alone costs least. Adding wider culverts cuts flood exposure further at higher construction cost.",
-      hydraulic: "Check by warning lead time",
-      noSeries: "No data for this rain error level.",
-    },
     alertLevel: ALERT_LEVEL_EN,
     status: {
       computingLsg: "Running Detailed Flow Mode...",
@@ -781,8 +705,6 @@ export const UI_TEXT = {
     },
     analytics: {
       tabTransect: "Cross-Section",
-      tabForecast: "1–24h Forecast",
-      tabDefenseCba: "Flood Defenses & Value",
       tabShapDid: "Flood Drivers",
       tabRoadsPareto: "Road Safety",
       tabValidation: "Model Accuracy",
@@ -857,75 +779,4 @@ export function friendlyInfraLabel(state: string, lang: UiLang, compact = false)
     return lang === "vi" ? (compact ? "Trước CT.01" : "Trước cao tốc (2021)") : (compact ? "Pre-CT.01" : "Pre-Highway (2021)");
   }
   return lang === "vi" ? (compact ? "Có CT.01" : "Hiện nay · Có CT.01 (2025)") : (compact ? "With CT.01" : "Current · Highway (2025)");
-}
-
-export function friendlyL1Label(tier: string | null | undefined, lang: UiLang): string {
-  if (!tier) return lang === "vi" ? "Tắt" : "Off";
-  if (tier === "L1_low") return lang === "vi" ? "Nhẹ" : "Light";
-  if (tier === "L1_med") return lang === "vi" ? "Vừa" : "Medium";
-  if (tier === "L1_high") return lang === "vi" ? "Mạnh*" : "Heavy*";
-  return tier;
-}
-
-const PORTFOLIO_LABELS: Record<string, { vi: string; en: string; viShort: string; enShort: string }> = {
-  D00_B0: { vi: "Hiện trạng", en: "Baseline", viShort: "Hiện trạng", enShort: "Baseline" },
-  D01_P07_single: { vi: "Chỉ mở cống CT.01", en: "CT.01 Culverts Only", viShort: "Chỉ cống CT.01", enShort: "CT.01 Only" },
-  D02_L2_3029_50_20_30: { vi: "Mở cống đa tuyến (ưu tiên CT.01)", en: "Wide Culverts (CT.01 focus)", viShort: "Cống (CT.01)", enShort: "Culverts (CT.01)" },
-  D03_L2_3029_35_25_40: { vi: "Mở cống đa tuyến (ưu tiên QL.1A)", en: "Wide Culverts (QL.1A focus)", viShort: "Cống (QL.1A)", enShort: "Culverts (QL.1A)" },
-  D04_L3_4km_080: { vi: "Chỉ làm tràn ruộng khẩn cấp", en: "Farmland Overflow Only", viShort: "Chỉ tràn ruộng", enShort: "Overflow Only" },
-  D05_L1_low: { vi: "Xả đón lũ sớm (Nhẹ)", en: "Early Release (Light)", viShort: "Xả sớm nhẹ", enShort: "Release (Light)" },
-  D06_L1_med: { vi: "Xả đón lũ sớm (Vừa)", en: "Early Release (Medium)", viShort: "Xả sớm vừa", enShort: "Release (Med)" },
-  D07_L1_high: { vi: "Xả đón lũ sớm (Mạnh*)", en: "Early Release (Heavy*)", viShort: "Xả sớm mạnh*", enShort: "Release (Heavy*)" },
-  D08_L1med_L2_1500: { vi: "Xả sớm + Mở cống vừa", en: "Release + Medium Culverts", viShort: "Cân bằng nhất", enShort: "Best Balance" },
-  D09_L1med_L2_3029: { vi: "Xả sớm + Mở cống rộng", en: "Release + Wide Culverts", viShort: "Xả + Cống rộng", enShort: "Release + Wide" },
-  D10_L1med_L2_3029_L3_4km: { vi: "Gói kết hợp 3 biện pháp", en: "Full 3-Layer Plan", viShort: "Cả 3 biện pháp", enShort: "3-Layer Plan" },
-  D11_L1high_L2_4500_L3_4km: { vi: "Gói tối đa 3 biện pháp*", en: "Max 3-Layer Plan*", viShort: "Tối đa 3 lớp*", enShort: "Max 3-Layer*" },
-};
-
-export function friendlyPortfolioLabel(designId: string, lang: UiLang, short = false): string {
-  const row = PORTFOLIO_LABELS[designId];
-  if (!row) return designId;
-  if (lang === "vi") return short ? row.viShort : row.vi;
-  return short ? row.enShort : row.en;
-}
-
-export function friendlyLayerSummary(
-  row: { l1_tier?: string | null; l2_config?: string | null; l3_floodway?: boolean },
-  lang: UiLang
-): string {
-  const parts: string[] = [];
-  if (row.l1_tier) {
-    parts.push(lang === "vi" ? `Xả sớm (${friendlyL1Label(row.l1_tier, lang)})` : `Release (${friendlyL1Label(row.l1_tier, lang)})`);
-  }
-  if (row.l2_config && row.l2_config !== "none") {
-    parts.push(lang === "vi" ? "Cống" : "Culverts");
-  }
-  if (row.l3_floodway) {
-    parts.push(lang === "vi" ? "Tràn ruộng" : "Overflow");
-  }
-  if (parts.length === 0) return lang === "vi" ? "Chưa áp dụng" : "None";
-  return parts.join(" + ");
-}
-
-export function friendlyRiskTransferKey(key: string, lang: UiLang): string {
-  const map: Record<string, [string, string]> = {
-    B0: ["Hiện trạng", "Baseline"],
-    P07_single: ["Chỉ mở cống CT.01", "CT.01 Culverts Only"],
-    L1: ["Xả đón lũ sớm", "Early Release"],
-    L2: ["Mở cống đa tuyến", "Wider Culverts"],
-    L3: ["Tràn ruộng khẩn cấp", "Farmland Overflow"],
-    L1_L2: ["Xả sớm + Mở cống", "Release + Culverts"],
-    L1_L2_L3: ["Cả 3 biện pháp", "All 3 Measures"],
-  };
-  return map[key]?.[lang === "vi" ? 0 : 1] ?? key;
-}
-
-export function friendlyFiroStrategyLabel(id: string, lang: UiLang): string {
-  const map: Record<string, [string, string]> = {
-    L1_only: ["Chỉ xả đón lũ", "Early Release Only"],
-    L1_L2_15k: ["Xả sớm + Cống vừa", "Release + Med Culverts"],
-    L1_L2_3k: ["Xả sớm + Cống rộng", "Release + Wide Culverts"],
-    L1_L2_3k_L3: ["Cả 3 biện pháp", "All 3 Measures"],
-  };
-  return map[id]?.[lang === "vi" ? 0 : 1] ?? id;
 }

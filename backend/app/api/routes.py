@@ -39,8 +39,6 @@ from app.schemas.flood import (
     ExpertAuthRequest,
     FieldSurveyUpdate,
     FieldSurveyVerification,
-    ForecastEnvelopeRequest,
-    ForecastEnvelopeResponse,
     IncidentAiFilterRequest,
     IncidentCreate,
     IncidentStatusPatch,
@@ -51,7 +49,7 @@ from app.schemas.flood import (
     PublicUncertaintySummary,
     StacIngestRequest,
 )
-from app.services import warm_start, evn_scada, excel_export, live_weather, ops_db, paper2_forecast, photo_storage, sar_stac_ingest
+from app.services import warm_start, evn_scada, excel_export, live_weather, ops_db, photo_storage, sar_stac_ingest
 
 router = APIRouter(prefix="/api", tags=["flood"])
 
@@ -137,7 +135,6 @@ def get_metadata():
         "presets": PRESET_SCENARIOS,
         "warm_start_available": eng.c4_lsg_available,
         "c4_available": eng.c4_available,
-        "paper2_defense_cba": m.get("paper2_defense_cba", {}),
         "sar_overlays": sar_stac_ingest.load_sar_catalog(),
         "hotspot_30m_meta": hotspot_meta,
         "permanent_water_meta": {
@@ -1189,33 +1186,12 @@ async def ingest_sar_stac(
         return {"ingested": entry, **status}
 
 
-@router.get("/paper2/defense-portfolios")
-def get_paper2_defense_portfolios():
-    return paper2_forecast.load_paper2_defense_cba_summary(get_engine())
-
-
-@router.get("/paper2/predictability")
-def get_paper2_predictability():
-    return paper2_forecast.load_paper2_predictability_summary()
-
-
 @router.get("/validation/holdout-2026")
 def get_holdout_2026_validation():
     path = core_config.SPATIAL_DIR / "holdout_2026_validation.json"
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Holdout 2026 validation bundle not available")
     return json.loads(path.read_text(encoding="utf-8-sig"))
-
-
-@router.post("/paper2/forecast-envelope", response_model=ForecastEnvelopeResponse, dependencies=[Depends(_prediction_slot)])
-def post_paper2_forecast_envelope(req: ForecastEnvelopeRequest):
-    version = sync_manager.data_version
-    eng = get_engine()
-    resp = paper2_forecast.compute_forecast_envelope(req, eng)
-    if version != sync_manager.data_version:
-        raise HTTPException(409, "Research data changed; retry forecast envelope")
-    resp.balance_24h_prediction.data_version = version
-    return resp
 
 
 def _build_assistant_fallback_reply(

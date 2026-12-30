@@ -14,7 +14,6 @@ import { useTutorialController } from "./tutorial/useTutorialController";
 import { UI_TEXT, readInitialLang, type UiLang } from "./i18n";
 import {
   DEFAULT_CHANNEL_PROFILE,
-  IS_PAPER1_ONLY,
   getBulletins,
   getCrossSection,
   getFieldSurveys,
@@ -28,7 +27,6 @@ import {
   getWarmStartStatus,
   inspectPoint,
   predictFlood,
-  readPaper2ShareParams,
   triggerManualSync,
   willUsePhysicsEngine,
   type RetryInfo,
@@ -44,14 +42,12 @@ import type {
   FloodIncident,
   InfraState,
   KeyLocation,
-  L1Tier,
   LiveConditionsResponse,
   MetadataResponse,
   MonitoringStationsResponse,
   OperationalBulletin,
   OpsSummary,
   OverlayMode,
-  Paper2DefensePortfolioItem,
   PointInspectResponse,
   PredictFloodResponse,
   PresetScenario,
@@ -131,20 +127,6 @@ function readInitialTheme(): UiTheme {
   return theme;
 }
 
-const PAPER2_QUICK_HYDRATE: Record<string, { l1: L1Tier | null; sa: number[] | null; ra: number; qa: number; l3: boolean }> = {
-  D01_P07_single: { l1: null, sa: [0.13, 0.242, 0.18, 0.244], ra: 0.06, qa: 0.06, l3: false },
-  D02_L2_3029_50_20_30: { l1: null, sa: [0.10833, 0.26944, 0.15666, 0.0745], ra: 0.0906, qa: 0.08525, l3: false },
-  D03_L2_3029_35_25_40: { l1: null, sa: [0.09383, 0.2066, 0.12766, 0.07015], ra: 0.09825, qa: 0.09366, l3: false },
-  D04_L3_4km_080: { l1: null, sa: null, ra: 0.06, qa: 0.06, l3: true },
-  D05_L1_low: { l1: "L1_low", sa: null, ra: 0.06, qa: 0.06, l3: false },
-  D06_L1_med: { l1: "L1_med", sa: null, ra: 0.06, qa: 0.06, l3: false },
-  D07_L1_high: { l1: "L1_high", sa: null, ra: 0.06, qa: 0.06, l3: false },
-  D08_L1med_L2_1500: { l1: "L1_med", sa: [0.08393, 0.1637, 0.10786, 0.06718], ra: 0.07515, qa: 0.0725, l3: false },
-  D09_L1med_L2_3029: { l1: "L1_med", sa: [0.10833, 0.26944, 0.15666, 0.0745], ra: 0.0906, qa: 0.08525, l3: false },
-  D10_L1med_L2_3029_L3_4km: { l1: "L1_med", sa: [0.10833, 0.26944, 0.15666, 0.0745], ra: 0.0906, qa: 0.08525, l3: true },
-  D11_L1high_L2_4500_L3_4km: { l1: "L1_high", sa: [0.13179, 0.3711, 0.20359, 0.08154], ra: 0.10545, qa: 0.0975, l3: true },
-};
-
 function parseInitialParams() {
   const sp = new URLSearchParams(window.location.search);
   const num = (k: string, def: number, min: number, max: number) => {
@@ -156,13 +138,17 @@ function parseInitialParams() {
   const s = sp.get("s");
   const b = sp.get("b");
   const m = sp.get("m");
-  const p2 = readPaper2ShareParams(sp);
-  const rawP = sp.get("p") || null;
-  const p = IS_PAPER1_ONLY && rawP && /^D\d\d_/.test(rawP) ? null : rawP;
-  const hyd = !IS_PAPER1_ONLY && p ? PAPER2_QUICK_HYDRATE[p] : undefined;
-  const urlKeys = IS_PAPER1_ONLY
-    ? ["q", "r", "t", "s", "b", "m", "a", "p", "lat"]
-    : ["q", "r", "t", "s", "b", "m", "a", "p", "lat", "ch", "l1", "ra", "qa", "l3", "sa"];
+  const p = sp.get("p") || null;
+  const ch = sp.get("ch");
+  let sa: number[] | null = null;
+  const rawSa = sp.get("sa")?.trim();
+  if (rawSa) {
+    const parts = rawSa.split(",").map((x) => Number(x.trim()));
+    if (parts.length === 4 && parts.every((v) => Number.isFinite(v) && v >= 0.01 && v <= 0.50)) {
+      sa = parts.map((v) => Number(v.toFixed(5)));
+    }
+  }
+  const urlKeys = ["q", "r", "t", "s", "b", "m", "a", "p", "lat", "ch", "sa"];
   return {
     hasUrlParams: sp.has("warm") || urlKeys.some((key) => sp.has(key)),
     warm: sp.get("warm") === "1",
@@ -175,12 +161,8 @@ function parseInitialParams() {
     a: num("a", 0.06, 0.02, 0.40),
     p,
     lat: num("lat", 13.0004, 12.895, 13.165),
-    ch: p2.channel_profile,
-    l1: IS_PAPER1_ONLY ? p2.l1_tier : (sp.has("l1") ? p2.l1_tier : (hyd?.l1 ?? p2.l1_tier)),
-    ra: IS_PAPER1_ONLY ? p2.rail_alpha : (sp.has("ra") ? p2.rail_alpha : (hyd?.ra ?? p2.rail_alpha)),
-    qa: IS_PAPER1_ONLY ? p2.ql1a_alpha : (sp.has("qa") ? p2.ql1a_alpha : (hyd?.qa ?? p2.ql1a_alpha)),
-    l3: IS_PAPER1_ONLY ? p2.l3_floodway : (sp.has("l3") ? p2.l3_floodway : (hyd?.l3 ?? p2.l3_floodway)),
-    sa: IS_PAPER1_ONLY ? p2.seg_alphas : (sp.has("sa") ? p2.seg_alphas : (hyd?.sa ?? p2.seg_alphas)),
+    ch: (ch === "paper1_base" ? "paper1_base" : DEFAULT_CHANNEL_PROFILE) as ChannelProfile,
+    sa,
   };
 }
 
@@ -252,10 +234,6 @@ function DssWorkspace({
   const [segAlphas, setSegAlphas] = useState<number[] | null>(init.sa);
   const [retrofitDesignId, setRetrofitDesignId] = useState<string | null>(init.p);
   const [channelProfile, setChannelProfile] = useState<ChannelProfile>(init.ch);
-  const [l1Tier, setL1Tier] = useState<L1Tier | null>(init.l1);
-  const [railAlpha, setRailAlpha] = useState<number>(init.ra);
-  const [ql1aAlpha, setQl1aAlpha] = useState<number>(init.qa);
-  const [l3Floodway, setL3Floodway] = useState<boolean>(init.l3);
   const [crossSectionLat, setCrossSectionLat] = useState<number>(init.lat);
   const [use4ZoneRain, setUse4ZoneRain] = useState<boolean>(false);
   const [customBarriers, setCustomBarriers] = useState<CustomBarrierSpec[]>([]);
@@ -371,14 +349,6 @@ function DssWorkspace({
         setActivePanel("analytics");
         bumpTab("transect");
         break;
-      case "dss_analytics_forecast":
-        setActivePanel("analytics");
-        bumpTab("forecast_p2");
-        break;
-      case "dss_analytics_defense":
-        setActivePanel("analytics");
-        bumpTab("defense_p2");
-        break;
       case "dss_analytics_roads":
         setActivePanel("analytics");
         bumpTab("roads");
@@ -415,7 +385,7 @@ function DssWorkspace({
   const liveInputs = autoLiveMode ? liveScenarioInputs(liveConditions, opsSummary, initStateMode === "warm_live") : null;
   const liveReady = !!liveInputs && appliedLiveKey === liveInputs.key &&
     [liveInputs.q, liveInputs.rain, liveInputs.tide].every(Number.isFinite);
-  const forecastScenario = useMemo(() => ({
+  const activeScenario = useMemo(() => ({
     init_state_mode: initStateMode,
     rainfall_24h: rainfall24h,
     tide_level: tideLevel,
@@ -426,18 +396,14 @@ function DssWorkspace({
     seg_alphas: segAlphas,
     retrofit_design_id: retrofitDesignId,
     channel_profile: channelProfile,
-    l1_tier: l1Tier,
-    rail_alpha: railAlpha,
-    ql1a_alpha: ql1aAlpha,
-    l3_floodway: l3Floodway,
     downstream_rain_4zones_mm: downstreamRain4ZonesMm,
     custom_barriers: customBarriers,
   }), [
     rainfall24h, tideLevel, compareBaseline, engineMode, initStateMode, infraState, culvertAlpha, segAlphas,
-    retrofitDesignId, channelProfile, l1Tier, railAlpha, ql1aAlpha, l3Floodway,
+    retrofitDesignId, channelProfile,
     downstreamRain4ZonesMm, customBarriers,
   ]);
-  const effectiveMode: EngineMode = willUsePhysicsEngine(forecastScenario) && (metadata?.lsg_available || (initStateMode === "warm_live" && metadata?.warm_start_available))
+  const effectiveMode: EngineMode = willUsePhysicsEngine(activeScenario) && (metadata?.lsg_available || (initStateMode === "warm_live" && metadata?.warm_start_available))
     ? "lsg_hybrid" : "fast_lgbm";
   const scenarioKey = JSON.stringify([
     autoLiveMode ? liveInputs?.key ?? "waiting" : "manual",
@@ -453,10 +419,6 @@ function DssWorkspace({
     segAlphas,
     retrofitDesignId,
     channelProfile,
-    l1Tier,
-    railAlpha,
-    ql1aAlpha,
-    l3Floodway,
     downstreamRain4ZonesMm,
     customBarriers,
     syncStatus?.data_version ?? 1,
@@ -571,10 +533,6 @@ function DssWorkspace({
         seg_alphas: segAlphas,
         retrofit_design_id: retrofitDesignId,
         channel_profile: channelProfile,
-        l1_tier: l1Tier,
-        rail_alpha: railAlpha,
-        ql1a_alpha: ql1aAlpha,
-        l3_floodway: l3Floodway,
         downstream_rain_4zones_mm: downstreamRain4ZonesMm,
         custom_barriers: customBarriers,
       },
@@ -659,10 +617,6 @@ function DssWorkspace({
     segAlphas,
     retrofitDesignId,
     channelProfile,
-    l1Tier,
-    railAlpha,
-    ql1aAlpha,
-    l3Floodway,
     downstreamRain4ZonesMm,
     customBarriers,
     scenarioKey,
@@ -733,10 +687,6 @@ function DssWorkspace({
     setSegAlphas(null);
     setRetrofitDesignId(liveInputs.useFieldCulverts ? "FIELD_VERIFIED" : null);
     setChannelProfile(DEFAULT_CHANNEL_PROFILE);
-    setL1Tier(null);
-    setRailAlpha(0.06);
-    setQl1aAlpha(0.06);
-    setL3Floodway(false);
     setUse4ZoneRain(false);
     setCustomBarriers((prev) => prev.length ? [] : prev);
     barrierSwitchedBaselineRef.current = null;
@@ -777,16 +727,10 @@ function DssWorkspace({
     });
     if (initStateMode === "warm_live") q.set("warm", "1");
     if (retrofitDesignId) q.set("p", retrofitDesignId);
-    if (!IS_PAPER1_ONLY) {
-      if (channelProfile !== "c4_d35_n025") q.set("ch", channelProfile);
-      if (l1Tier) q.set("l1", l1Tier);
-      if (Math.abs(railAlpha - 0.06) > 1e-4) q.set("ra", String(railAlpha));
-      if (Math.abs(ql1aAlpha - 0.06) > 1e-4) q.set("qa", String(ql1aAlpha));
-      if (l3Floodway) q.set("l3", "1");
-      if (segAlphas && segAlphas.length === 4) q.set("sa", segAlphas.join(","));
-    }
+    if (channelProfile !== DEFAULT_CHANNEL_PROFILE) q.set("ch", channelProfile);
+    if (segAlphas && segAlphas.length === 4) q.set("sa", segAlphas.join(","));
     window.history.replaceState(null, "", `/dss?${q.toString()}`);
-  }, [autoLiveMode, dischargeRate, rainfall24h, tideLevel, infraState, compareBaseline, engineMode, initStateMode, culvertAlpha, segAlphas, retrofitDesignId, channelProfile, l1Tier, railAlpha, ql1aAlpha, l3Floodway, crossSectionLat]);
+  }, [autoLiveMode, dischargeRate, rainfall24h, tideLevel, infraState, compareBaseline, engineMode, initStateMode, culvertAlpha, segAlphas, retrofitDesignId, channelProfile, crossSectionLat]);
 
   const handleManualSync = () => {
     if (!operatorKey) {
@@ -863,10 +807,6 @@ function DssWorkspace({
           seg_alphas: segAlphas,
           retrofit_design_id: retrofitDesignId,
           channel_profile: channelProfile,
-          l1_tier: l1Tier,
-          rail_alpha: railAlpha,
-          ql1a_alpha: ql1aAlpha,
-          l3_floodway: l3Floodway,
           downstream_rain_4zones_mm: downstreamRain4ZonesMm,
           custom_barriers: customBarriers,
         },
@@ -911,10 +851,6 @@ function DssWorkspace({
     segAlphas,
     retrofitDesignId,
     channelProfile,
-    l1Tier,
-    railAlpha,
-    ql1aAlpha,
-    l3Floodway,
     downstreamRain4ZonesMm,
     customBarriers,
   ]);
@@ -944,10 +880,6 @@ function DssWorkspace({
     setSegAlphas(null);
     setRetrofitDesignId(null);
     setChannelProfile(DEFAULT_CHANNEL_PROFILE);
-    setL1Tier(null);
-    setRailAlpha(0.06);
-    setQl1aAlpha(0.06);
-    setL3Floodway(false);
     setCustomBarriers([]);
     setDrawingBarrierMode(false);
     setBarrierDraftStart(null);
@@ -967,10 +899,6 @@ function DssWorkspace({
     segAlphas?: number[] | null;
     retrofitDesignId?: string | null;
     channelProfile?: ChannelProfile;
-    l1Tier?: L1Tier | null;
-    railAlpha?: number;
-    ql1aAlpha?: number;
-    l3Floodway?: boolean;
   }) => {
     setAutoLiveMode(false);
     setActivePresetId(null);
@@ -988,16 +916,12 @@ function DssWorkspace({
           if (next.culvertAlpha === undefined) setCulvertAlpha(0.06);
           if (next.segAlphas === undefined) setSegAlphas(null);
           if (next.retrofitDesignId === undefined) setRetrofitDesignId(null);
-          if (next.railAlpha === undefined) setRailAlpha(0.06);
-          if (next.ql1aAlpha === undefined) setQl1aAlpha(0.06);
-          if (next.l3Floodway === undefined) setL3Floodway(false);
           if (next.compareBaseline === undefined) setCompareBaseline("S0");
           barrierSwitchedBaselineRef.current = null;
         } else if (next.infraState === "S1") {
           if (next.culvertAlpha === undefined) setCulvertAlpha(0.06);
           if (next.segAlphas === undefined) setSegAlphas(null);
           if (next.retrofitDesignId === undefined) setRetrofitDesignId(null);
-          if (next.l3Floodway === undefined) setL3Floodway(false);
           if (next.compareBaseline === undefined) setCompareBaseline("S0");
           barrierSwitchedBaselineRef.current = null;
         } else if (next.infraState === "S2" && next.compareBaseline === undefined && customBarriers.length === 0 && !next.retrofitDesignId) {
@@ -1016,10 +940,6 @@ function DssWorkspace({
     if (next.segAlphas !== undefined) setSegAlphas(next.segAlphas);
     if (next.retrofitDesignId !== undefined) setRetrofitDesignId(next.retrofitDesignId);
     if (next.channelProfile !== undefined) setChannelProfile(next.channelProfile);
-    if (next.l1Tier !== undefined) setL1Tier(next.l1Tier);
-    if (next.railAlpha !== undefined) setRailAlpha(next.railAlpha);
-    if (next.ql1aAlpha !== undefined) setQl1aAlpha(next.ql1aAlpha);
-    if (next.l3Floodway !== undefined) setL3Floodway(next.l3Floodway);
   };
 
   const handleApplyLiveConditions = (stationId: string) => {
@@ -1047,10 +967,6 @@ function DssWorkspace({
     setSegAlphas(null);
     setRetrofitDesignId(null);
     setChannelProfile(DEFAULT_CHANNEL_PROFILE);
-    setL1Tier(null);
-    setRailAlpha(0.06);
-    setQl1aAlpha(0.06);
-    setL3Floodway(false);
     setCustomBarriers([]);
     setDrawingBarrierMode(false);
     setBarrierDraftStart(null);
@@ -1088,10 +1004,6 @@ function DssWorkspace({
         seg_alphas: segAlphas,
         retrofit_design_id: retrofitDesignId,
         channel_profile: channelProfile,
-        l1_tier: l1Tier,
-        rail_alpha: railAlpha,
-        ql1a_alpha: ql1aAlpha,
-        l3_floodway: l3Floodway,
         downstream_rain_4zones_mm: downstreamRain4ZonesMm,
         custom_barriers: customBarriers,
       },
@@ -1123,14 +1035,8 @@ function DssWorkspace({
     });
     if (initStateMode === "warm_live") q.set("warm", "1");
     if (retrofitDesignId) q.set("p", retrofitDesignId);
-    if (!IS_PAPER1_ONLY) {
-      if (channelProfile !== "c4_d35_n025") q.set("ch", channelProfile);
-      if (l1Tier) q.set("l1", l1Tier);
-      if (Math.abs(railAlpha - 0.06) > 1e-4) q.set("ra", String(railAlpha));
-      if (Math.abs(ql1aAlpha - 0.06) > 1e-4) q.set("qa", String(ql1aAlpha));
-      if (l3Floodway) q.set("l3", "1");
-      if (segAlphas && segAlphas.length === 4) q.set("sa", segAlphas.join(","));
-    }
+    if (channelProfile !== DEFAULT_CHANNEL_PROFILE) q.set("ch", channelProfile);
+    if (segAlphas && segAlphas.length === 4) q.set("sa", segAlphas.join(","));
     return `${window.location.origin}/dss?${q.toString()}`;
   };
 
@@ -1182,53 +1088,6 @@ function DssWorkspace({
     setOpsInitialTab("incidents");
     setOpsOpen(true);
   }, [captureOpener]);
-
-  const handleApplyPaper2Portfolio = (item: Paper2DefensePortfolioItem) => {
-    setAutoLiveMode(false);
-    setActivePresetId(null);
-    setCustomBarriers([]);
-    setDrawingBarrierMode(false);
-    setBarrierDraftStart(null);
-    barrierSwitchedBaselineRef.current = null;
-    setChannelProfile("c4_d35_n025");
-    setInfraState("S2");
-    setCulvertAlpha(0.06);
-    if (item.design_id === "D00_B0") {
-      setCompareBaseline("S1");
-      setEngineMode("fast_lgbm");
-      setRetrofitDesignId(null);
-      setSegAlphas(null);
-      setL1Tier(null);
-      setRailAlpha(0.06);
-      setQl1aAlpha(0.06);
-      setL3Floodway(false);
-      setOverlayMode("depth");
-    } else {
-      setCompareBaseline("S2");
-      setEngineMode("lsg_hybrid");
-      setRetrofitDesignId(item.design_id);
-      setSegAlphas(
-        Array.isArray(item.ct01_alphas) && item.ct01_alphas.length === 4
-          ? item.ct01_alphas.map((v) => Number(v.toFixed(5)))
-          : null
-      );
-      setL1Tier(item.l1_tier ?? null);
-      setRailAlpha(item.rail_alpha ?? 0.06);
-      setQl1aAlpha(item.ql1a_alpha ?? 0.06);
-      setL3Floodway(Boolean(item.l3_floodway));
-      setOverlayMode("delta_h");
-      if (dischargeRate < 5000) {
-        setDischargeRate(18133.43);
-        setRainfall24h(260);
-        setTideLevel(1.9);
-        setRainfallReferenceName({
-          vi: "Storm_H · Đại hồng thủy 11/2025",
-          en: "Storm_H · Nov 2025 superflood",
-        });
-      }
-    }
-    setAutoRunNonce((n) => n + 1);
-  };
 
   const applyAddedBarrierEffects = useCallback(() => {
     setAutoLiveMode(false);
@@ -1338,18 +1197,6 @@ function DssWorkspace({
     setAutoRunNonce((n) => n + 1);
   };
 
-  const isD00BaselineActive =
-    infraState === "S2" &&
-    channelProfile === DEFAULT_CHANNEL_PROFILE &&
-    retrofitDesignId === null &&
-    segAlphas === null &&
-    l1Tier === null &&
-    Math.abs(culvertAlpha - 0.06) <= 1e-4 &&
-    Math.abs(railAlpha - 0.06) <= 1e-4 &&
-    Math.abs(ql1aAlpha - 0.06) <= 1e-4 &&
-    !l3Floodway &&
-    customBarriers.length === 0;
-
   const latestOpenIncident = incidents.find((inc) => inc.status === "OPEN") ?? null;
   const hasCustomInfra =
     infraState !== "S2" ||
@@ -1357,10 +1204,6 @@ function DssWorkspace({
     retrofitDesignId !== null ||
     segAlphas !== null ||
     channelProfile !== DEFAULT_CHANNEL_PROFILE ||
-    l1Tier !== null ||
-    Math.abs(railAlpha - 0.06) > 0.005 ||
-    Math.abs(ql1aAlpha - 0.06) > 0.005 ||
-    l3Floodway ||
     customBarriers.length > 0 ||
     Math.abs(culvertAlpha - 0.06) > 0.005;
   const hasCustomOverlay = overlayMode !== "depth";
@@ -1583,18 +1426,8 @@ function DssWorkspace({
         engineMode={engineMode}
         culvertAlpha={culvertAlpha}
         segAlphas={segAlphas}
-        isD00BaselineActive={isD00BaselineActive}
         retrofitDesignId={retrofitDesignId}
         channelProfile={channelProfile}
-        l1Tier={l1Tier}
-        railAlpha={railAlpha}
-        ql1aAlpha={ql1aAlpha}
-        l3Floodway={l3Floodway}
-        l3StatusNote={prediction?.l3_status_note_vi ?? null}
-        c4Available={Boolean(metadata?.c4_available)}
-        effectivePeakDischarge={prediction?.effective_peak_discharge_m3s ?? null}
-        operationalEnvelopeOk={prediction?.operational_envelope_ok}
-        operationalEnvelopeWarning={prediction?.operational_envelope_warning_vi ?? null}
         lsgAvailable={Boolean(metadata?.lsg_available)}
         crossSectionLat={crossSectionLat}
         inferenceTimeMs={prediction?.inference_time_ms}
@@ -1639,7 +1472,6 @@ function DssWorkspace({
         onRemoveBarrier={handleRemoveBarrier}
         onClearBarriers={handleClearBarriers}
         onChangeParams={handleChangeParams}
-        onApplyPaper2Portfolio={handleApplyPaper2Portfolio}
         onChangeOverlay={setOverlayMode}
         onChangeOpacity={setOverlayOpacity}
         onToggleCheckpoints={() => setShowCheckpoints((v) => !v)}
@@ -1656,20 +1488,7 @@ function DssWorkspace({
         uiLang={uiLang}
         open={activePanel === "analytics"}
         prediction={prediction}
-        liveConditions={liveConditions}
-        dischargeRate={dischargeRate}
-        forecastScenario={forecastScenario}
-        isD00BaselineActive={isD00BaselineActive}
-        activeRetrofitDesign={retrofitDesignId}
         requestedTab={tutorialAnalyticsTab}
-        tutorialTargetId={tutorial.phase === "active" && !tutorial.hubOpen ? (tutorial.currentStep?.targetId ?? null) : null}
-        onApplyPaper2Portfolio={handleApplyPaper2Portfolio}
-        onApplyForecastQ={(qBal) => {
-          setAutoLiveMode(false);
-          setActivePresetId(null);
-          setDischargeRate(Math.round(qBal));
-          setAutoRunNonce((n) => n + 1);
-        }}
         onClose={() => setActivePanel(null)}
       />
 
@@ -1740,10 +1559,6 @@ function DssWorkspace({
             segAlphas={segAlphas}
             retrofitDesignId={retrofitDesignId}
             channelProfile={channelProfile}
-            l1Tier={l1Tier}
-            railAlpha={railAlpha}
-            ql1aAlpha={ql1aAlpha}
-            l3Floodway={l3Floodway}
             downstreamRain4ZonesMm={downstreamRain4ZonesMm}
             customBarriers={customBarriers}
             onClose={() => setReportOpen(false)}
@@ -1767,10 +1582,6 @@ function DssWorkspace({
               setCulvertAlpha(0.06);
               setSegAlphas(null);
               setChannelProfile(DEFAULT_CHANNEL_PROFILE);
-              setL1Tier(null);
-              setRailAlpha(0.06);
-              setQl1aAlpha(0.06);
-              setL3Floodway(false);
               setCustomBarriers([]);
               setDrawingBarrierMode(false);
               setBarrierDraftStart(null);
@@ -1818,7 +1629,7 @@ function DssWorkspace({
 
 type AppRoute = "home" | "citizen" | "dss";
 
-const LEGACY_DSS_QUERY_KEYS = ["q", "r", "t", "s", "b", "m", "a", "p", "lat", "warm", "ch", "l1", "ra", "qa", "l3", "sa"];
+const LEGACY_DSS_QUERY_KEYS = ["q", "r", "t", "s", "b", "m", "a", "p", "lat", "warm", "ch", "sa"];
 
 function readInitialRoute(): AppRoute {
   if (typeof window === "undefined") return "home";

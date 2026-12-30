@@ -21,12 +21,7 @@ import type {
   PublicLiveStatusResponse,
   SarOverlayMeta,
   ShapExplainResponse,
-  ForecastEnvelopeRequest,
-  ForecastEnvelopeResponse,
   Holdout2026ValidationReport,
-  Paper2DefenseParams,
-  Paper2DefensePortfolioSummary,
-  Paper2PredictabilitySummary,
   StacSceneCandidate,
   SyncStatus,
   WarmStartSummary,
@@ -37,13 +32,8 @@ import type {
 const DEFAULT_FETCH_TIMEOUT_MS = 25_000;
 const PREDICT_FAST_TIMEOUT_MS = 35_000;
 const PREDICT_LSG_TIMEOUT_MS = 65_000;
-const FORECAST_ENVELOPE_TIMEOUT_MS = 180_000;
 
-const RAW_APP_SCOPE = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env?.VITE_SCOPE
-  ?.trim()
-  .toLowerCase();
-export const IS_PAPER1_ONLY: boolean = RAW_APP_SCOPE === "paper1";
-export const DEFAULT_CHANNEL_PROFILE: ChannelProfile = IS_PAPER1_ONLY ? "paper1_base" : "c4_d35_n025";
+export const DEFAULT_CHANNEL_PROFILE: ChannelProfile = "c4_d35_n025";
 
 export interface RetryInfo {
   attempt: number;
@@ -54,19 +44,13 @@ export interface RetryInfo {
 export function willUsePhysicsEngine(
   params: Pick<
     PredictFloodRequest,
-    "init_state_mode" | "engine_mode" | "infra_state" | "culvert_alpha" | "retrofit_design_id" | "downstream_rain_4zones_mm" | "custom_barriers"
-  > & Paper2DefenseParams
+    "init_state_mode" | "engine_mode" | "infra_state" | "culvert_alpha" | "retrofit_design_id" | "downstream_rain_4zones_mm" | "custom_barriers" | "seg_alphas"
+  >
 ): boolean {
-  const isS1OrS2 = params.infra_state === "S1" || params.infra_state === "S2";
   const isS2 = params.infra_state === "S2";
   return (
     params.init_state_mode === "warm_live" || params.engine_mode === "lsg_hybrid" ||
-    params.l1_tier != null ||
-    (isS2 && params.l3_floodway === true) ||
-    (isS1OrS2 && params.rail_alpha != null && Math.abs(params.rail_alpha - 0.06) > 1e-4) ||
-    (isS1OrS2 && params.ql1a_alpha != null && Math.abs(params.ql1a_alpha - 0.06) > 1e-4) ||
     (isS2 && Array.isArray(params.seg_alphas) && params.seg_alphas.length === 4 && params.seg_alphas.some((a) => Math.abs(a - 0.06) > 1e-4)) ||
-    (isS2 && typeof params.retrofit_design_id === "string" && /^D\d\d_/.test(params.retrofit_design_id) && params.retrofit_design_id !== "D00_B0") ||
     (isS2 && Math.abs(params.culvert_alpha - 0.06) > 1e-4) ||
     (isS2 && Boolean(params.retrofit_design_id && params.retrofit_design_id !== "P-01" && params.retrofit_design_id !== "D00_B0")) ||
     (Array.isArray(params.downstream_rain_4zones_mm) && params.downstream_rain_4zones_mm.length === 4) ||
@@ -209,74 +193,14 @@ export function triggerManualSync(apiKey: string, forceFull = false): Promise<Sy
   });
 }
 
-export function readPaper2ShareParams(q: URLSearchParams): Required<Paper2DefenseParams> {
-  if (IS_PAPER1_ONLY) {
-    return {
-      channel_profile: "paper1_base",
-      l1_tier: null,
-      rail_alpha: 0.06,
-      ql1a_alpha: 0.06,
-      l3_floodway: false,
-      seg_alphas: null,
-    };
-  }
-  const tier = q.get("l1");
-  const ch = q.get("ch");
-  const alpha = (key: string) => {
-    const raw = q.get(key)?.trim();
-    const value = raw ? Number(raw) : NaN;
-    return Number.isFinite(value) ? Math.min(0.40, Math.max(0.01, value)) : 0.06;
-  };
-  let seg_alphas: number[] | null = null;
-  const rawSa = q.get("sa")?.trim();
-  if (rawSa) {
-    const parts = rawSa.split(",").map((s) => Number(s.trim()));
-    if (parts.length === 4 && parts.every((v) => Number.isFinite(v) && v >= 0.01 && v <= 0.50)) {
-      seg_alphas = parts.map((v) => Number(v.toFixed(5)));
-    }
-  }
-  return {
-    channel_profile: ch === "paper1_base" ? "paper1_base" : "c4_d35_n025",
-    l1_tier: tier === "L1_low" || tier === "L1_med" || tier === "L1_high" ? tier : null,
-    rail_alpha: alpha("ra"),
-    ql1a_alpha: alpha("qa"),
-    l3_floodway: q.get("l3") === "true" || q.get("l3") === "1",
-    seg_alphas,
-  };
-}
-
-function appendPaper2Params(q: URLSearchParams, params: Paper2DefenseParams): void {
+function appendSpatialOverrides(
+  q: URLSearchParams,
+  params: Pick<PredictFloodRequest, "downstream_rain_4zones_mm" | "custom_barriers" | "channel_profile" | "seg_alphas">
+): void {
   if (params.channel_profile && params.channel_profile !== "c4_d35_n025") q.set("channel_profile", params.channel_profile);
-  if (params.l1_tier) q.set("l1_tier", params.l1_tier);
-  if (params.rail_alpha != null && params.rail_alpha !== 0.06) q.set("rail_alpha", String(params.rail_alpha));
-  if (params.ql1a_alpha != null && params.ql1a_alpha !== 0.06) q.set("ql1a_alpha", String(params.ql1a_alpha));
-  if (params.l3_floodway) q.set("l3_floodway", "true");
   if (Array.isArray(params.seg_alphas) && params.seg_alphas.length === 4 && params.seg_alphas.every(Number.isFinite)) {
     q.set("seg_alphas_json", JSON.stringify(params.seg_alphas));
   }
-}
-
-// The DSS report modal supplies the legacy fields. Its active scenario is mirrored in the share URL.
-function reportDefenseParams(params: Paper2DefenseParams): Paper2DefenseParams {
-  if (IS_PAPER1_ONLY) {
-    return {
-      channel_profile: "paper1_base",
-      l1_tier: null,
-      rail_alpha: 0.06,
-      ql1a_alpha: 0.06,
-      l3_floodway: false,
-      seg_alphas: null,
-    };
-  }
-  if (typeof window === "undefined" || window.location.pathname !== "/dss" ||
-      ["channel_profile", "l1_tier", "rail_alpha", "ql1a_alpha", "l3_floodway", "seg_alphas"].some(key => key in params)) return params;
-  return readPaper2ShareParams(new URLSearchParams(window.location.search));
-}
-
-function appendSpatialOverrides(
-  q: URLSearchParams,
-  params: Pick<PredictFloodRequest, "downstream_rain_4zones_mm" | "custom_barriers">
-): void {
   if (Array.isArray(params.downstream_rain_4zones_mm) && params.downstream_rain_4zones_mm.length === 4) {
     q.set("downstream_rain_4zones_json", JSON.stringify(params.downstream_rain_4zones_mm));
   }
@@ -306,7 +230,6 @@ export function getCrossSection(
     q.set("retrofit_design_id", params.retrofit_design_id);
   }
   appendSpatialOverrides(q, params);
-  appendPaper2Params(q, params);
   const timeoutMs = willUsePhysicsEngine(params) ? PREDICT_LSG_TIMEOUT_MS : PREDICT_FAST_TIMEOUT_MS;
   return fetchJson<CrossSectionResponse>(`/api/cross-section?${q.toString()}`, { signal }, timeoutMs, {
     maxRetries: 2,
@@ -336,7 +259,6 @@ export function inspectPoint(
     q.set("retrofit_design_id", params.retrofit_design_id);
   }
   appendSpatialOverrides(q, params);
-  appendPaper2Params(q, params);
   const timeoutMs = willUsePhysicsEngine(params) ? PREDICT_LSG_TIMEOUT_MS : PREDICT_FAST_TIMEOUT_MS;
   return fetchJson<PointInspectResponse>(`/api/point-inspect?${q.toString()}`, { signal }, timeoutMs, {
     maxRetries: 2,
@@ -402,7 +324,6 @@ export function buildGeoJsonExportUrl(params: Omit<PredictFloodRequest, "cross_s
     q.set("retrofit_design_id", params.retrofit_design_id);
   }
   appendSpatialOverrides(q, params);
-  appendPaper2Params(q, reportDefenseParams(params));
   if (Number.isInteger(dataVersion) && dataVersion >= 1) {
     q.set("data_version", String(dataVersion));
   }
@@ -425,7 +346,6 @@ export function buildExcelReportUrl(params: Omit<PredictFloodRequest, "cross_sec
     q.set("retrofit_design_id", params.retrofit_design_id);
   }
   appendSpatialOverrides(q, params);
-  appendPaper2Params(q, reportDefenseParams(params));
   if (Number.isInteger(dataVersion) && dataVersion >= 1) {
     q.set("data_version", String(dataVersion));
   }
@@ -615,31 +535,6 @@ export function searchLocationsNlp(
 ): Promise<{ query: string; items: LocationSearchItem[] }> {
   const q = new URLSearchParams({ q: query, limit: String(limit) });
   return fetchJson<{ query: string; items: LocationSearchItem[] }>(`/api/locations/search?${q.toString()}`, { signal });
-}
-
-export function getPaper2DefensePortfolios(signal?: AbortSignal): Promise<Paper2DefensePortfolioSummary> {
-  return fetchJson<Paper2DefensePortfolioSummary>("/api/paper2/defense-portfolios", { signal });
-}
-
-export function getPaper2Predictability(signal?: AbortSignal): Promise<Paper2PredictabilitySummary> {
-  return fetchJson<Paper2PredictabilitySummary>("/api/paper2/predictability", { signal });
-}
-
-export function postForecastEnvelope(
-  payload: ForecastEnvelopeRequest,
-  signal?: AbortSignal
-): Promise<ForecastEnvelopeResponse> {
-  return fetchJson<ForecastEnvelopeResponse>(
-    "/api/paper2/forecast-envelope",
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-      signal,
-    },
-    FORECAST_ENVELOPE_TIMEOUT_MS,
-    { maxRetries: 2 }
-  );
 }
 
 export interface AssistantChatHistoryItem {

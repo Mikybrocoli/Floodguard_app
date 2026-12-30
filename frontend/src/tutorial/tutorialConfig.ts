@@ -1,5 +1,3 @@
-import { IS_PAPER1_ONLY } from "../services/api";
-
 export type TutorialPortal = "citizen" | "dss";
 
 export type TutorialPanelAction =
@@ -16,8 +14,6 @@ export type TutorialPanelAction =
   | "dss_layers"
   | "dss_layers_sar"
   | "dss_analytics_transect"
-  | "dss_analytics_forecast"
-  | "dss_analytics_defense"
   | "dss_analytics_roads"
   | "dss_none";
 
@@ -387,8 +383,8 @@ const DSS_GROUPS: TutorialGroup[] = [
       en: "Infrastructure, Solver & Culverts",
     },
     shortDesc: {
-      vi: "So sánh S0/S1/S2, giải pháp 3 lớp, AI Nhanh/LSG 2D, độ mở cống và vẽ đê.",
-      en: "S0/S1/S2 states, 3-layer defense, solver/baseline, culvert width, and custom dikes.",
+      vi: "So sánh S0/S1/S2, AI Nhanh/LSG 2D, độ mở cống và vẽ đê.",
+      en: "S0/S1/S2 states, solver/baseline, culvert width, and custom dikes.",
     },
     steps: [
       {
@@ -403,24 +399,6 @@ const DSS_GROUPS: TutorialGroup[] = [
         body: {
           vi: "Hãy hình dung 3 bức ảnh chụp cùng một vùng đất: S0 là tự nhiên chưa có đường chắn, S1 là khi có đường/đường sắt cũ (trước cao tốc), và S2 là khi thêm cao tốc CT.01. Đổi giữa các mức này để thấy hạ tầng ảnh hưởng đến đường thoát nước ra sao.",
           en: "Picture 3 snapshots of the same floodplain: S0 is natural ground, S1 adds pre-expressway roads/rail, and S2 adds the CT.01 expressway. Switching reveals how embankments alter drainage.",
-        },
-      },
-      {
-        id: "dss_infra_defense",
-        targetId: "dss-infra-defense",
-        fallbackTargetId: "dss-infra-panel",
-        panelAction: "dss_infra",
-        title: {
-          vi: "Giải pháp giảm ngập 3 lớp (L1 / L2 / L3)",
-          en: "3-Layer Flood Defense (L1 / L2 / L3)",
-        },
-        body: {
-          vi: "Thử nghiệm kết hợp 3 lớp phòng thủ: Lớp 1 xả nước hồ đón lũ sớm, Lớp 2 mở rộng cống qua Đường sắt/QL.1A, và Lớp 3 hạ thấp đoạn đường qua ruộng để xả tràn khẩn cấp.",
-          en: "Combine 3 defense layers: L1 early reservoir pre-release, L2 widened culverts under rail/QL.1A, and L3 an emergency rural floodway.",
-        },
-        tip: {
-          vi: "Cổng này đang chạy cấu hình mở rộng nên bạn có thể chọn nhanh các gói phương án D00–D11 nếu dữ liệu sẵn sàng.",
-          en: "Where enabled and data is ready, you can click quick portfolios (D00–D11) to compare trade-offs instantly.",
         },
       },
       {
@@ -519,8 +497,8 @@ const DSS_GROUPS: TutorialGroup[] = [
       en: "Analytics 1: Terrain & Water Cross-Section",
     },
     shortDesc: {
-      vi: "Cách chuyển 4 thẻ phân tích và đọc mặt cắt ngang từ Tây sang Đông.",
-      en: "Navigate the 4 analytics tabs and read the West-to-East transect chart.",
+      vi: "Cách chuyển 2 thẻ phân tích và đọc mặt cắt ngang từ Tây sang Đông.",
+      en: "Navigate the 2 analytics tabs and read the West-to-East transect chart.",
     },
     steps: [
       {
@@ -529,12 +507,12 @@ const DSS_GROUPS: TutorialGroup[] = [
         fallbackTargetId: "dss-analytics-drawer",
         panelAction: "dss_analytics_transect",
         title: {
-          vi: "Thanh 4 thẻ phân tích & nút phóng to",
-          en: "4 Analytics Tabs & Expand Button",
+          vi: "Thanh 2 thẻ phân tích & nút phóng to",
+          en: "2 Analytics Tabs & Expand Button",
         },
         body: {
-          vi: "Bảng phân tích gồm 4 thẻ: Mặt cắt ngang, Dự báo 1–24h, Giải pháp & Chi phí, và An toàn giao thông. Bấm nút phóng to ở góc trên-phải bảng nếu muốn đọc biểu đồ rộng hơn.",
-          en: "The bottom drawer holds 4 tabs: Cross-section, 1–24h Forecast, Defense & Cost, and Road Safety. Use the expand button at the top-right to enlarge charts.",
+          vi: "Bảng phân tích gồm 2 thẻ: Mặt cắt ngang và An toàn giao thông. Bấm nút phóng to ở góc trên-phải bảng nếu muốn đọc biểu đồ rộng hơn.",
+          en: "The bottom drawer holds 2 tabs: Cross-section and Road Safety. Use the expand button at the top-right to enlarge charts.",
         },
       },
       {
@@ -557,157 +535,11 @@ const DSS_GROUPS: TutorialGroup[] = [
       },
     ],
   },
-  ...(!IS_PAPER1_ONLY
-    ? ([
-        {
-          id: "dss_analytics_forecast",
-          title: {
-            vi: "Phân tích 2: Dự báo lũ 24 giờ & Mưa 8 vùng",
-            en: "Analytics 2: 24h Forecast & 8-Zone Rain",
-          },
-          shortDesc: {
-            vi: "3 kịch bản xả đập 1–24h, độ trễ tin mưa quốc tế và bảng mưa 8 tiểu vùng.",
-            en: "3 dam paths over 1–24h, bulletin latency bands, and 8 rainfall subzones.",
-          },
-          steps: [
-            {
-              id: "dss_an_forecast_chart",
-              targetId: "dss-forecast-chart",
-              fallbackTargetId: "dss-analytics-drawer",
-              panelAction: "dss_analytics_forecast",
-              title: {
-                vi: "Biểu đồ dự báo 1–24 giờ (3 kịch bản xả)",
-                en: "1–24h Forecast Chart (3 Dam Paths)",
-              },
-              body: {
-                vi: "Đường xám đứt nét là “Giữ mức xả”, đường cam là “Theo đà nước”, đường xanh là “Xả bằng nước về” (cân bằng hồ). Bạn chỉnh được Trễ số liệu (0–3h), đà nước vào (±m³/s/h), đổi đơn vị Q (m³/s) ↔ diện tích (km²) và bấm nút áp dụng mức xả cân bằng lên bản đồ.",
-                en: "Dashed gray is “Hold Release”, amber is “Current Trend”, and blue is “Match Inflow”. Adjust data delay (0–3h), inflow trend (±m³/s/h), switch Q (m³/s) ↔ km², or apply Match-Inflow Q directly to the map.",
-              },
-            },
-            {
-              id: "dss_an_forecast_rel",
-              targetId: "dss-forecast-reliability",
-              fallbackTargetId: "dss-analytics-drawer",
-              panelAction: "dss_analytics_forecast",
-              title: {
-                vi: "Độ tin cậy theo giờ & Trễ tin mưa quốc tế",
-                en: "Confidence Bands & Bulletin Latency",
-              },
-              body: {
-                vi: "Vì sao càng xa càng vẽ thành dải mờ thay vì 1 con số chắc chắn? Từ 1–2h là nước đang truyền trên sông (rõ nhất), 2–12h phụ thuộc xu thế hồ, còn 12–24h chịu thêm độ trễ của bản tin dự báo mưa quốc tế nên cần hiển thị cả khoảng kịch bản.",
-                en: "Why show a band instead of one exact number? Hours 1–2 reflect water already traveling downstream (highest certainty), 2–12h depend on inflow trend, and 12–24h also reflect weather-bulletin latency — so showing a range is more honest.",
-              },
-            },
-            {
-              id: "dss_an_forecast_zones",
-              targetId: "dss-forecast-subzones",
-              fallbackTargetId: "dss-analytics-drawer",
-              panelAction: "dss_analytics_forecast",
-              title: {
-                vi: "Bảng mưa 8 tiểu vùng (Thượng nguồn vs Hạ du)",
-                en: "8 Rainfall Subzones Table",
-              },
-              body: {
-                vi: "Bảng xếp vùng mưa lớn nhất lên đầu: 4 vùng Thượng nguồn (TN) quyết định lượng nước đổ về hồ chứa, còn 4 vùng Hạ du (HD) gây ngập trực tiếp tại đồng bằng. Đối chiếu cột “24h qua” và “24h tới” để thấy mưa đang tăng hay giảm.",
-                en: "Sorted wettest first: 4 Upstream (US) subzones feed reservoir inflows, while 4 Downstream (DS) subzones drive local surface flooding. Compare Past 24h vs Next 24h to spot intensifying rain.",
-              },
-            },
-          ],
-        },
-        {
-          id: "dss_analytics_defense",
-          title: {
-            vi: "Phân tích 3: Giải pháp ngập, Chi phí & Công bằng vùng",
-            en: "Analytics 3: Defense, Cost & Spatial Equity",
-          },
-          shortDesc: {
-            vi: "Kiểm chuẩn lòng sông, bảng chi phí–lợi ích 12 phương án, đẩy ngập và xả đón lũ.",
-            en: "River calibration, 12-portfolio BCR table, risk transfer, and early release.",
-          },
-          steps: [
-            {
-              id: "dss_an_def_cal",
-              targetId: "dss-defense-calibration",
-              fallbackTargetId: "dss-analytics-drawer",
-              panelAction: "dss_analytics_defense",
-              title: {
-                vi: "Kiểm chuẩn độ chính xác lòng sông",
-                en: "Riverbed Accuracy Calibration",
-              },
-              body: {
-                vi: "Trước khi tính tiền hay đề xuất giải pháp, mô hình được kiểm chứng trên ảnh vệ tinh 21/11 qua 4 chỉ số (Trước → Sau hiệu chỉnh): Độ trễ đỉnh lũ (h), Sai số mực nước (m, càng nhỏ càng chuẩn), Tỷ lệ vùng ngập (gần 1,0× là khớp) và Độ khớp vệ tinh (CSI, càng gần 1 càng tốt).",
-                en: "Before costing solutions, the riverbed is validated against Nov 21 satellite imagery via 4 metrics (Before → After): peak lag (h), water-level error (m, lower is better), flood-area ratio (closer to 1.0×), and satellite match CSI (closer to 1).",
-              },
-            },
-            {
-              id: "dss_an_def_table",
-              targetId: "dss-defense-table",
-              fallbackTargetId: "dss-analytics-drawer",
-              panelAction: "dss_analytics_defense",
-              title: {
-                vi: "Bảng 12 phương án chống ngập & Chi phí",
-                en: "12 Defense Portfolios & Costs",
-              },
-              body: {
-                vi: "Đọc từ trái sang phải: Chi phí xây (triệu $), % Giảm ngập, và “Lợi ích / 1$ vốn” (ví dụ 2,0× nghĩa là bỏ 1 USD giảm được 2 USD thiệt hại; ngoặc vuông là khoảng dao động thấp–cao). Nhìn thêm cột An toàn hồ và bấm “Áp dụng” để chạy thử ngay trên bản đồ.",
-                en: "Read left to right: Build Cost (M$), Flood Cut (%), and Benefit / $1 spent (e.g., 2.0× means $1 saves $2 in damages; brackets show the p10–p90 range). Check Reservoir Safety and press “Apply” to test any plan on the map.",
-              },
-              tip: {
-                vi: "Nhãn “Cân bằng nhất” chọn điểm hài hòa chi phí–hiệu quả; “Lợi vốn nhất” đạt tỷ suất lợi ích trên mỗi 1$ cao nhất.",
-                en: "“Best Balance” marks the cost-efficiency knee point; “Highest Return” delivers the top benefit per $1 spent.",
-              },
-            },
-            {
-              id: "dss_an_def_delay",
-              targetId: "dss-defense-bcr-delay",
-              fallbackTargetId: "dss-analytics-drawer",
-              panelAction: "dss_analytics_defense",
-              title: {
-                vi: "Hiệu quả đầu tư khi dự báo mưa chậm",
-                en: "Return When Rain Warnings Arrive Late",
-              },
-              body: {
-                vi: "Biểu đồ so sánh tỷ lệ Lợi ích / 1$ vốn khi bản tin mưa tới đúng giờ (+0h) so với bị chậm (+12h, +24h). Bạn bấm các nút ±10% / ±20% / ±30% để xem độ nhạy khi lượng mưa dự báo bị lệch.",
-                en: "Compares Benefit / $1 when rain forecasts arrive on time (+0h) versus late (+12h, +24h). Switch ±10% / ±20% / ±30% to test sensitivity to rainfall forecast error.",
-              },
-            },
-            {
-              id: "dss_an_def_equity",
-              targetId: "dss-defense-equity",
-              fallbackTargetId: "dss-analytics-drawer",
-              panelAction: "dss_analytics_defense",
-              title: {
-                vi: "Công bằng Tây–Giữa–Đông & Không đẩy ngập",
-                en: "Spatial Equity & No Harm Check",
-              },
-              body: {
-                vi: "Cột hướng lên (+) là tiền thiệt hại giảm được; cột đỏ hướng xuống (−) nghĩa là bị TĂNG thiệt hại do đẩy nước sang xóm bên! Ví dụ mở cống CT.01 riêng lẻ giúp phía Tây nhưng dồn nước xuống vùng Giữa; còn kết hợp đủ 3 biện pháp giúp cả 3 vùng và ruộng lúa cùng hưởng lợi.",
-                en: "Upward bars (+) show avoided damage; red downward bars (−) reveal ADDED damage from pushing water downstream! Widening CT.01 alone helps the West but hurts the Middle, while combining all 3 measures lowers damage across every zone and cropland together.",
-              },
-            },
-            {
-              id: "dss_an_def_firo",
-              targetId: "dss-defense-firo",
-              fallbackTargetId: "dss-analytics-drawer",
-              panelAction: "dss_analytics_defense",
-              title: {
-                vi: "Hiệu quả xả đón lũ theo số giờ biết tin sớm",
-                en: "Early Dam Release by Warning Time",
-              },
-              body: {
-                vi: "Càng biết lũ sớm (0h → 18h → 30h → 42h), hồ chứa càng có thời gian xả đón lũ an toàn để cắt đỉnh. Ngay cả khi báo tin muộn (0h), việc mở cống và tràn ruộng vẫn giữ được mức giảm ngập nền. Thử chuyển giữa “Siêu lũ 11/2025” và “Lũ cực đoan (+20%)”.",
-                en: "Longer warning times (0h → 42h) let reservoirs safely pre-release more water. Even with 0h warning, widened culverts and farmland overflow preserve steady baseline protection. Toggle between Nov 2025 Flood and Extreme +20%.",
-              },
-            },
-          ],
-        },
-      ] satisfies TutorialGroup[])
-    : []),
   {
     id: "dss_analytics_roads",
     title: {
-      vi: "Phân tích 4: An toàn giao thông",
-      en: "Analytics 4: Road Safety",
+      vi: "Phân tích 2: An toàn giao thông",
+      en: "Analytics 2: Road Safety",
     },
     shortDesc: {
       vi: "Đọc trạng thái các tuyến đường, độ sâu lớn nhất và % tuyến bị chia cắt.",
