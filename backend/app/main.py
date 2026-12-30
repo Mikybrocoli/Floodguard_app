@@ -2,7 +2,10 @@
 
 import asyncio
 from contextlib import asynccontextmanager
+import mimetypes
 import time
+
+mimetypes.add_type("image/webp", ".webp")
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,6 +17,7 @@ from app.api.routes import router as flood_router
 from app.bot import telegram_bot, zalo_bot
 from app.bot.tg_map_view import render_tg_map_html
 from app.core.config import (
+    APP_ROOT_DIR,
     APP_TITLE,
     APP_VERSION,
     CORS_ORIGINS,
@@ -77,6 +81,8 @@ async def add_security_and_timing_headers(request: Request, call_next):
         response.headers["X-Frame-Options"] = "SAMEORIGIN"
     if request.url.path.startswith("/static/tiles/") or request.url.path.startswith("/static/figures/"):
         response.headers.setdefault("Cache-Control", "public, max-age=3600")
+    elif request.url.path.startswith("/figures/"):
+        response.headers.setdefault("Cache-Control", "public, max-age=86400")
     return response
 
 
@@ -87,8 +93,15 @@ async def global_exception_handler(_request: Request, exc: Exception):
 
 app.include_router(flood_router)
 app.mount("/static/tiles", StaticFiles(directory=str(TILES_DIR)), name="sar_tiles")
-if FIGURES_DIR.exists():
-    app.mount("/static/figures", StaticFiles(directory=str(FIGURES_DIR)), name="research_figures")
+figures_mount_dir = None
+if FIGURES_DIR.exists() and any(FIGURES_DIR.iterdir()):
+    figures_mount_dir = FIGURES_DIR
+elif (FRONTEND_DIST_DIR / "figures").exists():
+    figures_mount_dir = FRONTEND_DIST_DIR / "figures"
+elif (APP_ROOT_DIR / "frontend" / "public" / "figures").exists():
+    figures_mount_dir = APP_ROOT_DIR / "frontend" / "public" / "figures"
+if figures_mount_dir is not None:
+    app.mount("/static/figures", StaticFiles(directory=str(figures_mount_dir)), name="research_figures")
 
 
 @app.get("/tg-map", include_in_schema=False)

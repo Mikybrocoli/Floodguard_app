@@ -34,6 +34,8 @@ DATA_SPATIAL = APP_BACKEND / "data" / "spatial"
 DATA_TILES = APP_BACKEND / "data" / "tiles"
 DATA_FIGURES = APP_BACKEND / "data" / "figures"
 DATA_WEIGHTS = APP_BACKEND / "data" / "weights"
+FRONTEND_PUBLIC_FIGURES = APP_BACKEND.parent / "frontend" / "public" / "figures"
+FRONTEND_PUBLIC_THUMBS = FRONTEND_PUBLIC_FIGURES / "thumbs"
 
 CURATED_Q1_FIGURES = (
     "Q1_Fig1_Study_Area_DEM_RTC.png",
@@ -116,6 +118,31 @@ def _write_rgba_png(rgba_arr: np.ndarray, dst: Path, out_size: tuple[int, int], 
     tmp = dst.with_name(dst.stem + ".tmp.png")
     img = Image.fromarray(rgba_arr, mode="RGBA").resize(out_size, resample=resample)
     img.save(tmp, format="PNG", optimize=True)
+    os.replace(tmp, dst)
+
+
+def _atomic_copy_file(src: Path, dst: Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_name(dst.name + ".tmp")
+    shutil.copy2(src, tmp)
+    os.replace(tmp, dst)
+
+
+def _write_webp_thumbnail(src: Path, dst: Path, max_width: int = 1200, quality: int = 84) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_name(dst.stem + ".tmp.webp")
+    with Image.open(src) as raw:
+        if raw.mode in ("RGBA", "LA") or (raw.mode == "P" and "transparency" in raw.info):
+            rgba = raw.convert("RGBA")
+            bg = Image.new("RGB", rgba.size, (255, 255, 255))
+            bg.paste(rgba, mask=rgba.split()[3])
+            img = bg
+        else:
+            img = raw.convert("RGB")
+        if img.width > max_width:
+            new_h = max(1, round(img.height * (max_width / img.width)))
+            img = img.resize((max_width, new_h), Image.Resampling.LANCZOS)
+        img.save(tmp, format="WEBP", quality=quality, method=4)
     os.replace(tmp, dst)
 
 
@@ -539,13 +566,16 @@ def sync_lightweight_assets() -> dict:
             json.dumps(_sanitize_json_numbers(holdout_2026), ensure_ascii=False, indent=2, allow_nan=False),
         )
     synced_figures = 0
+    synced_thumbs = 0
     src_fig_dir = ROOT_XU_LY / "figures"
     if src_fig_dir.is_dir():
         for fname in CURATED_Q1_FIGURES:
             src_f = src_fig_dir / fname
             if src_f.is_file():
-                shutil.copy2(src_f, DATA_FIGURES / fname)
+                _atomic_copy_file(src_f, FRONTEND_PUBLIC_FIGURES / fname)
                 synced_figures += 1
+                _write_webp_thumbnail(src_f, FRONTEND_PUBLIC_THUMBS / f"{src_f.stem}.webp")
+                synced_thumbs += 1
     return {
         "mode": "lightweight",
         "corridors": len(corridor_feats),
@@ -556,6 +586,7 @@ def sync_lightweight_assets() -> dict:
         "has_holdout_2026_validation": bool(holdout_2026),
         "has_lsg_v3_bench": lsg_v3_benchmark is not None,
         "synced_q1_figures": synced_figures,
+        "synced_q1_thumbs": synced_thumbs,
     }
 
 

@@ -36,15 +36,16 @@ import {
   InteractiveShowcaseSection,
   JourneyTabView,
   ModelPowerTabView,
+  ResilientFigureImage,
   Validation2026TabView,
-  extractHoldoutNumbers,
 } from "./home/HomeTabsContent";
 import {
   DSS_PRESET_QUERIES,
   HOME_TABS,
   HOME_UI,
+  getFigureById,
   type HomeTabId,
-  type Q1FigureMeta,
+  type ProjectFigureMeta,
 } from "./home/homeCopy";
 
 interface Props {
@@ -75,13 +76,14 @@ export function ProjectHomeView({
   const [metadata, setMetadata] = useState<MetadataResponse | null>(null);
   const [refreshingBots, setRefreshingBots] = useState(false);
 
-  const [lightboxFigure, setLightboxFigure] = useState<Q1FigureMeta | null>(null);
+  const [lightboxFigure, setLightboxFigure] = useState<ProjectFigureMeta | null>(null);
   const [helpTopicId, setHelpTopicId] = useState<string | null>(null);
   const mountedRef = useRef(true);
   const botReqIdRef = useRef(0);
 
   const t = HOME_UI[uiLang];
-  const m = extractHoldoutNumbers(holdout);
+  const citizenPreviewFig = getFigureById("fig1");
+  const simulatorPreviewFig = getFigureById("fig6");
 
   const refreshBotStats = useCallback(() => {
     const reqId = ++botReqIdRef.current;
@@ -124,7 +126,6 @@ export function ProjectHomeView({
     };
   }, [refreshBotStats]);
 
-  // YouPass signature: compact Row 1 on scroll + live reading progress bar
   useEffect(() => {
     const onScroll = () => {
       const y = window.scrollY || 0;
@@ -141,7 +142,6 @@ export function ProjectHomeView({
     };
   }, [activeTab]);
 
-  // Lock background scroll & close modal on Escape
   useEffect(() => {
     if (!lightboxFigure && !helpTopicId) return;
     const prevOverflow = document.body.style.overflow;
@@ -169,37 +169,32 @@ export function ProjectHomeView({
   const bothBotsLoaded = Boolean(tgStatus && zaloStatus);
   const anyBotLoaded = Boolean(tgStatus || zaloStatus);
   const totalBotSubs = (tgStatus?.active_subscribers ?? 0) + (zaloStatus?.active_subscribers ?? 0);
-  const warmPctStr = Number.isFinite(m.warmAgreePct)
-    ? uiLang === "vi"
-      ? m.warmAgreePct.toFixed(1).replace(".", ",")
-      : m.warmAgreePct.toFixed(1)
-    : "—";
 
   const botTickerPart = bothBotsLoaded
     ? uiLang === "vi"
-      ? `${totalBotSubs} hộ đăng ký`
-      : `${totalBotSubs} subscribers`
+      ? `${totalBotSubs} hộ đăng ký nhận tin`
+      : `${totalBotSubs} residents subscribed`
     : anyBotLoaded
       ? uiLang === "vi"
-        ? `${totalBotSubs}+ hộ (1 kênh)`
-        : `${totalBotSubs}+ (1 channel)`
+        ? `${totalBotSubs}+ hộ đăng ký`
+        : `${totalBotSubs}+ subscribed`
       : uiLang === "vi"
-        ? "Trực tuyến"
-        : "Online";
+        ? "miễn phí qua Zalo & Telegram"
+        : "free on Zalo & Telegram";
 
   const tickerText =
     uiLang === "vi"
-      ? `EVN SCADA Trực tuyến${evnQ != null ? ` (${Math.round(evnQ)} m³/s)` : ""} · Mưa 24h Hòa Thịnh: ${
+      ? `Xả đập EVN hiện tại: ${evnQ != null ? `${Math.round(evnQ)} m³/s` : "đang cập nhật"} · Mưa 24h Hòa Thịnh: ${
           hoaThinhRain != null ? `${hoaThinhRain.toFixed(1).replace(".", ",")} mm` : "đang đo"
-        } · Kiểm chứng độc lập Lũ 11/2026 khớp ${warmPctStr}% · Cộng đồng Bot Telegram & Zalo: ${botTickerPart}`
-      : `EVN SCADA Live${evnQ != null ? ` (${Math.round(evnQ)} m³/s)` : ""} · Hoa Thinh 24h Rain: ${
-          hoaThinhRain != null ? `${hoaThinhRain.toFixed(1)} mm` : "syncing"
-        } · Nov 2026 Holdout Match ${warmPctStr}% · Telegram & Zalo Bots: ${botTickerPart}`;
+        } · Cảnh báo Zalo & Telegram: ${botTickerPart}`
+      : `Current EVN release: ${evnQ != null ? `${Math.round(evnQ)} m³/s` : "updating"} · Hoa Thinh 24h rain: ${
+          hoaThinhRain != null ? `${hoaThinhRain.toFixed(1)} mm` : "updating"
+        } · Community alerts: ${botTickerPart}`;
 
   const heroSubtitle =
     uiLang === "vi"
-      ? `Nền tảng WebGIS thủy lực – AI hạ du Sông Ba Hạ do Nguyễn Võ Quyền xây dựng: huấn luyện trên dữ liệu ≤ ${m.trainingCutoff}, kiểm chứng độc lập Lũ 11/2026 khớp ${warmPctStr}% diện tích ngập dài ngày, cảnh báo tự động tới từng hộ dân qua Telegram & Zalo.`
-      : `Hydraulic–AI WebGIS platform for the lower Song Ba Ha floodplain built by Nguyen Vo Quyen: trained strictly on ≤ ${m.trainingCutoff} data, independently validated on the Nov 2026 flood (${warmPctStr}% continuous area match), with live Telegram & Zalo alerts.`;
+      ? "Chứng kiến bà con quê mình ở hạ du Sông Ba Hạ (Phú Yên) thường bị động khi mưa lớn kết hợp xả lũ, mình tự khảo sát thực địa, gom số liệu mở (xả đập EVN, thời tiết, ảnh vệ tinh) và làm trang web này để mọi người tra cứu ngập gần nhà, nhận tin Zalo/Telegram miễn phí và báo điểm ngập giúp nhau."
+      : "Seeing how quickly floods can surprise families in my hometown area downstream of Song Ba Ha (Phu Yen), I surveyed local bridges and culverts, gathered open dam-release, weather, and satellite data, and built this site so residents can check home flood risk, receive free Zalo/Telegram alerts, and share flooded-road photos.";
 
   const dataBundle = {
     holdout,
@@ -214,22 +209,26 @@ export function ProjectHomeView({
   const sharedTabProps = {
     uiLang,
     data: dataBundle,
-    onOpenFigure: (fig: Q1FigureMeta) => setLightboxFigure(fig),
+    onOpenFigure: (fig: ProjectFigureMeta) => setLightboxFigure(fig),
     onOpenHelp: (topicId?: string) => setHelpTopicId(topicId ?? "window12h"),
     onNavigateCitizen: onSwitchToCitizen,
     onNavigateDss: onSwitchToDss,
     onSelectTab: selectTab,
   };
 
+  const botsTabLabel = HOME_TABS.find((tab) => tab.id === "bots")?.label[uiLang] ?? "";
+  const validationTabLabel = HOME_TABS.find((tab) => tab.id === "validation2026")?.label[uiLang] ?? "";
+  const journeyTabLabel = HOME_TABS.find((tab) => tab.id === "journey")?.label[uiLang] ?? "";
+
   return (
     <div className="min-h-screen bg-[#f6fafc] text-[#0f172a] antialiased dark:bg-slate-950 dark:text-slate-100">
-      {/* 1. 3-TIER STACKED STICKY FOLDER-TAB HEADER (YouPass exact signature, Ocean-Cerulean palette) */}
+      {/* 3-tier sticky header */}
       <header
         className={`sticky top-0 z-50 w-full transition-transform duration-200 ${
           headerCompact ? "-translate-y-[52px] shadow-md" : "shadow-xs"
         }`}
       >
-        {/* Row 1: Brand + Author + Live Basin Ticker + Utilities (52px) */}
+        {/* Row 1: Brand + Student label + Live Community Ticker + Utilities */}
         <div className="border-b border-slate-200/80 bg-white dark:border-slate-800 dark:bg-slate-950">
           <div className="mx-auto flex h-[52px] max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-6">
             <button
@@ -244,15 +243,12 @@ export function ProjectHomeView({
                   <span className="text-sm font-extrabold tracking-tight text-slate-900 sm:text-base dark:text-white">
                     BaHa<span className="text-[#0284c7] dark:text-sky-400">-FloodGuard</span>
                   </span>
-                  <span className="rounded bg-sky-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#036486] dark:bg-sky-500/20 dark:text-sky-300">
-                    v3.1
-                  </span>
                 </div>
                 <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">{t.authorTag}</div>
               </div>
             </button>
 
-            {/* Live Basin Ticker */}
+            {/* Live Community Status Ticker */}
             <div className="hidden max-w-xl flex-1 overflow-hidden rounded-full border border-slate-200/80 bg-[#f0f6fa] px-3 py-1 lg:flex dark:border-slate-800 dark:bg-slate-900">
               <div className="home-ticker-track font-mono text-[11px] font-semibold text-slate-700 dark:text-slate-200">
                 <span className="mx-4 inline-flex items-center gap-1.5">
@@ -273,7 +269,7 @@ export function ProjectHomeView({
                 onClick={() => selectTab("bots")}
                 className="hidden rounded-lg px-2 py-1 text-xs font-bold text-slate-600 hover:bg-slate-100 hover:text-[#0284c7] xl:inline-flex dark:text-slate-300 dark:hover:bg-slate-800"
               >
-                Telegram & Zalo
+                Zalo &amp; Telegram
               </button>
               <button
                 type="button"
@@ -303,7 +299,7 @@ export function ProjectHomeView({
               </button>
               <button
                 type="button"
-                onClick={() => onSwitchToDss()}
+                onClick={onSwitchToCitizen}
                 className="inline-flex h-8 items-center gap-1 rounded-full bg-[#0284c7] px-3.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#036486]"
               >
                 <span>{t.openGisNow}</span>
@@ -312,11 +308,8 @@ export function ProjectHomeView({
           </div>
         </div>
 
-        {/* Row 2: Full-Bleed Seafoam-Mint Folder-Tab Bar (44px) */}
-        <nav
-          aria-label="Project sections"
-          className="w-full bg-[#8dd8c5] dark:bg-[#103846]"
-        >
+        {/* Row 2: Folder-Tab Navigation Bar */}
+        <nav aria-label="Project sections" className="w-full bg-[#8dd8c5] dark:bg-[#103846]">
           <div className="mx-auto flex h-[44px] max-w-[1440px] items-end gap-1 overflow-x-auto px-3 sm:px-6">
             {HOME_TABS.map((tab) => {
               const isActive = activeTab === tab.id;
@@ -341,27 +334,27 @@ export function ProjectHomeView({
               );
             })}
 
-            {/* Quick GIS Switch Pills when scrolled */}
+            {/* Quick Portal Switch Pills */}
             <div className="ml-auto hidden items-center gap-2 pb-1.5 md:flex">
               <button
                 type="button"
                 onClick={onSwitchToCitizen}
-                className="rounded-full bg-white/80 px-3 py-1 text-[11px] font-bold text-slate-800 transition hover:bg-white dark:bg-slate-900/80 dark:text-slate-100"
+                className="rounded-full bg-[#036486] px-3 py-1 text-[11px] font-bold text-white transition hover:bg-sky-700"
               >
-                {uiLang === "vi" ? "GIS Người dân" : "Citizen GIS"}
+                {uiLang === "vi" ? "Bản đồ Người dân" : "Resident Map"}
               </button>
               <button
                 type="button"
                 onClick={() => onSwitchToDss()}
-                className="rounded-full bg-[#036486] px-3 py-1 text-[11px] font-bold text-white transition hover:bg-sky-700"
+                className="rounded-full bg-white/85 px-3 py-1 text-[11px] font-bold text-slate-800 transition hover:bg-white dark:bg-slate-900/80 dark:text-slate-100"
               >
-                {uiLang === "vi" ? "GIS Chuyên gia →" : "Expert DSS →"}
+                {uiLang === "vi" ? "Mô phỏng Kịch bản →" : "Scenario Simulator →"}
               </button>
             </div>
           </div>
         </nav>
 
-        {/* Row 3: White Breathing Strip + Live Dynamic Scroll-Progress Gradient Bar */}
+        {/* Row 3: Scroll-Progress Gradient Bar */}
         <div className="bg-white dark:bg-slate-950">
           <div className="h-[5px] w-full bg-slate-100 dark:bg-slate-800">
             <div
@@ -372,13 +365,12 @@ export function ProjectHomeView({
         </div>
       </header>
 
-      {/* MAIN CONTENT BY ACTIVE FOLDER TAB */}
+      {/* Main Content */}
       <main>
         {activeTab === "overview" && (
           <>
-            {/* 2. HERO WITH BRUSHED HIGHLIGHT HEADLINE + 50/50 DUAL GIS GATEWAY CARDS */}
+            {/* Hero + Dual Portal Cards (Citizen First) */}
             <section className="relative overflow-hidden bg-gradient-to-b from-[#f6fafc] via-[#eef7fa] to-[#e9f5f3] py-12 sm:py-16 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
-              {/* Subtle floating hydrological droplets */}
               <span
                 aria-hidden="true"
                 className="pointer-events-none absolute left-[8%] top-12 h-7 w-7 rounded-full bg-teal-300/35 blur-[1px]"
@@ -405,9 +397,9 @@ export function ProjectHomeView({
                   </p>
                 </div>
 
-                {/* 50/50 Symmetrical Interactive Dual GIS Gateway Cards (YouPass hover frosted-glass reveal) */}
+                {/* 50/50 Dual Portal Cards */}
                 <div className="mt-10 grid grid-cols-1 gap-7 lg:grid-cols-2">
-                  {/* LEFT CARD: Citizen GIS (/citizen) */}
+                  {/* PRIMARY LEFT CARD: Resident Flood Map (/citizen) */}
                   <div className="group relative flex flex-col overflow-hidden rounded-[28px] border-[2.5px] border-[#0284c7] bg-white shadow-[0_22px_44px_-14px_rgba(3,100,134,0.22)] transition-all hover:-translate-y-1 dark:border-sky-500/80 dark:bg-slate-900">
                     <div className="flex items-center justify-between bg-[#e6f3f9] px-5 py-3.5 transition-colors duration-300 group-hover:bg-[#0284c7] group-hover:text-white dark:bg-sky-950/60 dark:group-hover:bg-sky-600">
                       <div className="flex items-center gap-2 text-base font-extrabold text-[#036486] group-hover:text-white dark:text-sky-300">
@@ -419,20 +411,22 @@ export function ProjectHomeView({
                       </span>
                     </div>
 
-                    {/* Visual Citizen Map Preview Stage + Hover Glass Drawer */}
                     <div className="relative h-[265px] overflow-hidden bg-slate-100 sm:h-[290px] dark:bg-slate-950">
-                      <img
-                        src="/static/figures/Q1_Fig1_Study_Area_DEM_RTC.png"
-                        alt="Citizen Flood Map Preview"
+                      <ResilientFigureImage
+                        src={citizenPreviewFig.thumbUrl}
+                        fallbackSrc={citizenPreviewFig.url}
+                        alt={uiLang === "vi" ? "Bản đồ khu vực hạ du Sông Ba Hạ" : "Lower Song Ba Ha map preview"}
+                        code={citizenPreviewFig.code}
+                        uiLang={uiLang}
+                        loading="eager"
                         className="h-full w-full object-cover object-left opacity-90 transition-transform duration-500 group-hover:scale-105"
                       />
                       <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/45 via-transparent to-slate-950/15" />
 
-                      {/* Stylized live UI overlay badges */}
                       <div className="absolute left-4 top-4 flex items-center gap-2 rounded-full bg-white/95 px-3.5 py-1.5 text-xs font-bold text-slate-800 shadow-md backdrop-blur-xs dark:bg-slate-900/90 dark:text-slate-100">
                         <Compass className="h-3.5 w-3.5 text-[#0284c7]" />
                         <span>
-                          {uiLang === "vi" ? "Xã Hòa Thịnh · Tra cứu GPS trực tuyến" : "Hoa Thinh · Live GPS Check"}
+                          {uiLang === "vi" ? "Tra cứu nhanh quanh nhà" : "Quick home lookup"}
                         </span>
                       </div>
 
@@ -441,15 +435,14 @@ export function ProjectHomeView({
                         <div className="leading-tight">
                           <div className="text-xs font-extrabold text-[#036486] dark:text-sky-300">Phao BaHa</div>
                           <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-                            {uiLang === "vi" ? "Trợ lý hướng dẫn 24/7" : "24/7 Guided Assistant"}
+                            {uiLang === "vi" ? "Hướng dẫn từng bước" : "Step-by-step guide"}
                           </div>
                         </div>
                       </div>
 
-                      {/* YouPass Hover & Focus Frosted-Glass Reveal Overlay */}
                       <div className="pointer-events-none absolute inset-0 flex flex-col justify-center bg-white/92 px-6 opacity-0 backdrop-blur-md transition-opacity duration-300 group-hover:opacity-100 group-focus-within:opacity-100 dark:bg-slate-900/94">
                         <div className="text-xs font-extrabold uppercase tracking-wider text-[#0284c7] dark:text-sky-400">
-                          {uiLang === "vi" ? "Tính năng Cổng Người dân" : "Citizen Portal Features"}
+                          {uiLang === "vi" ? "Dành cho bà con" : "Built for Local Residents"}
                         </div>
                         <ul className="mt-3 space-y-2.5 text-sm font-semibold text-slate-800 dark:text-slate-100">
                           {t.citizenBullets.map((b) => (
@@ -462,7 +455,6 @@ export function ProjectHomeView({
                       </div>
                     </div>
 
-                    {/* Compact touch-friendly bullet summary visible on narrow/touch screens */}
                     <ul className="space-y-1.5 border-t border-slate-100 bg-slate-50/70 px-5 py-3 text-xs text-slate-700 lg:hidden dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300">
                       {t.citizenBullets.map((b) => (
                         <li key={b} className="flex items-start gap-2">
@@ -477,7 +469,7 @@ export function ProjectHomeView({
                       <button
                         type="button"
                         onClick={onSwitchToCitizen}
-                        className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#0284c7] bg-sky-50 px-5 py-2 text-sm font-extrabold text-[#036486] transition group-hover:bg-[#0284c7] group-hover:text-white dark:bg-sky-950/60 dark:text-sky-300 dark:group-hover:bg-sky-500 dark:group-hover:text-slate-950"
+                        className="inline-flex items-center gap-1.5 rounded-full bg-[#0284c7] px-5 py-2 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#036486]"
                       >
                         <span>{t.citizenCardCta}</span>
                         <ArrowRight className="h-4 w-4" />
@@ -485,43 +477,42 @@ export function ProjectHomeView({
                     </div>
                   </div>
 
-                  {/* RIGHT CARD: Expert DSS (/dss) */}
-                  <div className="group relative flex flex-col overflow-hidden rounded-[28px] border-[2.5px] border-[#036486] bg-white shadow-[0_22px_44px_-14px_rgba(3,100,134,0.22)] transition-all hover:-translate-y-1 dark:border-teal-400/80 dark:bg-slate-900">
+                  {/* SECONDARY RIGHT CARD: Flood Scenario Simulator (/dss) */}
+                  <div className="group relative flex flex-col overflow-hidden rounded-[28px] border-[2px] border-[#036486]/70 bg-white shadow-[0_18px_36px_-16px_rgba(3,100,134,0.18)] transition-all hover:-translate-y-1 dark:border-teal-400/70 dark:bg-slate-900">
                     <div className="flex items-center justify-between bg-[#e0f2f1] px-5 py-3.5 transition-colors duration-300 group-hover:bg-[#036486] group-hover:text-white dark:bg-teal-950/60 dark:group-hover:bg-teal-600">
                       <div className="flex items-center gap-2 text-base font-extrabold text-[#036486] group-hover:text-white dark:text-teal-300">
                         <SlidersHorizontal className="h-5 w-5" />
                         <span>{t.dssCardTitle}</span>
                       </div>
-                      <span className="rounded-full bg-[#036486] px-2.5 py-0.5 font-mono text-[11px] font-bold text-white">
+                      <span className="rounded-full bg-[#036486] px-2.5 py-0.5 text-[11px] font-bold text-white">
                         {t.dssCardTag}
                       </span>
                     </div>
 
-                    {/* Visual Expert DSS Preview Stage + Hover Glass Drawer */}
                     <div className="relative h-[265px] overflow-hidden bg-slate-100 sm:h-[290px] dark:bg-slate-950">
-                      <img
-                        src="/static/figures/Q1_Fig6_ThreeState_Counterfactual_and_Clogging.png"
-                        alt="Expert DSS Flood Modeling Preview"
+                      <ResilientFigureImage
+                        src={simulatorPreviewFig.thumbUrl}
+                        fallbackSrc={simulatorPreviewFig.url}
+                        alt={uiLang === "vi" ? "Minh họa mô phỏng dòng chảy qua cống" : "Culvert flood simulation preview"}
+                        code={simulatorPreviewFig.code}
+                        uiLang={uiLang}
+                        loading="eager"
                         className="h-full w-full object-cover object-top opacity-95 transition-transform duration-500 group-hover:scale-105"
                       />
                       <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/45 via-transparent to-slate-950/15" />
 
                       <div className="absolute left-4 top-4 flex flex-wrap items-center gap-1.5">
-                        <span className="rounded-full bg-slate-900/90 px-3 py-1 font-mono text-[11px] font-bold text-white">
-                          S0 · S1 · S2
+                        <span className="rounded-full bg-white/95 px-3 py-1 text-[11px] font-bold text-[#036486] shadow-xs">
+                          {uiLang === "vi" ? "Mưa & Xả hồ" : "Rain & Dam Flow"}
                         </span>
-                        <span className="rounded-full bg-white/95 px-3 py-1 font-mono text-[11px] font-bold text-[#036486] shadow-xs">
-                          CT.01 / QL.1A
-                        </span>
-                        <span className="rounded-full bg-emerald-600 px-3 py-1 font-mono text-[11px] font-bold text-white shadow-xs">
-                          &lt; 280 ms · NSE {uiLang === "vi" ? "0,993" : "0.993"}
+                        <span className="rounded-full bg-slate-900/85 px-3 py-1 text-[11px] font-bold text-white shadow-xs">
+                          {uiLang === "vi" ? "Cống thoát nước" : "Road Culverts"}
                         </span>
                       </div>
 
-                      {/* YouPass Hover & Focus Frosted-Glass Reveal Overlay */}
                       <div className="pointer-events-none absolute inset-0 flex flex-col justify-center bg-white/92 px-6 opacity-0 backdrop-blur-md transition-opacity duration-300 group-hover:opacity-100 group-focus-within:opacity-100 dark:bg-slate-900/94">
                         <div className="text-xs font-extrabold uppercase tracking-wider text-[#036486] dark:text-teal-300">
-                          {uiLang === "vi" ? "Tính năng Cổng Chuyên gia DSS" : "Expert DSS Capabilities"}
+                          {uiLang === "vi" ? "Khám phá tình huống ngập" : "Explore Flood Scenarios"}
                         </div>
                         <ul className="mt-3 space-y-2.5 text-sm font-semibold text-slate-800 dark:text-slate-100">
                           {t.dssBullets.map((b) => (
@@ -534,7 +525,6 @@ export function ProjectHomeView({
                       </div>
                     </div>
 
-                    {/* Compact touch-friendly bullet summary visible on narrow/touch screens */}
                     <ul className="space-y-1.5 border-t border-slate-100 bg-slate-50/70 px-5 py-3 text-xs text-slate-700 lg:hidden dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300">
                       {t.dssBullets.map((b) => (
                         <li key={b} className="flex items-start gap-2">
@@ -549,14 +539,14 @@ export function ProjectHomeView({
                         <button
                           type="button"
                           onClick={() => onSwitchToDss(DSS_PRESET_QUERIES.nov2026)}
-                          className="rounded-full bg-emerald-50 px-3 py-1.5 font-mono text-xs font-bold text-emerald-800 transition hover:bg-emerald-100 dark:bg-emerald-500/20 dark:text-emerald-300"
+                          className="rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100 dark:bg-emerald-500/20 dark:text-emerald-300"
                         >
                           {t.try2026}
                         </button>
                         <button
                           type="button"
                           onClick={() => onSwitchToDss(DSS_PRESET_QUERIES.nov2025)}
-                          className="rounded-full bg-slate-100 px-3 py-1.5 font-mono text-xs font-bold text-slate-700 transition hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200"
+                          className="rounded-full bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200"
                         >
                           {t.try2025}
                         </button>
@@ -564,7 +554,7 @@ export function ProjectHomeView({
                       <button
                         type="button"
                         onClick={() => onSwitchToDss()}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-[#0284c7] px-5 py-2 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#036486]"
+                        className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#036486] bg-teal-50/70 px-5 py-2 text-sm font-extrabold text-[#036486] transition hover:bg-[#036486] hover:text-white dark:border-teal-400 dark:bg-teal-950/60 dark:text-teal-300 dark:hover:bg-teal-500 dark:hover:text-slate-950"
                       >
                         <span>{t.dssCardCta}</span>
                         <ArrowRight className="h-4 w-4" />
@@ -575,27 +565,27 @@ export function ProjectHomeView({
               </div>
             </section>
 
-            {/* 3. INTERACTIVE 1/3 + 2/3 AUTO-ROTATING SHOWCASE (YouPass #section-2) */}
+            {/* Interactive 4-Story Showcase */}
             <InteractiveShowcaseSection {...sharedTabProps} />
 
-            {/* 4. COMMUNITY BOT LIVE COUNTERS + QR + CITED Q1 FIGURES */}
+            {/* Live Community Bot Hub + Transparency Note & Key Visuals */}
             <BotAndFiguresStrip {...sharedTabProps} />
           </>
         )}
 
+        {activeTab === "bots" && <BotsTabView {...sharedTabProps} />}
         {activeTab === "model" && <ModelPowerTabView {...sharedTabProps} />}
         {activeTab === "validation2026" && <Validation2026TabView {...sharedTabProps} />}
         {activeTab === "journey" && <JourneyTabView {...sharedTabProps} />}
-        {activeTab === "bots" && <BotsTabView {...sharedTabProps} />}
       </main>
 
-      {/* CLEAN 3-COLUMN FOOTER */}
+      {/* Clean 3-Column Footer */}
       <footer className="border-t border-slate-200/90 bg-white py-10 dark:border-slate-800 dark:bg-slate-950">
         <div className="mx-auto grid max-w-[1320px] grid-cols-1 gap-8 px-4 sm:px-6 md:grid-cols-3">
           <div>
             <div className="flex items-center gap-2">
               <BrandLogoMark size={28} />
-              <span className="text-sm font-extrabold text-slate-900 dark:text-white">BaHa-FloodGuard v3.1</span>
+              <span className="text-sm font-extrabold text-slate-900 dark:text-white">BaHa-FloodGuard</span>
             </div>
             <div className="mt-1.5 text-xs font-bold text-[#036486] dark:text-sky-400">{t.authorTag}</div>
             <p className="mt-2 text-xs leading-relaxed text-slate-500 dark:text-slate-400">{t.footerNote}</p>
@@ -616,13 +606,18 @@ export function ProjectHomeView({
                 </button>
               </li>
               <li>
-                <button type="button" onClick={() => selectTab("validation2026")} className="hover:text-[#0284c7] hover:underline">
-                  {HOME_TABS[2].label[uiLang]}
+                <button type="button" onClick={() => selectTab("bots")} className="hover:text-[#0284c7] hover:underline">
+                  {botsTabLabel}
                 </button>
               </li>
               <li>
-                <button type="button" onClick={() => selectTab("bots")} className="hover:text-[#0284c7] hover:underline">
-                  {HOME_TABS[4].label[uiLang]}
+                <button type="button" onClick={() => selectTab("validation2026")} className="hover:text-[#0284c7] hover:underline">
+                  {validationTabLabel}
+                </button>
+              </li>
+              <li>
+                <button type="button" onClick={() => selectTab("journey")} className="hover:text-[#0284c7] hover:underline">
+                  {journeyTabLabel}
                 </button>
               </li>
             </ul>
@@ -632,16 +627,32 @@ export function ProjectHomeView({
               {t.footerSourcesTitle}
             </div>
             <ul className="mt-2.5 space-y-1.5 text-xs text-slate-600 dark:text-slate-400">
-              <li>EVN SCADA — Sông Ba Hạ &amp; Sông Hinh</li>
-              <li>Open-Meteo Forecast, Marine &amp; GloFAS</li>
-              <li>ESA Copernicus Sentinel-1 RTC &amp; GLO-30 DEM</li>
-              <li>OpenStreetMap &amp; ESA WorldCover v200</li>
+              <li>
+                {uiLang === "vi"
+                  ? "Số liệu xả hồ công khai EVN — Sông Ba Hạ & Sông Hinh"
+                  : "Public EVN dam releases — Song Ba Ha & Song Hinh"}
+              </li>
+              <li>
+                {uiLang === "vi"
+                  ? "Dự báo mưa, triều & dòng chảy mở Open-Meteo"
+                  : "Open-Meteo rain, tide & river forecasts"}
+              </li>
+              <li>
+                {uiLang === "vi"
+                  ? "Ảnh vệ tinh radar & cao độ mở ESA Copernicus"
+                  : "ESA Copernicus open radar imagery & elevation"}
+              </li>
+              <li>
+                {uiLang === "vi"
+                  ? "Bản đồ đường sá OpenStreetMap & khảo sát thực địa"
+                  : "OpenStreetMap roads & local field notes"}
+              </li>
             </ul>
           </div>
         </div>
       </footer>
 
-      {/* 300-DPI Q1 FIGURE LIGHTBOX MODAL */}
+      {/* Image Lightbox Modal */}
       {lightboxFigure && (
         <div
           className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
@@ -657,7 +668,7 @@ export function ProjectHomeView({
             <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
               <div className="min-w-0">
                 <span className="rounded bg-sky-100 px-2 py-0.5 font-mono text-xs font-bold text-[#036486] dark:bg-sky-500/20 dark:text-sky-300">
-                  {lightboxFigure.code} · 300 DPI
+                  {lightboxFigure.code}
                 </span>
                 <h3 className="mt-1 truncate text-sm font-extrabold text-slate-900 dark:text-white">
                   {lightboxFigure.title[uiLang]}
@@ -672,10 +683,15 @@ export function ProjectHomeView({
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="flex-1 overflow-auto bg-slate-50 p-4 dark:bg-slate-950">
-              <img
+            <div className="relative flex-1 overflow-auto bg-slate-50 p-4 dark:bg-slate-950">
+              <ResilientFigureImage
                 src={lightboxFigure.url}
+                fallbackSrc={lightboxFigure.thumbUrl}
                 alt={lightboxFigure.title[uiLang]}
+                code={lightboxFigure.code}
+                uiLang={uiLang}
+                loading="eager"
+                allowRetryButton
                 className="mx-auto max-h-[72vh] w-auto rounded-xl border border-slate-200 bg-white object-contain shadow-sm"
               />
             </div>
@@ -686,7 +702,7 @@ export function ProjectHomeView({
         </div>
       )}
 
-      {/* QUICK HELP GLOSSARY MODAL */}
+      {/* Plain-English Help Modal */}
       <HelpGlossaryModal
         uiLang={uiLang}
         openTopicId={helpTopicId}

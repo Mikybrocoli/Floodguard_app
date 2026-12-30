@@ -2,23 +2,23 @@ import { useEffect, useState } from "react";
 import {
   ArrowRight,
   ArrowUpRight,
+  Camera,
   Check,
   CheckCircle2,
   Clock,
   Copy,
-  Cpu,
   ExternalLink,
+  HeartHandshake,
   HelpCircle,
+  ImageOff,
   Layers,
-  Lock,
   MapPin,
   MessageSquare,
   QrCode,
   RefreshCw,
   Send,
-  ShieldCheck,
+  ShieldAlert,
   SlidersHorizontal,
-  Sparkles,
   Waves,
 } from "lucide-react";
 import type { UiLang } from "../../i18n";
@@ -33,11 +33,10 @@ import {
   DSS_PRESET_QUERIES,
   HELP_GLOSSARY,
   HOME_UI,
-  Q1_FIGURES,
+  PROJECT_FIGURES,
   getFigureById,
-  type FigureCategory,
   type HomeTabId,
-  type Q1FigureMeta,
+  type ProjectFigureMeta,
 } from "./homeCopy";
 
 export interface HomeDataBundle {
@@ -53,85 +52,39 @@ export interface HomeDataBundle {
 interface SharedProps {
   uiLang: UiLang;
   data: HomeDataBundle;
-  onOpenFigure: (fig: Q1FigureMeta) => void;
+  onOpenFigure: (fig: ProjectFigureMeta) => void;
   onOpenHelp: (topicId?: string) => void;
   onNavigateCitizen: () => void;
   onNavigateDss: (presetQuery?: string) => void;
   onSelectTab: (tab: HomeTabId) => void;
 }
 
-function fmtNum(val: number | null | undefined, digits: number, uiLang: UiLang): string {
-  if (val == null || !Number.isFinite(val)) return "—";
-  const s = val.toFixed(digits);
-  return uiLang === "vi" ? s.replace(".", ",") : s;
-}
-
-export function extractHoldoutNumbers(holdout: Holdout2026ValidationReport | null) {
-  const c4Fast = holdout?.pillar_a_sar_12h_comparison?.profiles?.c4_d35_n025?.modes?.fast_lgbm;
-  const csiLe2025 = c4Fast?.summary_le2025?.all_9?.all_valid?.csi ?? 0.1473;
-  const csi2026 = c4Fast?.summary_2026_rtc_v1?.mean?.all_valid?.csi ?? 0.1518;
-  const csiDelta = c4Fast?.summary_2026_rtc_v1?.delta_vs_le2025_all9?.all_valid?.csi ?? 0.0045;
-
-  const p1Warm = holdout?.pillar_b_warmstart_multiday_2026?.profiles?.paper1_base?.find(
+function readSimpleCheckStats(holdout: Holdout2026ValidationReport | null) {
+  const baseWarm = holdout?.pillar_b_warmstart_multiday_2026?.profiles?.paper1_base?.find(
     (r) => r.case_id === "20261129_peak_hmax"
   );
-  const warmPredKm2 = p1Warm?.metrics_rtc_v1?.open_sar?.pred_area_km2 ?? 35.08;
-  const warmObsKm2 = p1Warm?.metrics_rtc_v1?.open_sar?.obs_area_km2 ?? 35.67;
-  const warmAgreePct = p1Warm?.metrics_rtc_v1?.open_sar?.area_agreement_pct ?? 98.3;
-  const warmF1 = p1Warm?.metrics_rtc_v1?.open_sar?.f1 ?? 0.4498;
+  const predKm2 = baseWarm?.metrics_rtc_v1?.open_sar?.pred_area_km2 ?? 35.1;
+  const obsKm2 = baseWarm?.metrics_rtc_v1?.open_sar?.obs_area_km2 ?? 35.7;
+  const approxAgreePct = Math.round(baseWarm?.metrics_rtc_v1?.open_sar?.area_agreement_pct ?? 98);
 
-  const c4Double = holdout?.pillar_c_physics_150m_fidelity_2026?.profiles?.c4_d35_n025?.find(
-    (r) => r.scenario_id === "nov2026_double_pulse" && r.engine_mode === "fast_lgbm"
-  );
-  const p1LsgDouble = holdout?.pillar_c_physics_150m_fidelity_2026?.profiles?.paper1_base?.find(
-    (r) => r.scenario_id === "nov2026_double_pulse" && r.engine_mode === "lsg_hybrid"
-  );
-
-  const fastR2 = c4Double?.r2 ?? 0.9094;
-  const fastF1 = c4Double?.f1_015m ?? 0.8317;
-  const fastMs = c4Double?.surrogate_ms ?? 275.2;
-  const fastSpeedup = c4Double?.speedup_x ?? 99.0;
-  const fastMaeCm = (c4Double?.mae_all_m ?? 0.0296) * 100;
-
-  const lsgR2 = p1LsgDouble?.r2 ?? 0.9669;
-  const lsgF1 = p1LsgDouble?.f1_015m ?? 0.8958;
-  const lsgMaeCm = (p1LsgDouble?.mae_all_m ?? 0.0272) * 100;
-
-  const frozenArtifacts = holdout?.provenance?.frozen_artifacts ?? [];
-  const trainingCutoff = holdout?.provenance?.training_cutoff_year ?? 2025;
-  const modelModified = holdout?.provenance?.model_modified ?? false;
-  const w7UsedToFit = holdout?.provenance?.w7_2026_used_to_fit ?? false;
-
-  const pillarD = (holdout?.pillar_d_inflow_and_gauge_2026 ?? {}) as {
+  const gaugeData = (holdout?.pillar_d_inflow_and_gauge_2026 ?? {}) as {
     cung_son_gauge_validation?: {
       w7_nov2026?: { pulse_signs_observed?: number[]; pulse_signs_routed?: number[] };
     };
   };
-  const obsSigns = pillarD.cung_son_gauge_validation?.w7_nov2026?.pulse_signs_observed ?? [-1, 1, -1];
-  const routedSigns = pillarD.cung_son_gauge_validation?.w7_nov2026?.pulse_signs_routed ?? [-1, 1, -1];
+  const obsSigns = gaugeData.cung_son_gauge_validation?.w7_nov2026?.pulse_signs_observed ?? [-1, 1, -1];
+  const simSigns = gaugeData.cung_son_gauge_validation?.w7_nov2026?.pulse_signs_routed ?? [-1, 1, -1];
+  const signsMatch =
+    obsSigns.length === simSigns.length && obsSigns.every((val, idx) => val === simSigns[idx]);
+
+  const cutoffYear = holdout?.provenance?.training_cutoff_year ?? 2025;
 
   return {
-    csiLe2025,
-    csi2026,
-    csiDelta,
-    warmPredKm2,
-    warmObsKm2,
-    warmAgreePct,
-    warmF1,
-    fastR2,
-    fastF1,
-    fastMs,
-    fastSpeedup,
-    fastMaeCm,
-    lsgR2,
-    lsgF1,
-    lsgMaeCm,
-    frozenArtifacts,
-    trainingCutoff,
-    modelModified,
-    w7UsedToFit,
-    obsSigns,
-    routedSigns,
+    predKm2,
+    obsKm2,
+    approxAgreePct,
+    signsMatch,
+    cutoffYear,
   };
 }
 
@@ -189,15 +142,113 @@ export function QrCodeFrame({
   );
 }
 
+export function ResilientFigureImage({
+  src,
+  fallbackSrc,
+  alt,
+  code,
+  uiLang,
+  className = "",
+  loading = "lazy",
+  allowRetryButton = false,
+}: {
+  src: string;
+  fallbackSrc?: string;
+  alt: string;
+  code?: string;
+  uiLang: UiLang;
+  className?: string;
+  loading?: "lazy" | "eager";
+  allowRetryButton?: boolean;
+}) {
+  const [stage, setStage] = useState<"primary" | "fallback" | "retry" | "failed">("primary");
+  const [loaded, setLoaded] = useState(false);
+  const [retryNonce, setRetryNonce] = useState(0);
+
+  useEffect(() => {
+    setStage("primary");
+    setLoaded(false);
+    setRetryNonce(0);
+  }, [src, fallbackSrc]);
+
+  const activeSrc =
+    stage === "primary"
+      ? src
+      : stage === "fallback"
+        ? (fallbackSrc ?? src)
+        : `${fallbackSrc ?? src}?r=${retryNonce}`;
+
+  const handleError = () => {
+    if (stage === "primary" && fallbackSrc && fallbackSrc !== src) {
+      setLoaded(false);
+      setStage("fallback");
+    } else if (stage !== "retry" && retryNonce === 0) {
+      setLoaded(false);
+      setRetryNonce(1);
+      setStage("retry");
+    } else {
+      setStage("failed");
+    }
+  };
+
+  const handleManualRetry = () => {
+    setLoaded(false);
+    setRetryNonce((n) => n + 1);
+    setStage("retry");
+  };
+
+  if (stage === "failed") {
+    return (
+      <div className="flex h-full min-h-[120px] w-full flex-col items-center justify-center gap-1.5 bg-slate-100 px-4 py-6 text-center text-slate-500 dark:bg-slate-800/80 dark:text-slate-400">
+        <ImageOff className="h-6 w-6 opacity-70" />
+        <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+          {code ? `${code} · ` : ""}
+          {uiLang === "vi" ? "Không tải được hình" : "Image unavailable"}
+        </div>
+        {allowRetryButton && (
+          <button
+            type="button"
+            onClick={handleManualRetry}
+            className="mt-1 inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-slate-700 shadow-xs transition hover:border-sky-400 hover:text-sky-700 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>{uiLang === "vi" ? "Tải lại ảnh" : "Retry"}</span>
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {!loaded && (
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 animate-pulse bg-slate-200/70 dark:bg-slate-800/70"
+        />
+      )}
+      <img
+        src={activeSrc}
+        alt={alt}
+        loading={loading}
+        decoding="async"
+        onLoad={() => setLoaded(true)}
+        onError={handleError}
+        className={`${className} transition-opacity duration-300 ${loaded ? "opacity-100" : "opacity-0"}`}
+      />
+    </>
+  );
+}
+
 export function FigureProofCard({
   fig,
   uiLang,
   onOpen,
   compact = false,
 }: {
-  fig: Q1FigureMeta;
+  fig: ProjectFigureMeta;
   uiLang: UiLang;
-  onOpen: (fig: Q1FigureMeta) => void;
+  onOpen: (fig: ProjectFigureMeta) => void;
   compact?: boolean;
 }) {
   const t = HOME_UI[uiLang];
@@ -207,10 +258,17 @@ export function FigureProofCard({
       onClick={() => onOpen(fig)}
       className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white text-left transition-all hover:-translate-y-0.5 hover:border-sky-400 hover:shadow-md dark:border-slate-700/80 dark:bg-slate-900/90 dark:hover:border-sky-400"
     >
-      <div className={`relative w-full overflow-hidden bg-slate-100 dark:bg-slate-800 ${compact ? "aspect-[16/10]" : "aspect-[16/9]"}`}>
-        <img
-          src={fig.url}
+      <div
+        className={`relative w-full overflow-hidden bg-slate-100 dark:bg-slate-800 ${
+          compact ? "aspect-[16/10]" : "aspect-[16/9]"
+        }`}
+      >
+        <ResilientFigureImage
+          src={fig.thumbUrl}
+          fallbackSrc={fig.url}
           alt={fig.title[uiLang]}
+          code={fig.code}
+          uiLang={uiLang}
           loading="lazy"
           className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.03]"
         />
@@ -218,7 +276,7 @@ export function FigureProofCard({
           {fig.code}
         </span>
         <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-full bg-white/95 px-2.5 py-0.5 text-[11px] font-semibold text-sky-700 shadow-xs transition group-hover:bg-sky-600 group-hover:text-white dark:bg-slate-900/90 dark:text-sky-300">
-          {t.zoom300}
+          {t.zoomVisual}
           <ArrowUpRight className="h-3 w-3" />
         </span>
       </div>
@@ -232,7 +290,7 @@ export function FigureProofCard({
   );
 }
 
-export function Validation2026CompactTable({
+export function RealWorldCheckTable({
   uiLang,
   holdout,
   onOpenHelp,
@@ -241,46 +299,77 @@ export function Validation2026CompactTable({
   holdout: Holdout2026ValidationReport | null;
   onOpenHelp: (topicId?: string) => void;
 }) {
-  const m = extractHoldoutNumbers(holdout);
+  const stats = readSimpleCheckStats(holdout);
   const rows = [
     {
-      label: uiLang === "vi" ? "Khớp ảnh vệ tinh Sentinel-1 (12h)" : "Sentinel-1 SAR Match (12 h)",
-      hint: uiLang === "vi" ? "Không tụt độ khớp khi sang lũ mới" : "No out-of-time skill drop",
-      oldVal: `CSI ${fmtNum(m.csiLe2025, 3, uiLang)}`,
-      newVal: `CSI ${fmtNum(m.csi2026, 3, uiLang)}`,
-      badge: `+${fmtNum(m.csiDelta, 3, uiLang)}`,
+      label:
+        uiLang === "vi"
+          ? "Diện tích ngập vùng thoáng ngày 29/11/2026"
+          : "Open-farmland flood area on Nov 29, 2026",
+      hint:
+        uiLang === "vi"
+          ? "So sánh giữa ảnh vệ tinh radar và mô phỏng nối tiếp nhiều ngày"
+          : "Compared between radar satellite imagery and multi-day simulation",
+      refVal: `~${Math.round(stats.obsKm2)} km²`,
+      simVal: `~${Math.round(stats.predKm2)} km²`,
+      verdict:
+        uiLang === "vi"
+          ? `Tương đồng (~${stats.approxAgreePct}%)`
+          : `Close (~${stats.approxAgreePct}%)`,
       tone: "emerald" as const,
     },
     {
-      label: uiLang === "vi" ? "Diện tích ngập nhiều ngày (Warm-Start)" : "Multi-Day Area (Warm-Start)",
-      hint: uiLang === "vi" ? "Vùng quang không bị tán cây che" : "Open land free of canopy cover",
-      oldVal: `${fmtNum(m.warmObsKm2, 2, uiLang)} km² (SAR)`,
-      newVal: `${fmtNum(m.warmPredKm2, 2, uiLang)} km²`,
-      badge: `${uiLang === "vi" ? "Khớp" : "Match"} ${fmtNum(m.warmAgreePct, 1, uiLang)}%`,
+      label:
+        uiLang === "vi"
+          ? "Nhịp nước lên – xuống tại trạm Củng Sơn"
+          : "Rise-and-fall flood timing at Cung Son",
+      hint:
+        uiLang === "vi"
+          ? "Đợt lũ 11/2026 có 2 nhịp lên xuống liên tiếp"
+          : "The Nov 2026 storm arrived in two consecutive waves",
+      refVal: uiLang === "vi" ? "Giảm → Tăng → Giảm" : "Drop → Rise → Drop",
+      simVal: stats.signsMatch
+        ? uiLang === "vi"
+          ? "Giảm → Tăng → Giảm"
+          : "Drop → Rise → Drop"
+        : uiLang === "vi"
+          ? "Lệch một nhịp"
+          : "Slight shift",
+      verdict: stats.signsMatch
+        ? uiLang === "vi"
+          ? "Đúng nhịp 2 đỉnh"
+          : "Matched waves"
+        : uiLang === "vi"
+          ? "Cần theo dõi thêm"
+          : "Needs review",
       tone: "emerald" as const,
     },
     {
-      label: uiLang === "vi" ? "Bám sát giải vật lý 2D 150 m" : "150 m 2D Physics Fidelity",
-      hint: uiLang === "vi" ? "R²/F1 càng gần 1 càng sát vật lý gốc" : "Closer to 1 = tighter physics match",
-      oldVal: uiLang === "vi" ? "R² 0,978–0,993" : "R² 0.978–0.993",
-      newVal: `R² ${fmtNum(m.fastR2, 3, uiLang)}–${fmtNum(m.lsgR2, 3, uiLang)}`,
-      badge: `F1 ${fmtNum(m.fastF1, 3, uiLang)}–${fmtNum(m.lsgF1, 3, uiLang)}`,
+      label:
+        uiLang === "vi"
+          ? "Độ khớp giữa chế độ Nhanh & mô phỏng Chi tiết"
+          : "Fast lookup vs. detailed water-flow mode",
+      hint:
+        uiLang === "vi"
+          ? "Kiểm tra xem chế độ chạy trên điện thoại có lệch nhiều không"
+          : "Checking whether phone-speed mode stays consistent with full flow physics",
+      refVal: uiLang === "vi" ? "Mô phỏng dòng chảy" : "Detailed flow",
+      simVal: uiLang === "vi" ? "Tra cứu nhanh < 1 giây" : "Fast lookup < 1 s",
+      verdict: uiLang === "vi" ? "Bám sát xu hướng" : "Consistent",
       tone: "sky" as const,
     },
     {
-      label: uiLang === "vi" ? "Nhịp 2 đỉnh trạm Củng Sơn" : "Cung Son Double-Pulse Sign",
-      hint: uiLang === "vi" ? "Xuống → Lên → Xuống (khớp 2 đỉnh)" : "Drop → Rise → Drop (double pulse)",
-      oldVal: `[${m.obsSigns.map((v) => (v > 0 ? "+1" : String(v))).join(", ")}]`,
-      newVal: `[${m.routedSigns.map((v) => (v > 0 ? "+1" : String(v))).join(", ")}]`,
-      badge: uiLang === "vi" ? "Khớp dấu 100%" : "100% Phase",
-      tone: "emerald" as const,
-    },
-    {
-      label: uiLang === "vi" ? "Dự báo nước về hồ pha lũ lên" : "Rising-Limb Inflow Forecast",
-      hint: uiLang === "vi" ? "Giảm sai số nước về lúc lũ đang lên" : "Lower inflow error during flood rise",
-      oldVal: uiLang === "vi" ? "Học W1–W6 (≤ 2025)" : "Trained W1–W6",
-      newVal: uiLang === "vi" ? "+18,3% .. +20,0%" : "+18.3% .. +20.0%",
-      badge: uiLang === "vi" ? "Sớm đỉnh 2h" : "2 h Earlier",
+      label:
+        uiLang === "vi"
+          ? "Đối chiếu với 9 đợt lũ lịch sử trước năm 2026"
+          : "Comparison against 9 earlier storms (≤ 2025)",
+      hint:
+        uiLang === "vi"
+          ? "Đánh giá trên ảnh vệ tinh vùng thoáng lẫn vùng nhiều nhà/cây"
+          : "Checked across both open fields and tree- or roof-covered zones",
+      refVal: uiLang === "vi" ? `2019–${stats.cutoffYear} (9 đợt)` : `2019–${stats.cutoffYear} (9 floods)`,
+      simVal: uiLang === "vi" ? "Lũ mới 11/2026" : "New Nov 2026 flood",
+      verdict: uiLang === "vi" ? "Ổn định, không tụt độ khớp" : "Steady, no drop-off",
       tone: "sky" as const,
     },
   ];
@@ -290,31 +379,31 @@ export function Validation2026CompactTable({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50/90 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-800/70">
         <div className="flex items-center gap-2">
           <span className="rounded-md bg-sky-100 px-2 py-0.5 font-mono text-[11px] font-bold text-sky-800 dark:bg-sky-500/20 dark:text-sky-300">
-            {uiLang === "vi" ? "Bảng 1" : "Table 1"}
+            {uiLang === "vi" ? "Tóm tắt" : "Summary"}
           </span>
           <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
             {uiLang === "vi"
-              ? `Đối chiếu Dữ liệu ≤ ${m.trainingCutoff} vs. Lũ mới 11/2026 (Khóa SHA-256)`
-              : `≤ ${m.trainingCutoff} Historical vs. Unseen Nov 2026 (SHA-256 Frozen)`}
+              ? `Kết quả thử nghiệm độc lập trên trận lũ 11/2026 (dùng mô hình đến ${stats.cutoffYear})`
+              : `Unseen Nov 2026 flood check (using model built through ${stats.cutoffYear})`}
           </span>
         </div>
         <button
           type="button"
-          onClick={() => onOpenHelp("metrics")}
+          onClick={() => onOpenHelp("test2026")}
           className="inline-flex items-center gap-1 rounded-full border border-slate-300/90 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-slate-600 transition hover:border-sky-400 hover:text-sky-700 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-300"
         >
           <HelpCircle className="h-3 w-3" />
-          <span>{uiLang === "vi" ? "Giải thích chỉ số" : "Metrics help"}</span>
+          <span>{uiLang === "vi" ? "Cách kiểm tra" : "How I checked"}</span>
         </button>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full border-collapse text-left text-xs tabular-nums">
           <thead>
             <tr className="border-b border-slate-200/80 text-[11px] uppercase tracking-wide text-slate-500 dark:border-slate-800 dark:text-slate-400">
-              <th className="px-4 py-2 font-semibold">{uiLang === "vi" ? "Chỉ tiêu kiểm chứng" : "Metric"}</th>
-              <th className="px-3 py-2 font-semibold">{uiLang === "vi" ? "Lịch sử / Chuẩn" : "Ref / ≤ 2025"}</th>
-              <th className="px-3 py-2 font-semibold">{uiLang === "vi" ? "Lũ mới 11/2026" : "Unseen Nov 2026"}</th>
-              <th className="px-4 py-2 text-right font-semibold">{uiLang === "vi" ? "Kết quả" : "Verdict"}</th>
+              <th className="px-4 py-2 font-semibold">{uiLang === "vi" ? "Nội dung kiểm tra" : "What I checked"}</th>
+              <th className="px-3 py-2 font-semibold">{uiLang === "vi" ? "Số liệu thực tế" : "Observed"}</th>
+              <th className="px-3 py-2 font-semibold">{uiLang === "vi" ? "Hệ thống ước tính" : "Estimated"}</th>
+              <th className="px-4 py-2 text-right font-semibold">{uiLang === "vi" ? "Nhận xét" : "Takeaway"}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -324,17 +413,17 @@ export function Validation2026CompactTable({
                   <div>{r.label}</div>
                   <div className="text-[11px] font-normal text-slate-500 dark:text-slate-400">{r.hint}</div>
                 </td>
-                <td className="px-3 py-2.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">{r.oldVal}</td>
-                <td className="px-3 py-2.5 font-mono text-[11px] font-bold text-slate-900 dark:text-slate-100">{r.newVal}</td>
+                <td className="px-3 py-2.5 text-[11px] text-slate-600 dark:text-slate-400">{r.refVal}</td>
+                <td className="px-3 py-2.5 text-[11px] font-bold text-slate-900 dark:text-slate-100">{r.simVal}</td>
                 <td className="px-4 py-2.5 text-right">
                   <span
-                    className={`inline-block rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold ${
+                    className={`inline-block rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                       r.tone === "emerald"
                         ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300"
                         : "bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-300"
                     }`}
                   >
-                    {r.badge}
+                    {r.verdict}
                   </span>
                 </td>
               </tr>
@@ -346,18 +435,19 @@ export function Validation2026CompactTable({
   );
 }
 
-/** YouPass Section-2 Signature: 1/3 Left Auto-Rotating Selector Stack + 2/3 Right Proof Showcase */
+/** 4-Card Interactive Community-First Showcase on Home Tab */
 export function InteractiveShowcaseSection({
   uiLang,
   data,
   onOpenFigure,
   onOpenHelp,
+  onNavigateCitizen,
   onNavigateDss,
   onSelectTab,
 }: SharedProps) {
   const [activeIdx, setActiveIdx] = useState(0);
   const [paused, setPaused] = useState(false);
-  const m = extractHoldoutNumbers(data.holdout);
+  const stats = readSimpleCheckStats(data.holdout);
   const t = HOME_UI[uiLang];
   const tgCount = data.tgStatus?.active_subscribers ?? 0;
   const zaloCount = data.zaloStatus?.active_subscribers ?? 0;
@@ -372,144 +462,164 @@ export function InteractiveShowcaseSection({
 
   const items = [
     {
-      id: "val2026",
-      badge: uiLang === "vi" ? "LŨ 11/2026" : "2026 HOLDOUT",
-      tabTarget: "validation2026" as HomeTabId,
-      title: uiLang === "vi" ? "Kiểm chứng Lũ thật 11/2026" : "Unseen Nov 2026 Flood Audit",
+      id: "bots",
+      badge: uiLang === "vi" ? "CỘNG ĐỒNG" : "COMMUNITY",
+      tabTarget: "bots" as HomeTabId,
+      title: uiLang === "vi" ? "Cảnh báo Zalo & Telegram miễn phí" : "Free Zalo & Telegram Flood Alerts",
       shortDesc:
         uiLang === "vi"
-          ? `Khóa dữ liệu ≤ ${m.trainingCutoff} (SHA-256) · Khớp ${fmtNum(m.warmAgreePct, 1, uiLang)}% diện tích`
-          : `Frozen ≤ ${m.trainingCutoff} (SHA-256) · ${fmtNum(m.warmAgreePct, 1, uiLang)}% area match`,
+          ? `${tgCount + zaloCount} hộ đang nhận tin · Không cần cài thêm app`
+          : `${tgCount + zaloCount} subscribed · Works right in chat apps`,
       panelHeading:
-        uiLang === "vi" ? "Kiểm chứng độc lập Lũ kép 11/2026" : "Independent Nov 2026 Double-Pulse Audit",
+        uiLang === "vi"
+          ? "Đưa cảnh báo ngập đến thẳng điện thoại người dân"
+          : "Bringing flood alerts straight to residents' phones",
       bullets:
         uiLang === "vi"
           ? [
-              `8 trọng số AI + 4 lưới khóa cứng từ dữ liệu ≤ ${m.trainingCutoff} bằng mã SHA-256 (không chỉnh sửa).`,
-              `Chạy nối tiếp nhiều ngày khớp ${fmtNum(m.warmAgreePct, 1, uiLang)}% diện tích ngập vùng quang (${fmtNum(m.warmPredKm2, 2, uiLang)} / ${fmtNum(m.warmObsKm2, 2, uiLang)} km²).`,
-              `Bắt đúng nhịp đảo chiều 2 đỉnh lũ tại trạm Củng Sơn [${m.routedSigns.map((v) => (v > 0 ? "+1" : String(v))).join(", ")}].`,
+              "Nhiều cô chú lớn tuổi ở quê quen dùng Zalo, nên mình làm bot gửi tin nhắn và ảnh bản đồ ngay trong hộp chat.",
+              "Tự động tổng hợp khi có mưa lớn hoặc thông báo xả lũ từ thủy điện, không phải dò nhiều trang web kỹ thuật.",
+              "Người dân có thể chụp ảnh chỗ ngập gửi lại để hàng xóm xung quanh biết đường tránh.",
             ]
           : [
-              `All 8 AI weights + 4 meshes strictly frozen on ≤ ${m.trainingCutoff} data with SHA-256 verification.`,
-              `Continuous Warm-Start matches ${fmtNum(m.warmAgreePct, 1, uiLang)}% open-SAR flood area (${fmtNum(m.warmPredKm2, 2, uiLang)} / ${fmtNum(m.warmObsKm2, 2, uiLang)} km²).`,
-              `Reproduces exact double-pulse reversal at Cung Son gauge [${m.routedSigns.map((v) => (v > 0 ? "+1" : String(v))).join(", ")}].`,
+              "Most parents and older neighbors already use Zalo daily, so I built chat bots that send plain-language warnings and local map images.",
+              "Automatically gathers heavy rain and dam-release updates so families don't have to hunt across technical websites.",
+              "Residents can send photos of flooded streets directly from chat to help warn neighbors.",
             ],
-      ctaLabel: uiLang === "vi" ? "Mở kịch bản Lũ 2026 trên GIS" : "Run 2026 Flood in GIS",
-      onCta: () => onNavigateDss(DSS_PRESET_QUERIES.nov2026),
-      helpTopic: "freeze2025",
-      fig: getFigureById("fig8"), // Q1_Fig8 (Nov 2026 Holdout)
-      miniTable: {
-        caption: uiLang === "vi" ? "Bảng 1 · Lũ ≤ 2025 vs. Lũ 11/2026" : "Table 1 · ≤ 2025 vs. Nov 2026",
-        rightTag: `R² = ${fmtNum(m.fastR2, 3, uiLang)}–${fmtNum(m.lsgR2, 3, uiLang)}`,
+      ctaLabel: uiLang === "vi" ? "Xem mã QR & cách đăng ký" : "View QR & sign-up guide",
+      onCta: () => onSelectTab("bots"),
+      helpTopic: "limits",
+      fig: getFigureById("fig1"),
+      miniSummary: null,
+    },
+    {
+      id: "journey",
+      badge: uiLang === "vi" ? "THỰC ĐỊA" : "FIELDWORK",
+      tabTarget: "journey" as HomeTabId,
+      title: uiLang === "vi" ? "Chủ động khảo sát & gom dữ liệu mở" : "Local Fieldwork & Open Data",
+      shortDesc:
+        uiLang === "vi"
+          ? "12 điểm cầu/cống thực tế · Dữ liệu EVN & thời tiết công khai"
+          : "12 local bridge/culvert notes · Public EVN & weather data",
+      panelHeading:
+        uiLang === "vi"
+          ? "Bắt đầu từ những con đường quê quen thuộc"
+          : "Starting from familiar local roads and culverts",
+      bullets:
+        uiLang === "vi"
+          ? [
+              "Tự đi ghi nhận hiện trạng 12 vị trí cầu, cống thoát nước dọc quốc lộ và cao tốc quanh vùng hạ du.",
+              "Kết nối nguồn dữ liệu mở: thông tin xả đập EVN, dự báo mưa Open-Meteo, bản đồ đường OpenStreetMap.",
+              "Gom tất cả về một giao diện tiếng Việt đơn giản để bà con xem ngay trên điện thoại khi trời chuyển mưa.",
+            ]
+          : [
+              "Documented 12 bridge and culvert points along local roads and highway embankments downstream.",
+              "Combined open public sources: EVN dam release logs, Open-Meteo rainfall forecasts, and OpenStreetMap roads.",
+              "Unified everything into a simple bilingual interface residents can open right on their phones before a storm.",
+            ],
+      ctaLabel: uiLang === "vi" ? "Đọc hành trình thực hiện" : "Read my project journey",
+      onCta: () => onNavigateCitizen(),
+      helpTopic: "limits",
+      fig: getFigureById("fig4"),
+      miniSummary: {
+        caption: uiLang === "vi" ? "Nguồn dữ liệu sử dụng" : "Data Sources Combined",
+        rightTag: "2019–2026",
         rows: [
-          [uiLang === "vi" ? "Khớp diện tích SAR" : "SAR Area Match", `${fmtNum(m.warmObsKm2, 2, uiLang)} km²`, `${fmtNum(m.warmAgreePct, 1, uiLang)}%`],
-          [uiLang === "vi" ? "Độ sát Vật lý 150m" : "150 m Fidelity", `R² ${fmtNum(m.lsgR2, 3, uiLang)}`, `F1 ${fmtNum(m.lsgF1, 3, uiLang)}`],
-          [uiLang === "vi" ? "Tốc độ AI Nhanh" : "Fast-AI Latency", `${Math.round(m.fastMs)} ms`, `${Math.round(m.fastSpeedup)}×`],
+          [uiLang === "vi" ? "Khảo sát thực địa" : "Field survey", uiLang === "vi" ? "12 cầu/cống" : "12 points"],
+          [uiLang === "vi" ? "Xả đập công khai" : "Public dam logs", uiLang === "vi" ? "EVN (2 hồ)" : "EVN (2 dams)"],
+          [uiLang === "vi" ? "Vệ tinh radar" : "Radar satellites", "Sentinel-1"],
+        ],
+      },
+    },
+    {
+      id: "validation2026",
+      badge: uiLang === "vi" ? "KIỂM CHỨNG" : "FIELD CHECK",
+      tabTarget: "validation2026" as HomeTabId,
+      title: uiLang === "vi" ? "Kiểm tra thực tế với lũ 11/2026" : "Real-World Check on Nov 2026 Flood",
+      shortDesc:
+        uiLang === "vi"
+          ? `Dùng mô hình cũ (≤ ${stats.cutoffYear}) · Nói rõ cả điểm đúng & hạn chế`
+          : `Unchanged ≤ ${stats.cutoffYear} model · Honest strengths & limits`,
+      panelHeading:
+        uiLang === "vi"
+          ? "Không chỉnh sửa sau khi biết kết quả"
+          : "An honest test without peeking at 2026",
+      bullets:
+        uiLang === "vi"
+          ? [
+              `Mô hình được xây từ dữ liệu các đợt lũ trước năm ${stats.cutoffYear + 1}, giữ nguyên khi thử trên trận lũ kép 11/2026.`,
+              "Trên vùng ruộng thoáng không bị che khuất, diện tích ước tính khá tương đồng với ảnh vệ tinh radar ngày 29/11/2026.",
+              "Mình cũng ghi rõ hạn chế: ảnh vệ tinh khó nhìn xuyên qua tán cây rậm hoặc khu nhà san sát.",
+            ]
+          : [
+              `Built using floods through ${stats.cutoffYear} and left unchanged when tested against the Nov 2026 double-wave storm.`,
+              "Over open farmland with clear radar sightlines, estimated flood area aligned closely with Nov 29, 2026 satellite imagery.",
+              "I also clearly document what it misses: satellite radar cannot easily see water under dense trees or tight roofs.",
+            ],
+      ctaLabel: uiLang === "vi" ? "Mở kịch bản lũ 11/2026" : "Try Nov 2026 scenario",
+      onCta: () => onNavigateDss(DSS_PRESET_QUERIES.nov2026),
+      helpTopic: "test2026",
+      fig: getFigureById("fig8"),
+      miniSummary: {
+        caption: uiLang === "vi" ? "Tóm tắt lần thử 11/2026" : "Nov 2026 Check Snapshot",
+        rightTag: uiLang === "vi" ? "Không học lại" : "Unchanged",
+        rows: [
+          [uiLang === "vi" ? "Dữ liệu học" : "Built on", `2019–${stats.cutoffYear}`],
+          [
+            uiLang === "vi" ? "Vùng thoáng 29/11" : "Open land Nov 29",
+            `~${Math.round(stats.predKm2)} / ~${Math.round(stats.obsKm2)} km²`,
+          ],
+          [
+            uiLang === "vi" ? "Nhịp trạm Củng Sơn" : "Cung Son waves",
+            stats.signsMatch
+              ? uiLang === "vi"
+                ? "Đúng nhịp"
+                : "Matched"
+              : uiLang === "vi"
+                ? "Cần cải thiện"
+                : "Needs work",
+          ],
         ],
       },
     },
     {
       id: "model",
-      badge: uiLang === "vi" ? "MÔ HÌNH KÉP" : "DUAL ENGINE",
+      badge: uiLang === "vi" ? "CÁCH LÀM" : "HOW IT WORKS",
       tabTarget: "model" as HomeTabId,
-      title: uiLang === "vi" ? "AI Nhanh < 280 ms & LSG-v3" : "Fast-AI < 280 ms & LSG-v3",
+      title: uiLang === "vi" ? "Vì sao tra cứu nhanh trên điện thoại?" : "Why Lookups Load in Under a Second",
       shortDesc:
         uiLang === "vi"
-          ? "Nhanh gấp 55–186× · Cơ chế cửa sổ 12h & Warm-Start"
-          : "55–186× speedup · 12 h snapshot & Warm-Start",
+          ? "Kết hợp mô phỏng dòng chảy cơ bản & ước tính nhanh"
+          : "Basic flow simulation paired with fast lookup",
       panelHeading:
-        uiLang === "vi" ? "Vật lý thủy lực 2D kết hợp AI tốc độ tức thì" : "2D Shallow-Water Physics Guided AI",
+        uiLang === "vi"
+          ? "Giải thích đơn giản cách bản đồ ước tính ngập"
+          : "Plain-language view of how estimates work",
       bullets:
         uiLang === "vi"
           ? [
-              "AI Nhanh (LightGBM) dự báo toàn lưu vực trong < 280 ms — phục vụ tra cứu tức thì.",
-              "LSG-v3 khơi dòng 300 m → 150 m đạt NSE = 0,993 (sai số 3,7 cm), không vỡ vật lý khi siêu lũ.",
-              "Tách riêng khẩu độ 4 đoạn cống CT.01 + QL.1A + đường sắt; hỗ trợ nối chuỗi nhiều ngày Warm-Start.",
+              "Tính trực tiếp dòng chảy từng ô đất trên bản đồ tốn khá nhiều thời gian nếu mở trên điện thoại.",
+              "Mình dùng các kịch bản mô phỏng dòng chảy làm dữ liệu mẫu để huấn luyện mô hình học máy gọn nhẹ, trả kết quả dưới 1 giây.",
+              "Với mưa nhiều ngày hoặc khi chỉnh riêng khẩu độ cống từng đoạn đường, web chuyển sang mô phỏng dòng chảy chi tiết.",
             ]
           : [
-              "Fast-AI (LightGBM) predicts basin-wide depths in < 280 ms for instant interaction.",
-              "Channel-carved 300 m → 150 m LSG-v3 achieves NSE = 0.993 (3.7 cm MAE) under OOD extremes.",
-              "Independent 4-segment CT.01 + QL.1A + rail culverts, plus multi-day Warm-Start chaining.",
+              "Computing water flow across thousands of grid cells from scratch is too slow for a quick phone lookup.",
+              "I trained a lightweight approximation on pre-run flow simulations so common scenarios return in under a second.",
+              "When rain lasts multiple days or you adjust individual road culverts, the simulator switches to step-by-step water flow.",
             ],
-      ctaLabel: uiLang === "vi" ? "Thử chỉnh khẩu độ cống trên GIS" : "Test Culvert Controls in GIS",
+      ctaLabel: uiLang === "vi" ? "Thử chỉnh cống thoát nước" : "Try culvert sliders",
       onCta: () => onNavigateDss(),
       helpTopic: "window12h",
-      fig: getFigureById("fig6"), // Q1_Fig6
-      miniTable: {
-        caption: uiLang === "vi" ? "Bảng 2 · Đối sánh 2 Động cơ trên WebGIS" : "Table 2 · Dual Engine Benchmark",
-        rightTag: uiLang === "vi" ? "NSE = 0,993" : "NSE = 0.993",
+      fig: getFigureById("fig6"),
+      miniSummary: {
+        caption: uiLang === "vi" ? "2 Chế độ trên Web" : "Two Simulator Modes",
+        rightTag: uiLang === "vi" ? "Dễ dùng" : "Simple",
         rows: [
-          [uiLang === "vi" ? "AI Nhanh (C4 / 12h)" : "Fast-AI (C4 / 12 h)", `< 280 ms`, `55–186×`],
-          ["LSG-v3 (300m→150m)", uiLang === "vi" ? "NSE 0,993" : "NSE 0.993", uiLang === "vi" ? "MAE 3,7 cm" : "MAE 3.7 cm"],
-          [uiLang === "vi" ? "Tách khẩu độ cống" : "Culvert Segments", uiLang === "vi" ? "4 đoạn CT.01" : "4 CT.01 segs", `+ QL.1A / Rail`],
+          [uiLang === "vi" ? "Tra cứu nhanh" : "Fast lookup", uiLang === "vi" ? "< 1 giây" : "< 1 second"],
+          [uiLang === "vi" ? "Mô phỏng chi tiết" : "Detailed flow", uiLang === "vi" ? "Vài giây" : "A few seconds"],
+          [uiLang === "vi" ? "Khẩu độ cống" : "Road culverts", uiLang === "vi" ? "Chỉnh từng đoạn" : "By segment"],
         ],
       },
-    },
-    {
-      id: "journey",
-      badge: uiLang === "vi" ? "HÀNH TRÌNH" : "EVOLUTION",
-      tabTarget: "journey" as HomeTabId,
-      title: uiLang === "vi" ? "Quá trình Phát triển v1 → v3.1" : "System Evolution v1 → v3.1",
-      shortDesc:
-        uiLang === "vi"
-          ? "Từ 1.797 bản ghi EVN SCADA & 11 ảnh Sentinel-1 → WebGIS"
-          : "From 1,797 EVN SCADA records & 11 Sentinel-1 scenes",
-      panelHeading:
-        uiLang === "vi" ? "Từ dữ liệu thực địa đến hệ thống vận hành 24/7" : "From Raw Telemetry to 24/7 Operations",
-      bullets:
-        uiLang === "vi"
-          ? [
-              "Giai đoạn 1–2: Thu thập 1.797 bản ghi xả đập EVN (2020–2025), 11 cảnh radar Sentinel-1 & kiểm định DiD/TreeSHAP.",
-              "Giai đoạn 3: Giải 5 nút thắt vật lý – AI, khơi dòng lưới 300 m và xây dựng WebGIS 2 cổng chuyên biệt.",
-              "Giai đoạn 4 (v3.1): Tích hợp Bot Telegram/Zalo, lọc báo ngập AI và kiểm chứng độc lập Lũ kép 11/2026.",
-            ]
-          : [
-              "Phase 1–2: 1,797 EVN SCADA records (2020–2025), 11 Sentinel-1 RTC scenes & DiD/TreeSHAP audit.",
-              "Phase 3: Solved 5 physics-AI bottlenecks, channel-carved 300 m mesh & launched dual-portal WebGIS.",
-              "Phase 4 (v3.1): Embedded Telegram/Zalo bots, Gemini spam triage & unseen Nov 2026 validation.",
-            ],
-      ctaLabel: uiLang === "vi" ? "Xem chi tiết quá trình phát triển" : "View Full Timeline",
-      onCta: () => onSelectTab("journey"),
-      helpTopic: "culverts",
-      fig: getFigureById("fig4"), // Q1_Fig4
-      miniTable: {
-        caption: uiLang === "vi" ? "Bảng 3 · Quy mô Dữ liệu Nền tảng" : "Table 3 · Verified Data Scale",
-        rightTag: "2019–2026",
-        rows: [
-          ["EVN SCADA", uiLang === "vi" ? "1.797 bản ghi" : "1,797 records", uiLang === "vi" ? "2 hồ chứa" : "2 reservoirs"],
-          ["Sentinel-1 RTC", uiLang === "vi" ? "11 trận lũ" : "11 floods", uiLang === "vi" ? "30 m chuẩn" : "30 m RTC"],
-          [uiLang === "vi" ? "Mốc khảo sát HWM" : "HWM Checkpoints", uiLang === "vi" ? "12 điểm cống" : "12 checkpoints", `SQLite WAL`],
-        ],
-      },
-    },
-    {
-      id: "bots",
-      badge: "LIVE API",
-      tabTarget: "bots" as HomeTabId,
-      title: uiLang === "vi" ? "Bot Cảnh báo Telegram & Zalo" : "Telegram & Zalo Alert Bots",
-      shortDesc:
-        uiLang === "vi"
-          ? `${tgCount + zaloCount} hộ đang đăng ký live · Quét mã QR dùng ngay`
-          : `${tgCount + zaloCount} live subscribers · Scan QR to subscribe`,
-      panelHeading:
-        uiLang === "vi" ? "Đưa bản đồ ngập đến tận điện thoại người dân" : "Direct Flood Alerts to Residents' Phones",
-      bullets:
-        uiLang === "vi"
-          ? [
-              `Telegram Bot: ${tgCount} hộ đang đăng ký (${data.tgStatus?.running ? "Online" : "Đang chờ kết nối"}).`,
-              `Zalo Bot: ${zaloCount} hộ đang đăng ký (${data.zaloStatus?.running ? "Online" : "Đang chờ kết nối"}).`,
-              "Hỗ trợ gửi GPS kiểm tra ngập quanh nhà, nhận tin xả đập tự động và gửi ảnh báo ngập về WebGIS.",
-            ]
-          : [
-              `Telegram Bot: ${tgCount} active subscribers (${data.tgStatus?.running ? "Online" : "Standby"}).`,
-              `Zalo Bot: ${zaloCount} active subscribers (${data.zaloStatus?.running ? "Online" : "Standby"}).`,
-              "Supports GPS flood checks, automated dam-release warnings, and photo incident reporting.",
-            ],
-      ctaLabel: uiLang === "vi" ? "Xem mã QR & Cách đăng ký Bot" : "View QR & Subscribe Guide",
-      onCta: () => onSelectTab("bots"),
-      helpTopic: "window12h",
-      fig: getFigureById("fig1"), // Q1_Fig1
-      miniTable: null,
     },
   ];
 
@@ -532,7 +642,7 @@ export function InteractiveShowcaseSection({
         </div>
 
         <div className="mt-10 grid grid-cols-1 items-stretch gap-6 lg:grid-cols-12">
-          {/* Left 1/3 Selector Stack (YouPass signature) */}
+          {/* Left 1/3 Selector Stack */}
           <div className="flex flex-col gap-3 lg:col-span-4">
             {items.map((item, idx) => {
               const isAct = idx === activeIdx;
@@ -576,7 +686,7 @@ export function InteractiveShowcaseSection({
             })}
           </div>
 
-          {/* Right 2/3 Large Showcase Stage */}
+          {/* Right 2/3 Showcase Stage */}
           <div className="grid grid-cols-1 overflow-hidden rounded-[28px] border-2 border-[#0284c7] bg-white shadow-lg lg:col-span-8 md:grid-cols-12 dark:border-sky-500/70 dark:bg-slate-900">
             <div className="flex flex-col justify-between p-6 sm:p-7 md:col-span-6">
               <div>
@@ -620,30 +730,29 @@ export function InteractiveShowcaseSection({
                   onClick={() => onSelectTab(active.tabTarget)}
                   className="inline-flex items-center gap-1 rounded-full border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700 transition hover:border-sky-400 hover:text-sky-700 dark:border-slate-700 dark:text-slate-200"
                 >
-                  <span>{uiLang === "vi" ? "Xem bảng đầy đủ" : "Full tab"}</span>
+                  <span>{uiLang === "vi" ? "Xem chi tiết mục này" : "Read more"}</span>
                 </button>
               </div>
             </div>
 
-            {/* Right Geometric Teal-Ocean Proof Column */}
+            {/* Right Visual Column */}
             <div className="relative flex flex-col justify-center gap-3.5 bg-gradient-to-br from-[#036486] via-[#0284c7] to-[#0d9488] p-5 md:col-span-6">
-              {active.miniTable ? (
+              {active.miniSummary ? (
                 <>
                   <div className="rounded-2xl bg-white/95 p-3.5 shadow-md backdrop-blur-xs dark:bg-slate-950/90">
                     <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 pb-2 dark:border-slate-800">
                       <span className="text-[11px] font-bold text-slate-900 dark:text-slate-100">
-                        {active.miniTable.caption}
+                        {active.miniSummary.caption}
                       </span>
                       <span className="font-mono text-[11px] font-bold text-[#036486] dark:text-sky-300">
-                        {active.miniTable.rightTag}
+                        {active.miniSummary.rightTag}
                       </span>
                     </div>
-                    <div className="mt-2 space-y-1.5 font-mono text-[11px] tabular-nums">
-                      {active.miniTable.rows.map(([k, v1, v2]) => (
-                        <div key={k} className="grid grid-cols-12 items-center gap-1">
-                          <span className="col-span-6 truncate font-sans text-slate-600 dark:text-slate-300">{k}</span>
-                          <span className="col-span-3 text-right text-slate-500 dark:text-slate-400">{v1}</span>
-                          <span className="col-span-3 text-right font-bold text-emerald-700 dark:text-emerald-300">{v2}</span>
+                    <div className="mt-2 space-y-1.5 text-xs tabular-nums">
+                      {active.miniSummary.rows.map(([k, v]) => (
+                        <div key={k} className="flex items-center justify-between gap-2">
+                          <span className="text-slate-600 dark:text-slate-300">{k}</span>
+                          <span className="font-bold text-emerald-700 dark:text-emerald-300">{v}</span>
                         </div>
                       ))}
                     </div>
@@ -655,9 +764,12 @@ export function InteractiveShowcaseSection({
                     className="group overflow-hidden rounded-2xl bg-white p-2 text-left shadow-md transition hover:scale-[1.01] dark:bg-slate-950"
                   >
                     <div className="relative aspect-[16/9] w-full overflow-hidden rounded-xl bg-slate-100 dark:bg-slate-900">
-                      <img
-                        src={active.fig.url}
+                      <ResilientFigureImage
+                        src={active.fig.thumbUrl}
+                        fallbackSrc={active.fig.url}
                         alt={active.fig.title[uiLang]}
+                        code={active.fig.code}
+                        uiLang={uiLang}
                         loading="lazy"
                         className="h-full w-full object-cover object-top"
                       />
@@ -667,7 +779,7 @@ export function InteractiveShowcaseSection({
                         {active.fig.code} · {active.fig.shortLabel[uiLang]}
                       </span>
                       <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#0284c7] dark:text-sky-400">
-                        {t.zoom300}
+                        {t.zoomVisual}
                         <ArrowUpRight className="h-3 w-3" />
                       </span>
                     </div>
@@ -717,13 +829,8 @@ export function InteractiveShowcaseSection({
   );
 }
 
-/** Section 3 on Home Tab: Live Bot Community + 300-DPI Q1 Figures Strip */
-export function BotAndFiguresStrip({
-  uiLang,
-  data,
-  onOpenFigure,
-  onSelectTab,
-}: SharedProps) {
+/** Section 3 on Home Tab: Live Community Bots + Transparency Note & Key Visuals */
+export function BotAndFiguresStrip({ uiLang, data, onOpenFigure, onSelectTab }: SharedProps) {
   const [copied, setCopied] = useState(false);
   const t = HOME_UI[uiLang];
   const tg = data.tgStatus;
@@ -733,9 +840,7 @@ export function BotAndFiguresStrip({
   for (const a of [...(tg?.top_areas ?? []), ...(zalo?.top_areas ?? [])]) {
     mergedAreas.set(a.location_name, (mergedAreas.get(a.location_name) ?? 0) + a.count);
   }
-  const topAreas = [...mergedAreas.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 4);
+  const topAreas = [...mergedAreas.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4);
 
   const handleCopyCmd = () => {
     navigator.clipboard?.writeText("/dangky Hòa Thịnh").catch(() => {});
@@ -746,7 +851,7 @@ export function BotAndFiguresStrip({
   return (
     <section className="bg-white py-14 dark:bg-slate-950">
       <div className="mx-auto grid max-w-[1320px] grid-cols-1 gap-8 px-4 sm:px-6 lg:grid-cols-12">
-        {/* Left: Live Bot Community Card */}
+        {/* Left: Live Community Bot Card */}
         <div className="rounded-[24px] border border-slate-200/90 bg-[#f6fafc] p-6 shadow-xs lg:col-span-5 dark:border-slate-800 dark:bg-slate-900/70">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-base font-extrabold text-slate-900 dark:text-white">{t.botSectionTitle}</h3>
@@ -804,9 +909,7 @@ export function BotAndFiguresStrip({
                 {t.botTopAreas}
               </div>
               <div className="mt-1 text-xs font-bold text-slate-800 dark:text-slate-100">
-                {topAreas.length > 0
-                  ? topAreas.map(([name, cnt]) => `${name} (${cnt})`).join(" · ")
-                  : t.botNoAreas}
+                {topAreas.length > 0 ? topAreas.map(([name, cnt]) => `${name} (${cnt})`).join(" · ") : t.botNoAreas}
               </div>
               <div className="mt-2.5 flex flex-wrap items-center gap-2">
                 <span className="text-[11px] text-slate-500 dark:text-slate-400">{t.botCmdLabel}</span>
@@ -837,332 +940,41 @@ export function BotAndFiguresStrip({
           </div>
         </div>
 
-        {/* Right: Cited Q1 300-DPI Figures Gallery */}
-        <div className="flex flex-col justify-between lg:col-span-7">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-base font-extrabold text-slate-900 dark:text-white">{t.figuresSectionTitle}</h3>
-            <button
-              type="button"
-              onClick={() => onSelectTab("journey")}
-              className="inline-flex items-center gap-1 text-xs font-bold text-[#0284c7] hover:underline dark:text-sky-400"
-            >
-              <span>{uiLang === "vi" ? "Xem đủ 9 hình dẫn chứng" : "All 9 evidence figures"}</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
-          <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
-            {[getFigureById("fig8"), getFigureById("fig6"), getFigureById("p2_fig5")].map((fig) => (
-              <FigureProofCard key={fig.id} fig={fig} uiLang={uiLang} onOpen={onOpenFigure} compact />
-            ))}
-          </div>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-/** Dedicated Tab 1: Model Power & 12h / Warm-Start Mechanics */
-export function ModelPowerTabView({ uiLang, data, onOpenFigure, onOpenHelp, onNavigateDss }: SharedProps) {
-  const m = extractHoldoutNumbers(data.holdout);
-  return (
-    <section className="mx-auto max-w-[1320px] space-y-8 px-4 py-10 sm:px-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <span className="rounded-full bg-sky-100 px-3 py-1 font-mono text-xs font-bold text-[#036486] dark:bg-sky-500/20 dark:text-sky-300">
-            {uiLang === "vi" ? "ĐỘNG CƠ THỦY LỰC – AI TRONG WEBGIS" : "DUAL HYDRAULIC–AI ENGINE"}
-          </span>
-          <h2 className="mt-2.5 text-2xl font-extrabold text-slate-900 sm:text-3xl dark:text-white">
-            {uiLang === "vi"
-              ? "Độ mạnh Mô hình Kép, Cửa sổ 12h & Tách khẩu độ 4 đoạn cống"
-              : "Dual-Engine Power, 12 h / Warm-Start & 4-Segment Culvert Control"}
-          </h2>
-        </div>
-        <button
-          type="button"
-          onClick={() => onNavigateDss()}
-          className="inline-flex items-center gap-2 rounded-full bg-[#0284c7] px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-[#036486]"
-        >
-          <SlidersHorizontal className="h-4 w-4" />
-          <span>{uiLang === "vi" ? "Trực tiếp thử trên Cổng Chuyên gia" : "Test Live in Expert DSS"}</span>
-        </button>
-      </div>
-
-      {/* Table 2: Concise Engine Comparison */}
-      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex items-center justify-between border-b border-slate-200/80 bg-slate-50 px-5 py-3 dark:border-slate-800 dark:bg-slate-800/60">
-          <div className="flex items-center gap-2">
-            <span className="rounded bg-sky-100 px-2 py-0.5 font-mono text-xs font-bold text-sky-800 dark:bg-sky-500/20 dark:text-sky-300">
-              {uiLang === "vi" ? "Bảng 2" : "Table 2"}
-            </span>
-            <span className="text-sm font-bold text-slate-900 dark:text-white">
-              {uiLang === "vi" ? "So sánh tốc độ & độ chính xác 2 động cơ đang chạy trên WebGIS" : "Live WebGIS Dual-Engine Benchmark"}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => onOpenHelp("window12h")}
-            className="inline-flex items-center gap-1 rounded-full border border-slate-300 px-3 py-1 text-xs font-semibold text-slate-700 hover:border-sky-400 hover:text-sky-700 dark:border-slate-700 dark:text-slate-200"
-          >
-            <HelpCircle className="h-3.5 w-3.5" />
-            <span>{uiLang === "vi" ? "Cửa sổ 12h & Warm-Start?" : "12 h vs. Warm-Start?"}</span>
-          </button>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs tabular-nums sm:text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 text-xs uppercase text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                <th className="px-5 py-3">{uiLang === "vi" ? "Chế độ tính trên WebGIS" : "WebGIS Mode"}</th>
-                <th className="px-4 py-3">{uiLang === "vi" ? "Thời gian phản hồi" : "Latency"}</th>
-                <th className="px-4 py-3">{uiLang === "vi" ? "Độ sát Vật lý 150 m" : "150 m Fidelity"}</th>
-                <th className="px-5 py-3">{uiLang === "vi" ? "Khi nào dùng?" : "Best Use"}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              <tr>
-                <td className="px-5 py-3 font-bold text-slate-900 dark:text-white">
-                  <div>{uiLang === "vi" ? "AI Nhanh (12h · màn hình tức thì)" : "Fast-AI (12 h instant)"}</div>
-                  <div className="font-mono text-[11px] font-normal text-slate-500 dark:text-slate-400">fast_lgbm</div>
-                </td>
-                <td className="px-4 py-3 font-mono font-bold text-emerald-700 dark:text-emerald-300">&lt; 280 ms (55–186×)</td>
-                <td className="px-4 py-3 font-mono">
-                  <div>NSE {uiLang === "vi" ? "0,978" : "0.978"} · R² {fmtNum(m.fastR2, 3, uiLang)} ({uiLang === "vi" ? "Lũ 2026" : "2026"})</div>
-                  <div className="font-sans text-[11px] text-slate-500 dark:text-slate-400">
-                    {uiLang === "vi" ? "Càng gần 1,0 càng sát vật lý 2D" : "Closer to 1.0 = closer to 2D physics"}
-                  </div>
-                </td>
-                <td className="px-5 py-3 text-slate-600 dark:text-slate-300">
-                  {uiLang === "vi" ? "Kéo thanh trượt tương tác tức thì S0/S1/S2 & cảnh báo nhanh" : "Instant interactive S0/S1/S2 sliders & rapid alerts"}
-                </td>
-              </tr>
-              <tr>
-                <td className="px-5 py-3 font-bold text-slate-900 dark:text-white">
-                  <div>{uiLang === "vi" ? "LSG-v3 Chi tiết (300 m → 150 m)" : "LSG-v3 Detailed (300 m → 150 m)"}</div>
-                  <div className="font-mono text-[11px] font-normal text-slate-500 dark:text-slate-400">lsg_hybrid</div>
-                </td>
-                <td className="px-4 py-3 font-mono font-bold text-[#0284c7] dark:text-sky-300">
-                  {uiLang === "vi" ? "~1,7–5,6 s (6× nhanh hơn 150m)" : "~1.7–5.6 s (6× faster than 150 m)"}
-                </td>
-                <td className="px-4 py-3 font-mono">
-                  <div>NSE {uiLang === "vi" ? "0,993" : "0.993"} · MAE {uiLang === "vi" ? "3,7 cm" : "3.7 cm"} · R² {fmtNum(m.lsgR2, 3, uiLang)} (2026)</div>
-                  <div className="font-sans text-[11px] text-slate-500 dark:text-slate-400">
-                    {uiLang === "vi" ? "MAE: sai số mực nước trung bình" : "MAE: mean water-depth error"}
-                  </div>
-                </td>
-                <td className="px-5 py-3 text-slate-600 dark:text-slate-300">
-                  {uiLang === "vi" ? "Tách khẩu độ 4 đoạn cống, siêu lũ OOD, vẽ đê/rào mới & nối nhiều ngày Warm-Start" : "4-segment culvert design, OOD floods, custom barriers & multi-day Warm-Start"}
-                </td>
-              </tr>
-              <tr>
-                <td className="px-5 py-3 font-medium text-slate-600 dark:text-slate-400">
-                  {uiLang === "vi" ? "Vật lý 2D chuẩn 150 m (Gốc đối chứng)" : "Full 150 m 2D Physics (Reference)"}
-                </td>
-                <td className="px-4 py-3 font-mono text-slate-500">{uiLang === "vi" ? "~40.000 ms (1×)" : "~40,000 ms (1×)"}</td>
-                <td className="px-4 py-3 font-mono text-slate-500">{uiLang === "vi" ? "Chuẩn gốc (Reference)" : "Reference Ground Truth"}</td>
-                <td className="px-5 py-3 text-slate-500">
-                  {uiLang === "vi" ? "Chỉ dùng làm chuẩn huấn luyện & đối chiếu độ chính xác" : "Ground-truth solver benchmark"}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Concise 3-card feature strip (12h vs Warm-start, 4-segment culverts, 3 infra states) */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-        {[
-          {
-            icon: Clock,
-            title: uiLang === "vi" ? "Cửa sổ 12 giờ & Nối chuỗi Warm-Start" : "12 h Window & Multi-Day Warm-Start",
-            desc:
-              uiLang === "vi"
-                ? "Chuẩn hóa 12h để phản hồi dưới 280 ms. Khi lũ kéo dài nhiều ngày (2025: 125,6h; 2026: lũ kép), Warm-Start giữ mực nước tồn lưu giữa các chu kỳ."
-                : "12 h peak window yields < 280 ms latency; Warm-Start preserves residual water across multi-day storms (125.6 h in 2025; Nov 2026 double pulse).",
-          },
-          {
-            icon: Layers,
-            title: uiLang === "vi" ? "Tách riêng khẩu độ 4 đoạn cống" : "4 Independent Culvert Segments",
-            desc:
-              uiLang === "vi"
-                ? "Thay vì 1 hệ số chung, WebGIS cho chỉnh riêng từng phân đoạn cống dọc CT.01 cùng khẩu độ QL.1A và đường sắt để mở đúng điểm nghẽn."
-                : "Adjust each of 4 CT.01 culvert segments independently alongside QL.1A and railway openings for targeted bottleneck relief.",
-          },
-          {
-            icon: Cpu,
-            title: uiLang === "vi" ? "Đối chứng S0 / S1 / S2 & Truyền lũ VPMC" : "S0 / S1 / S2 Counterfactuals & VPMC",
-            desc:
-              uiLang === "vi"
-                ? "So sánh trực tiếp đất tự nhiên (S0), trước cao tốc (S1) và có cao tốc (S2), đầu vào nối trực tiếp từ lưu lượng xả 2 hồ EVN."
-                : "Directly compares natural ground (S0), pre-expressway (S1), and CT.01 (S2) driven by routed dual-reservoir EVN SCADA inflow.",
-          },
-        ].map((card) => (
-          <div
-            key={card.title}
-            className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900"
-          >
-            <card.icon className="h-5 w-5 text-[#0284c7] dark:text-sky-400" />
-            <h3 className="mt-3 text-sm font-extrabold text-slate-900 dark:text-white">{card.title}</h3>
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">{card.desc}</p>
-          </div>
-        ))}
-      </div>
-
-      {/* Cited Figures for Tab 2 */}
-      <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
-        <FigureProofCard fig={getFigureById("fig6")} uiLang={uiLang} onOpen={onOpenFigure} compact />
-        <FigureProofCard fig={getFigureById("fig7")} uiLang={uiLang} onOpen={onOpenFigure} compact />
-        <FigureProofCard fig={getFigureById("p2_fig5")} uiLang={uiLang} onOpen={onOpenFigure} compact />
-      </div>
-    </section>
-  );
-}
-
-/** Dedicated Tab 2: Out-of-Time 2026 Flood Validation (Strict Zero-Leakage Proof) */
-export function Validation2026TabView({ uiLang, data, onOpenFigure, onOpenHelp, onNavigateDss }: SharedProps) {
-  const [showHashes, setShowHashes] = useState(false);
-  const m = extractHoldoutNumbers(data.holdout);
-  const limitations =
-    uiLang === "vi"
-      ? data.holdout?.web_highlights?.limitations_vi ?? []
-      : data.holdout?.web_highlights?.limitations_en ?? [];
-
-  return (
-    <section className="mx-auto max-w-[1320px] space-y-8 px-4 py-10 sm:px-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 font-mono text-xs font-bold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
-            <Lock className="h-3.5 w-3.5" />
-            {uiLang === "vi"
-              ? `KHÓA DỮ LIỆU ≤ ${m.trainingCutoff} · KHÔNG TỰ SUY RA`
-              : `STRICTLY FROZEN ≤ ${m.trainingCutoff} · ZERO DATA LEAKAGE`}
-          </span>
-          <h2 className="mt-2.5 text-2xl font-extrabold text-slate-900 sm:text-3xl dark:text-white">
-            {uiLang === "vi"
-              ? "Kiểm chứng Độc lập khi Áp dụng với Trận Lũ thật Tháng 11/2026"
-              : "Independent Out-of-Time Validation on the Real Nov 2026 Flood"}
-          </h2>
-        </div>
-        <button
-          type="button"
-          onClick={() => onNavigateDss(DSS_PRESET_QUERIES.nov2026)}
-          className="inline-flex items-center gap-2 rounded-full bg-[#0284c7] px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-[#036486]"
-        >
-          <span>{uiLang === "vi" ? "Chạy ngay kịch bản Lũ kép 11/2026" : "Run Nov 2026 Scenario Live"}</span>
-          <ArrowRight className="h-4 w-4" />
-        </button>
-      </div>
-
-      {/* Crisp 3-Step Zero-Leakage Protocol Strip */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-        {[
-          {
-            step: "01",
-            title: uiLang === "vi" ? "Chỉ học dữ liệu cũ (2019–2025)" : "Trained Strictly on 2019–2025",
-            desc:
-              uiLang === "vi"
-                ? "Toàn bộ 8 trọng số AI & 4 lưới thủy lực huấn luyện trên 9 trận lũ ≤ 2025."
-                : "All 8 AI weights & 4 hydraulic meshes trained exclusively on 9 historical floods ≤ 2025.",
-            accent: "border-slate-200 dark:border-slate-800",
-          },
-          {
-            step: "02",
-            title: uiLang === "vi" ? "Đóng băng mã băm SHA-256" : "Frozen with SHA-256 Checksums",
-            desc: `w7_2026_used_to_fit = ${String(m.w7UsedToFit)} · model_modified = ${String(m.modelModified)}`,
-            accent: "border-sky-300 dark:border-sky-500/50",
-          },
-          {
-            step: "03",
-            title: uiLang === "vi" ? "Dự đoán độc lập Lũ kép 11/2026" : "Predicted Unseen Nov 2026 Flood",
-            desc:
-              uiLang === "vi"
-                ? `Khớp ${fmtNum(m.warmAgreePct, 1, uiLang)}% diện tích ngập dài ngày & đúng dấu 2 đỉnh Củng Sơn.`
-                : `${fmtNum(m.warmAgreePct, 1, uiLang)}% multi-day area match & exact double-pulse signs at Cung Son.`,
-            accent: "border-emerald-300 dark:border-emerald-500/50",
-          },
-        ].map((st) => (
-          <div
-            key={st.step}
-            className={`rounded-2xl border-2 bg-white p-5 shadow-xs dark:bg-slate-900 ${st.accent}`}
-          >
-            <div className="font-mono text-xs font-bold text-[#0284c7] dark:text-sky-400">STEP {st.step}</div>
-            <div className="mt-1 text-sm font-extrabold text-slate-900 dark:text-white">{st.title}</div>
-            <p className="mt-1 font-mono text-xs text-slate-600 dark:text-slate-400">{st.desc}</p>
-          </div>
-        ))}
-      </div>
-
-      {/* Main Quantitative Proof Table + Expandable SHA-256 & Honest Limitations */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div className="space-y-4 lg:col-span-8">
-          <Validation2026CompactTable uiLang={uiLang} holdout={data.holdout} onOpenHelp={onOpenHelp} />
-
-          <FigureProofCard fig={getFigureById("fig8")} uiLang={uiLang} onOpen={onOpenFigure} />
-        </div>
-
-        <div className="space-y-4 lg:col-span-4">
-          {/* Frozen SHA-256 Artifacts Box */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-sm font-extrabold text-slate-900 dark:text-white">
-                <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                <span>{uiLang === "vi" ? "Niêm phong SHA-256" : "SHA-256 Frozen Weights"}</span>
-              </div>
-              <span className="rounded-full bg-emerald-100 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
-                {m.frozenArtifacts.length || 12} files
+        {/* Right: Student Ownership & Transparency Card + 3 Key Visuals */}
+        <div className="flex flex-col justify-between gap-4 lg:col-span-7">
+          <div className="rounded-2xl border border-amber-200/90 bg-amber-50/55 p-5 dark:border-amber-500/30 dark:bg-amber-950/20">
+            <div className="flex items-center gap-2 text-sm font-extrabold text-amber-900 dark:text-amber-300">
+              <HeartHandshake className="h-4 w-4" />
+              <span>
+                {uiLang === "vi"
+                  ? "Vì sao mình làm dự án này & Giới hạn trung thực"
+                  : "Why I Built This & Honest Limits"}
               </span>
             </div>
-            <div className="mt-3 space-y-1.5 font-mono text-[11px]">
-              {(showHashes ? m.frozenArtifacts : m.frozenArtifacts.slice(0, 5)).map((art) => {
-                const fname = art.relative_path.split("/").pop() ?? art.relative_path;
-                return (
-                  <div
-                    key={art.relative_path}
-                    className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5 dark:bg-slate-800/70"
-                  >
-                    <span className="truncate text-slate-700 dark:text-slate-200" title={art.relative_path}>
-                      {fname}
-                    </span>
-                    <span className="shrink-0 text-sky-700 dark:text-sky-300">{art.sha256.slice(0, 10)}…</span>
-                  </div>
-                );
-              })}
-            </div>
-            {m.frozenArtifacts.length > 5 && (
+            <p className="mt-2 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
+              {uiLang === "vi"
+                ? "Mình là học sinh THPT ở Phú Yên, trực tiếp đi ghi nhận 12 vị trí cầu/cống, thu thập dữ liệu mở về xả đập và thời tiết, rồi xây dựng giao diện cùng bot Zalo/Telegram để hỗ trợ bà con tra cứu ngập sớm. Công cụ dùng bản đồ cao độ mở 30 m nên chỉ phục vụ tham khảo bước đầu — khi có thiên tai, xin luôn ưu tiên hướng dẫn sơ tán của chính quyền địa phương."
+                : "As a high-school student from Phu Yen, I personally visited 12 local bridge and culvert points, compiled public dam-release and weather records, and built this web map plus Zalo/Telegram bots to help neighbors check flood risk earlier. Because it relies on open 30 m elevation maps, it is strictly a reference tool—official local disaster-prevention orders always come first."}
+            </p>
+          </div>
+
+          <div>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-base font-extrabold text-slate-900 dark:text-white">{t.figuresSectionTitle}</h3>
               <button
                 type="button"
-                onClick={() => setShowHashes((v) => !v)}
-                className="mt-3 w-full rounded-lg border border-slate-200 py-1.5 text-xs font-bold text-[#0284c7] hover:bg-sky-50 dark:border-slate-700 dark:text-sky-300 dark:hover:bg-slate-800"
+                onClick={() => onSelectTab("journey")}
+                className="inline-flex items-center gap-1 text-xs font-bold text-[#0284c7] hover:underline dark:text-sky-400"
               >
-                {showHashes
-                  ? uiLang === "vi"
-                    ? "Thu gọn danh sách"
-                    : "Show fewer"
-                  : uiLang === "vi"
-                    ? `Xem đủ ${m.frozenArtifacts.length} mã SHA-256`
-                    : `Show all ${m.frozenArtifacts.length} hashes`}
+                <span>{uiLang === "vi" ? "Xem cả 4 hình & hành trình" : "See all 4 visuals & journey"}</span>
+                <ArrowRight className="h-3.5 w-3.5" />
               </button>
-            )}
-          </div>
-
-          {/* Honest Scientific Limitations */}
-          <div className="rounded-2xl border border-amber-200/90 bg-amber-50/50 p-5 dark:border-amber-500/30 dark:bg-amber-950/20">
-            <div className="text-xs font-extrabold uppercase tracking-wide text-amber-900 dark:text-amber-300">
-              {uiLang === "vi" ? "Giới hạn khoa học trung thực" : "Honest Scientific Boundaries"}
             </div>
-            <ul className="mt-2.5 space-y-2 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
-              {(limitations.length > 0
-                ? limitations
-                : [
-                    uiLang === "vi"
-                      ? "Radar Sentinel-1 băng C bị che khuất dưới tán cây/đô thị, nên luôn báo cáo song song toàn vùng & vùng quang."
-                      : "C-band Sentinel-1 faces canopy/urban occlusion; both full-scene and open-surface scores are reported.",
-                  ]
-              ).map((item) => (
-                <li key={item} className="flex items-start gap-2">
-                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-600 dark:bg-amber-400" />
-                  <span>{item}</span>
-                </li>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              {[getFigureById("fig1"), getFigureById("fig6"), getFigureById("fig8")].map((fig) => (
+                <FigureProofCard key={fig.id} fig={fig} uiLang={uiLang} onOpen={onOpenFigure} compact />
               ))}
-            </ul>
+            </div>
           </div>
         </div>
       </div>
@@ -1170,121 +982,8 @@ export function Validation2026TabView({ uiLang, data, onOpenFigure, onOpenHelp, 
   );
 }
 
-/** Dedicated Tab 3: Development Journey & Curated 9-Figure Proof Gallery */
-export function JourneyTabView({ uiLang, onOpenFigure }: SharedProps) {
-  const [figFilter, setFigFilter] = useState<"all" | FigureCategory>("all");
-  const countByCat = (cat: FigureCategory) => Q1_FIGURES.filter((f) => f.category === cat).length;
-  const visibleFigures = figFilter === "all" ? Q1_FIGURES : Q1_FIGURES.filter((f) => f.category === figFilter);
-  const filterTabs: Array<{ id: "all" | FigureCategory; label: string }> = [
-    { id: "all", label: uiLang === "vi" ? `Tất cả (${Q1_FIGURES.length})` : `All (${Q1_FIGURES.length})` },
-    { id: "causal", label: uiLang === "vi" ? `Nhân quả & Địa hình (${countByCat("causal")})` : `Causal & Terrain (${countByCat("causal")})` },
-    { id: "engine_defense", label: uiLang === "vi" ? `Mô hình & Giải pháp 3 lớp (${countByCat("engine_defense")})` : `Models & 3-Layer Defense (${countByCat("engine_defense")})` },
-    { id: "holdout2026", label: uiLang === "vi" ? `Kiểm chứng 2026 (${countByCat("holdout2026")})` : `2026 Holdout (${countByCat("holdout2026")})` },
-  ];
-
-  const milestones = [
-    {
-      ver: uiLang === "vi" ? "GĐ 1 · Dữ liệu Thực" : "Phase 1 · Real Data",
-      title: uiLang === "vi" ? "Hợp nhất EVN SCADA, DEM 30 m & Vệ tinh Sentinel-1" : "EVN SCADA, 30 m DEM & Sentinel-1 RTC",
-      detail:
-        uiLang === "vi"
-          ? "Thu thập 1.797 bản ghi vận hành hồ Sông Ba Hạ & Sông Hinh (2020–2025), chuẩn hóa 11 cảnh ảnh radar 3 trạng thái và mạng lưới đường CT.01/QL.1A."
-          : "Compiled 1,797 EVN reservoir records (2020–2025), 11 three-state Sentinel-1 RTC masks, and OSM road corridors.",
-    },
-    {
-      ver: uiLang === "vi" ? "GĐ 2 · Kiểm định Nhân quả" : "Phase 2 · Causal Audit",
-      title: uiLang === "vi" ? "Tách bạch khách quan CT.01, QL.1A & Địa hình" : "Objective CT.01 vs. QL.1A Attribution",
-      detail:
-        uiLang === "vi"
-          ? "Dùng DiD kèm đối chứng Placebo 2020–2021 và TreeSHAP — chứng minh khoa học không quy chụp cảm tính cho cao tốc."
-          : "Applied spatial-block DiD with pre-construction placebos and TreeSHAP for rigorous, non-biased attribution.",
-    },
-    {
-      ver: uiLang === "vi" ? "GĐ 3 · WebGIS v3.0" : "Phase 3 · WebGIS v3.0",
-      title: uiLang === "vi" ? "Động cơ kép AI Nhanh + LSG-v3 & 2 Cổng GIS" : "Dual-Engine Fast-AI + LSG-v3 & Dual Portals",
-      detail:
-        uiLang === "vi"
-          ? "Khơi dòng lưới 300 m đạt NSE = 0,993, tách khẩu độ 4 đoạn cống và phát hành 2 giao diện chuyên biệt /citizen & /dss."
-          : "Built channel-carved 300 m LSG-v3 (NSE 0.993), 4-segment culvert controls, and /citizen + /dss portals.",
-    },
-    {
-      ver: uiLang === "vi" ? "GĐ 4 · v3.1 Thực chiến" : "Phase 4 · v3.1 Live",
-      title: uiLang === "vi" ? "Bot Telegram/Zalo Live & Kiểm chứng Lũ 11/2026" : "Live Telegram/Zalo Bots & 2026 Holdout",
-      detail:
-        uiLang === "vi"
-          ? "Triển khai cảnh báo tự động tới từng hộ dân, lọc ảnh báo ngập bằng AI và vượt qua bài kiểm tra độc lập Lũ kép 11/2026."
-          : "Launched automated resident alerts, AI field-report triage, and passed independent Nov 2026 holdout validation.",
-    },
-  ];
-
-  return (
-    <section className="mx-auto max-w-[1320px] space-y-10 px-4 py-10 sm:px-6">
-      <div>
-        <span className="rounded-full bg-teal-100 px-3 py-1 font-mono text-xs font-bold text-teal-800 dark:bg-teal-500/20 dark:text-teal-300">
-          {uiLang === "vi" ? "QUÁ TRÌNH PHÁT TRIỂN CÔNG TRÌNH" : "ENGINEERING EVOLUTION"}
-        </span>
-        <h2 className="mt-2.5 text-2xl font-extrabold text-slate-900 sm:text-3xl dark:text-white">
-          {uiLang === "vi"
-            ? "4 Chặng Xây dựng BaHa-FloodGuard & Bộ 9 Hình Dẫn chứng 300-DPI"
-            : "4 Development Milestones & 9 Cited 300-DPI Evidence Figures"}
-        </h2>
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
-        {milestones.map((ms) => (
-          <div
-            key={ms.ver}
-            className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900"
-          >
-            <span className="inline-block rounded-md bg-sky-50 px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#036486] dark:bg-sky-500/20 dark:text-sky-300">
-              {ms.ver}
-            </span>
-            <h3 className="mt-2.5 text-sm font-extrabold text-slate-900 dark:text-white">{ms.title}</h3>
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">{ms.detail}</p>
-          </div>
-        ))}
-      </div>
-
-      <div>
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
-            {uiLang === "vi"
-              ? "9 Hình dẫn chứng gốc 300-DPI (Nghiên cứu 1, Giải pháp 3 lớp & Kiểm chứng 2026)"
-              : "9 Original 300-DPI Evidence Figures (Study 1, 3-Layer Defense & 2026 Audit)"}
-          </h3>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {filterTabs.map((ft) => {
-              const active = figFilter === ft.id;
-              return (
-                <button
-                  key={ft.id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setFigFilter(ft.id)}
-                  className={`rounded-full border px-3 py-1 text-xs font-bold transition-colors ${
-                    active
-                      ? "border-[#0284c7] bg-[#0284c7] text-white dark:border-sky-500 dark:bg-sky-500"
-                      : "border-slate-200 bg-white text-slate-600 hover:border-sky-300 hover:text-[#036486] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
-                  }`}
-                >
-                  {ft.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          {visibleFigures.map((fig) => (
-            <FigureProofCard key={fig.id} fig={fig} uiLang={uiLang} onOpen={onOpenFigure} />
-          ))}
-        </div>
-      </div>
-    </section>
-  );
-}
-
-/** Dedicated Tab 4: Community Telegram & Zalo Bot Hub */
-export function BotsTabView({ uiLang, data }: SharedProps) {
+/** Tab 2: Community Alerts & How Neighbors Use It */
+export function BotsTabView({ uiLang, data, onNavigateCitizen }: SharedProps) {
   const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
   const t = HOME_UI[uiLang];
   const tg = data.tgStatus;
@@ -1293,11 +992,50 @@ export function BotsTabView({ uiLang, data }: SharedProps) {
   const totalInDomain = (tg?.in_domain_subscribers ?? 0) + (zalo?.in_domain_subscribers ?? 0);
   const totalAlerts = (tg?.total_alerts_sent ?? 0) + (zalo?.total_alerts_sent ?? 0);
 
+  const steps = [
+    {
+      num: "1",
+      title: uiLang === "vi" ? "Quét mã QR bằng Zalo hoặc Telegram" : "Scan the QR code in Zalo or Telegram",
+      desc:
+        uiLang === "vi"
+          ? "Không cần tải thêm ứng dụng lạ hay tạo tài khoản mới — tiện cho cả bố mẹ và người lớn tuổi."
+          : "No extra app download or signup required—easy for parents and older relatives.",
+    },
+    {
+      num: "2",
+      title: uiLang === "vi" ? "Nhắn /dangky kèm tên xã của nhà mình" : "Send /dangky followed by your commune",
+      desc:
+        uiLang === "vi"
+          ? "Ví dụ: /dangky Hòa Thịnh. Bot sẽ lưu khu vực để gửi tin đúng nơi bạn sống."
+          : "Example: /dangky Hoa Thinh. The bot saves your area to send relevant local warnings.",
+    },
+    {
+      num: "3",
+      title: uiLang === "vi" ? "Nhận cảnh báo sớm & chia sẻ ảnh đường ngập" : "Get alerts & share flooded-road photos",
+      desc:
+        uiLang === "vi"
+          ? "Khi mưa to hoặc hồ xả lũ mạnh, bot tự nhắn tin báo sớm. Bạn cũng có thể gửi ảnh điểm ngập thật để cảnh báo bà con."
+          : "Receive automatic heads-up messages when rain or dam releases rise, or report real flooding with a photo.",
+    },
+  ];
+
   const commands = [
-    { cmd: "/dangky Hòa Thịnh", desc: uiLang === "vi" ? "Đăng ký nhận cảnh báo tự động theo tên xã" : "Subscribe to automated commune alerts" },
-    { cmd: "/ngap Hòa Thịnh", desc: uiLang === "vi" ? "Tra cứu nhanh tình trạng ngập hiện tại" : "Instant flood status lookup" },
-    { cmd: "/baocao", desc: uiLang === "vi" ? "Gửi ảnh & tọa độ báo ngập lên WebGIS" : "Submit geo-tagged flood report to WebGIS" },
-    { cmd: "/tongquan", desc: uiLang === "vi" ? "Xem tổng quan xả đập & mưa toàn lưu vực" : "Basin-wide dam & rain summary" },
+    {
+      cmd: "/dangky Hòa Thịnh",
+      desc: uiLang === "vi" ? "Đăng ký nhận tin cảnh báo theo tên xã" : "Subscribe to warnings for your commune",
+    },
+    {
+      cmd: "/ngap Hòa Thịnh",
+      desc: uiLang === "vi" ? "Xem nhanh tình hình mưa và nguy cơ ngập" : "Check current rain and flood risk",
+    },
+    {
+      cmd: "/baocao",
+      desc: uiLang === "vi" ? "Gửi ảnh và vị trí chỗ ngập lên bản đồ chung" : "Send a flood photo & location to the map",
+    },
+    {
+      cmd: "/tongquan",
+      desc: uiLang === "vi" ? "Xem tóm tắt lượng mưa & xả đập 2 hồ" : "Quick summary of rain and dam releases",
+    },
   ];
 
   const copyCommand = (cmd: string) => {
@@ -1310,15 +1048,20 @@ export function BotsTabView({ uiLang, data }: SharedProps) {
     <section className="mx-auto max-w-[1320px] space-y-8 px-4 py-10 sm:px-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 font-mono text-xs font-bold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
-            <Sparkles className="h-3.5 w-3.5" />
-            LIVE OPERATIONAL TELEMETRY
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
+            <HeartHandshake className="h-3.5 w-3.5" />
+            {uiLang === "vi" ? "MIỄN PHÍ CHO CỘNG ĐỒNG" : "FREE COMMUNITY SERVICE"}
           </span>
           <h2 className="mt-2.5 text-2xl font-extrabold text-slate-900 sm:text-3xl dark:text-white">
             {uiLang === "vi"
-              ? "Mạng lưới Bot Cảnh báo Cộng đồng Telegram & Zalo"
-              : "Telegram & Zalo Automated Community Flood Alert Bots"}
+              ? "Nhận cảnh báo ngập tự động qua Zalo & Telegram"
+              : "Automated Flood Alerts on Zalo & Telegram"}
           </h2>
+          <p className="mt-2 max-w-2xl text-sm text-slate-600 dark:text-slate-300">
+            {uiLang === "vi"
+              ? "Mục tiêu lớn nhất của dự án là giúp bà con vùng hạ du biết sớm khi nào nước có thể dâng để kịp kê cao đồ đạc và chọn đường đi an toàn."
+              : "The main goal of this project is helping families downstream hear earlier when water may rise—so they can move belongings and pick safer routes."}
+          </p>
         </div>
         <button
           type="button"
@@ -1331,11 +1074,27 @@ export function BotsTabView({ uiLang, data }: SharedProps) {
         </button>
       </div>
 
-      {/* Aggregate Live Counters */}
+      {/* 3 Simple Onboarding Steps */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        {steps.map((st) => (
+          <div
+            key={st.num}
+            className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900"
+          >
+            <div className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[#0284c7] font-mono text-xs font-bold text-white">
+              {st.num}
+            </div>
+            <h3 className="mt-3 text-sm font-extrabold text-slate-900 dark:text-white">{st.title}</h3>
+            <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">{st.desc}</p>
+          </div>
+        ))}
+      </div>
+
+      {/* Live Usage Counters */}
       <div className="grid grid-cols-1 gap-4 tabular-nums sm:grid-cols-3">
         <div className="rounded-2xl border border-sky-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
           <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-            {uiLang === "vi" ? "Tổng hộ đăng ký trực tuyến" : "Total Active Subscribers"}
+            {uiLang === "vi" ? "Tổng số hộ đang đăng ký" : "Total Active Subscribers"}
           </div>
           <div className="mt-1 font-mono text-4xl font-extrabold text-[#0284c7] dark:text-sky-400">
             {tg && zalo ? totalSubs : tg || zalo ? `${totalSubs}+` : "—"}
@@ -1346,7 +1105,7 @@ export function BotsTabView({ uiLang, data }: SharedProps) {
         </div>
         <div className="rounded-2xl border border-teal-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
           <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-            {uiLang === "vi" ? "Hộ nằm trong vùng hạ du Sông Ba" : "Inside Lower Song Ba Floodplain"}
+            {uiLang === "vi" ? "Hộ nằm trong vùng hạ du Sông Ba" : "Households Inside the Lower Basin"}
           </div>
           <div className="mt-1 font-mono text-4xl font-extrabold text-teal-700 dark:text-teal-400">
             {tg || zalo ? totalInDomain : "—"}
@@ -1355,20 +1114,20 @@ export function BotsTabView({ uiLang, data }: SharedProps) {
         </div>
         <div className="rounded-2xl border border-emerald-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
           <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-            {uiLang === "vi" ? "Tổng lượt phát cảnh báo tự động" : "Automated Alerts Dispatched"}
+            {uiLang === "vi" ? "Lượt tin cảnh báo đã gửi" : "Alert Messages Delivered"}
           </div>
           <div className="mt-1 font-mono text-4xl font-extrabold text-emerald-700 dark:text-emerald-400">
             {tg || zalo ? totalAlerts : "—"}
           </div>
           <div className="mt-1 text-xs text-slate-500">
-            {(tg?.total_broadcasts ?? 0) + (zalo?.total_broadcasts ?? 0)} {uiLang === "vi" ? "đợt phát tin" : "broadcasts"}
+            {(tg?.total_broadcasts ?? 0) + (zalo?.total_broadcasts ?? 0)}{" "}
+            {uiLang === "vi" ? "đợt gửi tin" : "alert rounds"}
           </div>
         </div>
       </div>
 
-      {/* 2 Side-by-Side QR & Registration Cards */}
+      {/* 2 Side-by-Side QR Cards */}
       <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-        {/* Telegram Card */}
         <div className="flex flex-col justify-between gap-5 rounded-[24px] border-2 border-sky-200 bg-white p-6 shadow-sm sm:flex-row dark:border-sky-500/40 dark:bg-slate-900">
           <div className="flex-1 space-y-3">
             <div className="flex items-center gap-2">
@@ -1381,19 +1140,22 @@ export function BotsTabView({ uiLang, data }: SharedProps) {
                     : "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
                 }`}
               >
-                {tg?.running ? "Online" : uiLang === "vi" ? "Chờ kết nối" : "Standby"}
+                {tg?.running ? (uiLang === "vi" ? "Đang chạy" : "Online") : uiLang === "vi" ? "Tạm nghỉ" : "Standby"}
               </span>
             </div>
             <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
               {uiLang === "vi"
-                ? "Hỗ trợ gửi vị trí GPS trực tiếp trên điện thoại, mở bản đồ tương tác ngay trong Telegram và nhận cảnh báo sớm khi mưa ≥ 100 mm/24h hoặc có công điện xả đập."
-                : "Supports one-tap GPS sharing, in-chat interactive flood map, and early alerts when forecast rain ≥ 100 mm/24h or dam dispatch activates."}
+                ? "Cho phép gửi vị trí GPS trực tiếp để kiểm tra nhanh tình trạng ngập quanh nhà và nhận tin khi mưa vượt 100 mm/24 giờ hoặc hồ xả lũ lớn."
+                : "Share your live GPS pin to check nearby flood risk, and get alerts when forecast rain reaches 100 mm/24 h or dam releases climb."}
             </p>
             <div className="font-mono text-xs text-slate-700 dark:text-slate-200">
               {uiLang === "vi" ? "Đang đăng ký:" : "Active:"} <b>{tg?.active_subscribers ?? "—"}</b> {t.botHouseholds}
               {tg?.top_areas && tg.top_areas.length > 0 && (
                 <div className="mt-1 text-[11px] text-slate-500">
-                  {tg.top_areas.slice(0, 3).map((a) => `${a.location_name}: ${a.count}`).join(" · ")}
+                  {tg.top_areas
+                    .slice(0, 3)
+                    .map((a) => `${a.location_name}: ${a.count}`)
+                    .join(" · ")}
                 </div>
               )}
             </div>
@@ -1419,7 +1181,6 @@ export function BotsTabView({ uiLang, data }: SharedProps) {
           />
         </div>
 
-        {/* Zalo Card */}
         <div className="flex flex-col justify-between gap-5 rounded-[24px] border-2 border-teal-200 bg-white p-6 shadow-sm sm:flex-row dark:border-teal-500/40 dark:bg-slate-900">
           <div className="flex-1 space-y-3">
             <div className="flex items-center gap-2">
@@ -1432,19 +1193,23 @@ export function BotsTabView({ uiLang, data }: SharedProps) {
                     : "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
                 }`}
               >
-                {zalo?.running ? "Online" : uiLang === "vi" ? "Chờ kết nối" : "Standby"}
+                {zalo?.running ? (uiLang === "vi" ? "Đang chạy" : "Online") : uiLang === "vi" ? "Tạm nghỉ" : "Standby"}
               </span>
             </div>
             <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
               {uiLang === "vi"
-                ? "Thiết kế tối ưu cho người dân địa phương dùng Zalo hàng ngày: nhắn tên xã để nhận ảnh bản đồ ngập 6 km, đăng ký nhận tin tự động và báo cáo ngập ngay trong hộp chat."
-                : "Tailored for local residents using Zalo daily: message any commune name to receive a 6 km flood map image, subscribe, or report incidents."}
+                ? "Thiết kế riêng cho bà con quen dùng Zalo mỗi ngày: nhắn tên xã để xem ảnh bản đồ ngập khu vực lân cận, nhận cảnh báo tự động và báo điểm ngập."
+                : "Built for neighbors who use Zalo every day: message your commune name to receive a local flood map snapshot, alerts, or share road flooding."}
             </p>
             <div className="font-mono text-xs text-slate-700 dark:text-slate-200">
-              {uiLang === "vi" ? "Đang đăng ký:" : "Active:"} <b>{zalo?.active_subscribers ?? "—"}</b> {t.botHouseholds}
+              {uiLang === "vi" ? "Đang đăng ký:" : "Active:"} <b>{zalo?.active_subscribers ?? "—"}</b>{" "}
+              {t.botHouseholds}
               {zalo?.top_areas && zalo.top_areas.length > 0 && (
                 <div className="mt-1 text-[11px] text-slate-500">
-                  {zalo.top_areas.slice(0, 3).map((a) => `${a.location_name}: ${a.count}`).join(" · ")}
+                  {zalo.top_areas
+                    .slice(0, 3)
+                    .map((a) => `${a.location_name}: ${a.count}`)
+                    .join(" · ")}
                 </div>
               )}
             </div>
@@ -1466,11 +1231,15 @@ export function BotsTabView({ uiLang, data }: SharedProps) {
         </div>
       </div>
 
-      {/* Quick Command Reference */}
+      {/* Quick Commands */}
       <div className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
         <div className="mb-3 flex items-center gap-2 text-sm font-extrabold text-slate-900 dark:text-white">
           <Waves className="h-4 w-4 text-[#0284c7]" />
-          <span>{uiLang === "vi" ? "Cú pháp lệnh dùng chung trên cả Telegram & Zalo (Bấm để sao chép)" : "Shared Bot Commands (Click to Copy)"}</span>
+          <span>
+            {uiLang === "vi"
+              ? "Các lệnh dùng chung trên Telegram & Zalo (bấm để sao chép)"
+              : "Shared bot commands (click to copy)"}
+          </span>
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {commands.map((item) => (
@@ -1490,6 +1259,502 @@ export function BotsTabView({ uiLang, data }: SharedProps) {
               </div>
               <span className="mt-1 text-[11px] text-slate-600 dark:text-slate-400">{item.desc}</span>
             </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Citizen Photo Reporting Callout */}
+      <div className="flex flex-col items-start justify-between gap-4 rounded-2xl border border-sky-200 bg-sky-50/70 p-5 sm:flex-row sm:items-center dark:border-sky-500/30 dark:bg-sky-950/30">
+        <div className="flex items-start gap-3">
+          <div className="rounded-xl bg-white p-2.5 text-[#0284c7] shadow-xs dark:bg-slate-900 dark:text-sky-300">
+            <Camera className="h-5 w-5" />
+          </div>
+          <div>
+            <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+              {uiLang === "vi"
+                ? "Thấy đoạn đường nào đang ngập? Gửi báo cáo giúp hàng xóm"
+                : "See a flooded street nearby? Share a quick report"}
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+              {uiLang === "vi"
+                ? "Mở Cổng Tra cứu cho Người dân để ghim vị trí ngập và tải ảnh hiện trường trực tiếp lên bản đồ chung."
+                : "Open the Resident Flood Map to pin a flooded spot and post a photo directly onto the community map."}
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onNavigateCitizen}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#0284c7] px-5 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-[#036486]"
+        >
+          <span>{t.citizenCardCta}</span>
+          <ArrowRight className="h-4 w-4" />
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/** Tab 3: How It Works (Grade-12 Accessible Explanation) */
+export function ModelPowerTabView({ uiLang, onOpenFigure, onOpenHelp, onNavigateDss }: SharedProps) {
+  const pipelineSteps = [
+    {
+      step: "01",
+      title: uiLang === "vi" ? "Thu thập dữ liệu đầu vào" : "Gather public inputs",
+      desc:
+        uiLang === "vi"
+          ? "Lấy lượng mưa dự báo, mực nước triều cửa biển và số liệu xả lũ công khai của hai hồ Sông Ba Hạ & Sông Hinh."
+          : "Pull rainfall forecasts, river-mouth tides, and public release logs from Song Ba Ha and Song Hinh dams.",
+    },
+    {
+      step: "02",
+      title: uiLang === "vi" ? "Tính cách nước tràn qua địa hình & cống" : "Model water flowing around roads",
+      desc:
+        uiLang === "vi"
+          ? "Dùng bản đồ cao độ mở và phương trình dòng chảy cơ bản để ước tính nước đi đâu và bị dềnh ở đâu khi gặp đường cao, cống hẹp."
+          : "Use open ground elevation and basic water-flow equations to estimate where water spreads and backs up behind raised roads.",
+    },
+    {
+      step: "03",
+      title: uiLang === "vi" ? "Hiển thị nhanh & gửi cảnh báo" : "Show results fast & notify residents",
+      desc:
+        uiLang === "vi"
+          ? "Đổi kết quả sang bản đồ màu dễ đọc theo độ sâu, đồng thời rút gọn thành tin nhắn ngắn gọn trên Zalo và Telegram."
+          : "Turn depth grids into clear color-coded maps and short plain-language alerts on Zalo and Telegram.",
+    },
+  ];
+
+  return (
+    <section className="mx-auto max-w-[1320px] space-y-8 px-4 py-10 sm:px-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <span className="rounded-full bg-sky-100 px-3 py-1 text-xs font-bold text-[#036486] dark:bg-sky-500/20 dark:text-sky-300">
+            {uiLang === "vi" ? "GIẢI THÍCH ĐƠN GIẢN" : "HOW IT WORKS"}
+          </span>
+          <h2 className="mt-2.5 text-2xl font-extrabold text-slate-900 sm:text-3xl dark:text-white">
+            {uiLang === "vi"
+              ? "Cách hệ thống ước tính ngập nhanh & vừa sức sử dụng"
+              : "How Flood Estimates Stay Fast and Easy to Understand"}
+          </h2>
+        </div>
+        <button
+          type="button"
+          onClick={() => onNavigateDss()}
+          className="inline-flex items-center gap-2 rounded-full bg-[#0284c7] px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-[#036486]"
+        >
+          <SlidersHorizontal className="h-4 w-4" />
+          <span>{uiLang === "vi" ? "Thử trên Bản đồ Mô phỏng" : "Open the Simulator"}</span>
+        </button>
+      </div>
+
+      {/* 3-Step Pipeline */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        {pipelineSteps.map((p) => (
+          <div
+            key={p.step}
+            className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900"
+          >
+            <div className="font-mono text-xs font-bold text-[#0284c7] dark:text-sky-400">
+              {uiLang === "vi" ? `BƯỚC ${p.step}` : `STEP ${p.step}`}
+            </div>
+            <h3 className="mt-1.5 text-sm font-extrabold text-slate-900 dark:text-white">{p.title}</h3>
+            <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">{p.desc}</p>
+          </div>
+        ))}
+      </div>
+
+      {/* Simple 2-Mode Table */}
+      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50 px-5 py-3 dark:border-slate-800 dark:bg-slate-800/60">
+          <span className="text-sm font-bold text-slate-900 dark:text-white">
+            {uiLang === "vi" ? "2 chế độ tính trong bản đồ mô phỏng" : "Two modes inside the simulator"}
+          </span>
+          <button
+            type="button"
+            onClick={() => onOpenHelp("window12h")}
+            className="inline-flex items-center gap-1 rounded-full border border-slate-300 px-3 py-1 text-xs font-semibold text-slate-700 hover:border-sky-400 hover:text-sky-700 dark:border-slate-700 dark:text-slate-200"
+          >
+            <HelpCircle className="h-3.5 w-3.5" />
+            <span>{uiLang === "vi" ? "Hỏi về cửa sổ 12 giờ" : "About the 12-hour window"}</span>
+          </button>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs tabular-nums sm:text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 text-xs uppercase text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                <th className="px-5 py-3">{uiLang === "vi" ? "Chế độ" : "Mode"}</th>
+                <th className="px-4 py-3">{uiLang === "vi" ? "Thời gian chờ" : "Speed"}</th>
+                <th className="px-4 py-3">{uiLang === "vi" ? "Cách tính ngắn gọn" : "How it works"}</th>
+                <th className="px-5 py-3">{uiLang === "vi" ? "Nên dùng khi nào?" : "When to use"}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              <tr>
+                <td className="px-5 py-3.5 font-bold text-slate-900 dark:text-white">
+                  {uiLang === "vi" ? "Tra cứu Nhanh" : "Fast Lookup"}
+                </td>
+                <td className="px-4 py-3.5 font-bold text-emerald-700 dark:text-emerald-300">
+                  {uiLang === "vi" ? "Dưới 1 giây" : "Under 1 second"}
+                </td>
+                <td className="px-4 py-3.5 text-slate-600 dark:text-slate-300">
+                  {uiLang === "vi"
+                    ? "Mô hình học máy gọn nhẹ học từ các kịch bản dòng chảy đã chạy sẵn."
+                    : "Lightweight approximation learned from pre-run water-flow examples."}
+                </td>
+                <td className="px-5 py-3.5 text-slate-600 dark:text-slate-300">
+                  {uiLang === "vi"
+                    ? "Xem nhanh trên điện thoại hoặc kéo thử thanh trượt mưa, xả hồ, triều."
+                    : "Quick phone lookups and testing rainfall, dam release, or tide sliders."}
+                </td>
+              </tr>
+              <tr>
+                <td className="px-5 py-3.5 font-bold text-slate-900 dark:text-white">
+                  {uiLang === "vi" ? "Mô phỏng Dòng chảy Chi tiết" : "Detailed Flow Mode"}
+                </td>
+                <td className="px-4 py-3.5 font-bold text-[#0284c7] dark:text-sky-300">
+                  {uiLang === "vi" ? "Vài giây" : "A few seconds"}
+                </td>
+                <td className="px-4 py-3.5 text-slate-600 dark:text-slate-300">
+                  {uiLang === "vi"
+                    ? "Chạy trực tiếp phương trình dòng chảy trên bản đồ địa hình có tính cống và tràn mặt đường."
+                    : "Runs water-flow equations directly with road culverts and overtopping."}
+                </td>
+                <td className="px-5 py-3.5 text-slate-600 dark:text-slate-300">
+                  {uiLang === "vi"
+                    ? "Chỉnh riêng từng đoạn cống, vẽ thêm bờ chắn thử nghiệm hoặc mô phỏng mưa nhiều ngày liên tiếp."
+                    : "Adjusting individual road culverts, testing custom barriers, or chaining multi-day storms."}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* 3 Plain-English Concept Cards */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        {[
+          {
+            icon: Clock,
+            title: uiLang === "vi" ? "Đợt lũ 12 giờ vs. mưa nhiều ngày" : "12-hour peaks vs. multi-day rain",
+            desc:
+              uiLang === "vi"
+                ? "Xem nhanh một đợt đỉnh lũ 12 giờ giúp trả kết quả tức thì. Với những cơn bão mưa nhiều ngày liền, nước cũ còn đọng sẽ được cộng nối tiếp sang bước tiếp theo."
+                : "Single 12-hour pulses keep phone maps fast. For multi-day storms, leftover standing water is carried forward into the next time window.",
+          },
+          {
+            icon: Layers,
+            title: uiLang === "vi" ? "Tách khẩu độ cống theo đoạn đường" : "Separate culverts by road stretch",
+            desc:
+              uiLang === "vi"
+                ? "Không dùng chung một thanh trượt cho cả tuyến dài: bạn có thể mở/khép riêng từng nhóm cống trên cao tốc, QL.1A và đường sắt để thấy điểm nào dễ nghẽn nhất."
+                : "Instead of one blanket slider, each stretch of highway, QL.1A, and railway can be adjusted separately to pinpoint drainage bottlenecks.",
+          },
+          {
+            icon: Waves,
+            title: uiLang === "vi" ? "So sánh trước và sau khi có đường cao" : "Comparing before & after roads",
+            desc:
+              uiLang === "vi"
+                ? "Bằng cách giữ nguyên lượng mưa và mức xả hồ rồi đổi bản đồ nền đường, người xem dễ nhận ra phần nước nào do địa hình tự nhiên và phần nào bị giữ lại thêm."
+                : "Keeping rain and dam release the same while toggling road embankments makes it easy to see where water naturally pools versus where it backs up extra.",
+          },
+        ].map((card) => (
+          <div
+            key={card.title}
+            className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900"
+          >
+            <card.icon className="h-5 w-5 text-[#0284c7] dark:text-sky-400" />
+            <h3 className="mt-3 text-sm font-extrabold text-slate-900 dark:text-white">{card.title}</h3>
+            <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">{card.desc}</p>
+          </div>
+        ))}
+      </div>
+
+      {/* 2 Curated Visuals */}
+      <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+        <FigureProofCard fig={getFigureById("fig6")} uiLang={uiLang} onOpen={onOpenFigure} />
+        <FigureProofCard fig={getFigureById("fig4")} uiLang={uiLang} onOpen={onOpenFigure} />
+      </div>
+    </section>
+  );
+}
+
+/** Tab 4: Honest Real-World Testing on the Nov 2026 Flood */
+export function Validation2026TabView({ uiLang, data, onOpenFigure, onOpenHelp, onNavigateDss }: SharedProps) {
+  const stats = readSimpleCheckStats(data.holdout);
+  const honestLimits =
+    uiLang === "vi"
+      ? [
+          "Bản đồ cao độ miễn phí có độ phân giải 30 m nên chưa nhìn thấy hẻm nhỏ, mương làng hay độ cao nền từng ngôi nhà.",
+          "Sóng radar vệ tinh Sentinel-1 khó nhận diện mặt nước dưới tán cây rậm và khu dân cư dày đặc, nên mình chỉ đánh giá kỹ trên vùng ruộng thoáng.",
+          "Ngoài thực tế, rác trôi mắc vào cửa cống và lịch điều tiết hồ có thể thay đổi rất nhanh — công cụ không thay thế được cảnh báo chính thức của địa phương.",
+          "Độ tin cậy sẽ tốt hơn nhiều nếu sau này có thêm dữ liệu đo mực nước thực tế tại nhiều xã và người dân cùng chụp ảnh xác nhận.",
+        ]
+      : [
+          "Free 30 m elevation maps cannot show narrow alleys, village ditches, or raised house foundations.",
+          "Sentinel-1 radar loses accuracy under dense trees and tight roofs, so satellite comparisons are clearest over open farmland.",
+          "Debris clogging culverts and sudden dam-operation updates change conditions quickly—this app never replaces official warnings.",
+          "Local accuracy would improve further with more community river gauges and real flood photos shared by residents.",
+        ];
+
+  return (
+    <section className="mx-auto max-w-[1320px] space-y-8 px-4 py-10 sm:px-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
+            <CheckCircle2 className="h-3.5 w-3.5" />
+            {uiLang === "vi"
+              ? `KIỂM TRA TRUNG THỰC · KHÔNG CHỈNH LẠI TỪ NĂM ${stats.cutoffYear}`
+              : `HONEST TEST · UNCHANGED SINCE ${stats.cutoffYear}`}
+          </span>
+          <h2 className="mt-2.5 text-2xl font-extrabold text-slate-900 sm:text-3xl dark:text-white">
+            {uiLang === "vi"
+              ? "Thử nghiệm công cụ với trận lũ thật tháng 11/2026"
+              : "Checking the Tool Against the Real Nov 2026 Flood"}
+          </h2>
+        </div>
+        <button
+          type="button"
+          onClick={() => onNavigateDss(DSS_PRESET_QUERIES.nov2026)}
+          className="inline-flex items-center gap-2 rounded-full bg-[#0284c7] px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-[#036486]"
+        >
+          <span>{uiLang === "vi" ? "Tự chạy thử trận lũ 11/2026" : "Run Nov 2026 scenario"}</span>
+          <ArrowRight className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* 3-Step Fair Test */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        {[
+          {
+            step: "01",
+            title: uiLang === "vi" ? `Xây dựng từ các đợt lũ cũ (2019–${stats.cutoffYear})` : `Built on past floods (2019–${stats.cutoffYear})`,
+            desc:
+              uiLang === "vi"
+                ? "Chỉ dùng dữ liệu thời tiết, xả hồ, ảnh vệ tinh cũ và ghi chép thực địa trước năm 2026."
+                : "Only earlier weather logs, dam releases, satellite maps, and field notes before 2026 were used.",
+            accent: "border-slate-200 dark:border-slate-800",
+          },
+          {
+            step: "02",
+            title: uiLang === "vi" ? "Giữ nguyên khi có lũ tháng 11/2026" : "Left unchanged during Nov 2026",
+            desc:
+              uiLang === "vi"
+                ? "Không chỉnh lại tham số theo đáp án để xem công cụ có thực sự hữu ích khi gặp đợt lũ mới hay không."
+                : "No parameters were tweaked after seeing the flood, so the check stays honest.",
+            accent: "border-sky-300 dark:border-sky-500/50",
+          },
+          {
+            step: "03",
+            title: uiLang === "vi" ? "Đối chiếu vệ tinh & trạm đo nước" : "Compared with radar & river gauge",
+            desc:
+              uiLang === "vi"
+                ? "So sánh vùng ngập ước tính với ảnh radar Sentinel-1 và nhịp nước lên xuống tại trạm Củng Sơn."
+                : "Compared estimated flood extent to Sentinel-1 radar imagery and rise-fall timing at Cung Son.",
+            accent: "border-emerald-300 dark:border-emerald-500/50",
+          },
+        ].map((st) => (
+          <div key={st.step} className={`rounded-2xl border-2 bg-white p-5 shadow-xs dark:bg-slate-900 ${st.accent}`}>
+            <div className="font-mono text-xs font-bold text-[#0284c7] dark:text-sky-400">
+              {uiLang === "vi" ? `BƯỚC ${st.step}` : `STEP ${st.step}`}
+            </div>
+            <div className="mt-1 text-sm font-extrabold text-slate-900 dark:text-white">{st.title}</div>
+            <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">{st.desc}</p>
+          </div>
+        ))}
+      </div>
+
+      {/* Summary Table + Honest Limits */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <div className="space-y-4 lg:col-span-8">
+          <RealWorldCheckTable uiLang={uiLang} holdout={data.holdout} onOpenHelp={onOpenHelp} />
+          <FigureProofCard fig={getFigureById("fig8")} uiLang={uiLang} onOpen={onOpenFigure} />
+        </div>
+
+        <div className="space-y-4 lg:col-span-4">
+          <div className="rounded-2xl border border-amber-200/90 bg-amber-50/55 p-5 dark:border-amber-500/30 dark:bg-amber-950/20">
+            <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wide text-amber-900 dark:text-amber-300">
+              <ShieldAlert className="h-4 w-4" />
+              <span>{uiLang === "vi" ? "Giới hạn mình nhận ra" : "Honest Limitations I Learned"}</span>
+            </div>
+            <ul className="mt-3 space-y-2.5 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
+              {honestLimits.map((item) => (
+                <li key={item} className="flex items-start gap-2">
+                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-600 dark:bg-amber-400" />
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+            <div className="text-sm font-extrabold text-slate-900 dark:text-white">
+              {uiLang === "vi" ? "Hướng cải thiện tiếp theo" : "What I Want to Improve Next"}
+            </div>
+            <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+              {uiLang === "vi"
+                ? "Mình mong nhận thêm ảnh và mốc ngập thực tế từ bà con sau mỗi đợt mưa lớn để kiểm tra kỹ hơn từng xóm thấp và cải thiện thông báo sớm trên Zalo."
+                : "After each heavy rain, I hope to collect more resident photos and flood marks so I can verify specific low-lying hamlets and make Zalo alerts even more helpful."}
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** Tab 5: Authentic High-School Student Journey & Transparency */
+export function JourneyTabView({ uiLang, onOpenFigure }: SharedProps) {
+  const milestones = [
+    {
+      step: uiLang === "vi" ? "Chặng 1 · Quan sát & thực địa" : "Step 1 · Local problem & fieldwork",
+      title:
+        uiLang === "vi"
+          ? "Từ nỗi lo ngập lũ ở quê đến ghi chép 12 cầu/cống"
+          : "From local flooding questions to 12 field notes",
+      detail:
+        uiLang === "vi"
+          ? "Mỗi mùa mưa ở hạ du Sông Ba Hạ, mọi người thường hỏi nhau đường nào bị ngập hay hồ xả bao nhiêu. Mình đi ghi nhận 12 vị trí cầu, cống thoát nước và tập hợp số liệu xả lũ công khai của EVN."
+          : "Every rainy season downstream of Song Ba Ha, neighbors asked which roads were underwater or how much the dam was releasing. I documented 12 local bridge and culvert points and collected public EVN logs.",
+    },
+    {
+      step: uiLang === "vi" ? "Chặng 2 · Tự học mô phỏng & bản đồ" : "Step 2 · Learning maps & flow modeling",
+      title:
+        uiLang === "vi"
+          ? "Tìm hiểu Python, GIS và ảnh vệ tinh radar"
+          : "Picking up Python, GIS, and radar satellite maps",
+      detail:
+        uiLang === "vi"
+          ? "Mình tự học cách đọc bản đồ cao độ mở, ghép ảnh vệ tinh Sentinel-1 (loại nhìn xuyên qua mây bão) và mô phỏng dòng chảy cơ bản để ước tính chỗ nước dễ dềnh."
+          : "I learned to read open elevation maps, work with cloud-penetrating Sentinel-1 radar imagery, and run basic water-flow simulations to understand where water backs up.",
+    },
+    {
+      step: uiLang === "vi" ? "Chặng 3 · Làm cho bà con dễ dùng" : "Step 3 · Designing for residents",
+      title:
+        uiLang === "vi"
+          ? "Xây Cổng Người dân & bot Zalo/Telegram"
+          : "Building the resident map & Zalo/Telegram bots",
+      detail:
+        uiLang === "vi"
+          ? "Bản đồ kỹ thuật khó xem trên điện thoại lúc trời mưa gió, nên mình tách riêng trang tra cứu đơn giản cho bà con, kèm bot Zalo và Telegram gửi cảnh báo tự động miễn phí."
+          : "Technical charts are hard to read on a phone during a storm, so I built a simple resident lookup page and connected free Zalo and Telegram bots for automated alerts.",
+    },
+    {
+      step: uiLang === "vi" ? "Chặng 4 · Kiểm tra & lắng nghe" : "Step 4 · Testing & listening",
+      title:
+        uiLang === "vi"
+          ? "Thử với lũ 11/2026 & tiếp thu phản hồi"
+          : "Testing on Nov 2026 & improving from feedback",
+      detail:
+        uiLang === "vi"
+          ? "Mình kiểm tra lại công cụ bằng trận lũ tháng 11/2026, ghi nhận trung thực những hạn chế và tiếp tục chỉnh sửa từ góp ý thực tế của người dân trong vùng."
+          : "I checked the tool against the Nov 2026 flood, openly documented its limits, and keep refining the site based on feedback from local residents.",
+    },
+  ];
+
+  return (
+    <section className="mx-auto max-w-[1320px] space-y-10 px-4 py-10 sm:px-6">
+      <div>
+        <span className="rounded-full bg-teal-100 px-3 py-1 text-xs font-bold text-teal-800 dark:bg-teal-500/20 dark:text-teal-300">
+          {uiLang === "vi" ? "HÀNH TRÌNH THỰC HIỆN" : "MY JOURNEY"}
+        </span>
+        <h2 className="mt-2.5 text-2xl font-extrabold text-slate-900 sm:text-3xl dark:text-white">
+          {uiLang === "vi"
+            ? "4 chặng xây dựng BaHa-FloodGuard & sự minh bạch"
+            : "4 Steps Building BaHa-FloodGuard & Transparency"}
+        </h2>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
+        {milestones.map((ms) => (
+          <div
+            key={ms.step}
+            className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900"
+          >
+            <span className="inline-block rounded-md bg-sky-50 px-2.5 py-0.5 text-[11px] font-bold text-[#036486] dark:bg-sky-500/20 dark:text-sky-300">
+              {ms.step}
+            </span>
+            <h3 className="mt-2.5 text-sm font-extrabold text-slate-900 dark:text-white">{ms.title}</h3>
+            <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">{ms.detail}</p>
+          </div>
+        ))}
+      </div>
+
+      {/* Tools & Transparency Card */}
+      <div className="grid grid-cols-1 gap-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs md:grid-cols-2 dark:border-slate-800 dark:bg-slate-900">
+        <div>
+          <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+            {uiLang === "vi" ? "Phần mình trực tiếp thực hiện" : "What I Personally Worked On"}
+          </h3>
+          <ul className="mt-2.5 space-y-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+            <li className="flex items-start gap-2">
+              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <span>
+                {uiLang === "vi"
+                  ? "Xác định bài toán ngập cục bộ ở quê nhà và ghi nhận 12 vị trí cầu, cống thoát nước thực tế."
+                  : "Defined the local flooding problem in my hometown area and documented 12 bridge/culvert sites."}
+              </span>
+            </li>
+            <li className="flex items-start gap-2">
+              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <span>
+                {uiLang === "vi"
+                  ? "Thiết kế luồng trải nghiệm đơn giản cho người dân, chọn dữ liệu mở và kiểm thử đối chiếu với lũ thực tế."
+                  : "Designed the simple resident-facing flow, selected open datasets, and checked outputs against real floods."}
+              </span>
+            </li>
+            <li className="flex items-start gap-2">
+              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <span>
+                {uiLang === "vi"
+                  ? "Vận hành kênh cảnh báo Zalo/Telegram miễn phí và cập nhật bản đồ từ phản hồi của bà con."
+                  : "Operate the free Zalo/Telegram alert channels and refine local labels from community feedback."}
+              </span>
+            </li>
+          </ul>
+        </div>
+        <div>
+          <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+            {uiLang === "vi" ? "Công cụ & dữ liệu mở mình sử dụng" : "Open Tools & Datasets Used"}
+          </h3>
+          <ul className="mt-2.5 space-y-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+            <li className="flex items-start gap-2">
+              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#0284c7]" />
+              <span>
+                {uiLang === "vi"
+                  ? "Mã nguồn mở: Python, React, TypeScript, Tailwind CSS và bản đồ MapLibre GL."
+                  : "Open-source stack: Python, React, TypeScript, Tailwind CSS, and MapLibre GL."}
+              </span>
+            </li>
+            <li className="flex items-start gap-2">
+              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#0284c7]" />
+              <span>
+                {uiLang === "vi"
+                  ? "Dữ liệu công khai: EVN (xả hồ), Open-Meteo (mưa & triều), ESA Copernicus (Sentinel-1 & cao độ 30 m), OpenStreetMap."
+                  : "Public data: EVN dam releases, Open-Meteo rain & tides, ESA Copernicus (Sentinel-1 & 30 m DEM), OpenStreetMap."}
+              </span>
+            </li>
+            <li className="flex items-start gap-2">
+              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#0284c7]" />
+              <span>
+                {uiLang === "vi"
+                  ? "Công cụ lập trình hiện đại và hỗ trợ AI được sử dụng như trợ lý học tập; mọi lựa chọn sản phẩm và kiểm chứng cộng đồng đều do tác giả chịu trách nhiệm."
+                  : "Modern coding tools and AI assistance were used as learning support; I remain responsible for every design decision, field check, and community disclaimer."}
+              </span>
+            </li>
+          </ul>
+        </div>
+      </div>
+
+      {/* 4 Curated Visuals in 2x2 Grid */}
+      <div>
+        <h3 className="mb-4 text-lg font-extrabold text-slate-900 dark:text-white">
+          {uiLang === "vi"
+            ? "4 hình minh họa chính của dự án (bấm để phóng to)"
+            : "4 key project visuals (click to expand)"}
+        </h3>
+        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+          {PROJECT_FIGURES.map((fig) => (
+            <FigureProofCard key={fig.id} fig={fig} uiLang={uiLang} onOpen={onOpenFigure} />
           ))}
         </div>
       </div>
