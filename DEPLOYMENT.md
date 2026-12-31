@@ -50,3 +50,7 @@ Test dùng Chrome/Edge headless với profile tạm và API giả trên localhos
 ## 6. Việc còn lại trước nghiệm thu vận hành
 
 Chặng 9 xử lý lỗi phần mềm, không thay thế chặng 10 kiểm định thực địa. Cần đối soát HWM, thời điểm SAR, mực nước và trận lũ độc lập; công bố sai số, bất định và phạm vi áp dụng. Sau đó thực hiện chặng 11 diễn tập người dùng, tài khoản/phân quyền cá nhân, kiểm thử tải và khôi phục backup; chặng 12 mở rộng kết nối quan trắc và dữ liệu phơi lộ theo kết quả thử nghiệm. Không coi việc build/test phần mềm đạt là xác nhận độ chính xác cảnh báo ngập ngoài thực địa.
+
+## 7. Chạy production, phát hành và nhận thông báo cập nhật
+
+Quy trình chạy ứng dụng, đặt SemVer, ghi changelog, tạo tag/release và theo dõi thông báo GitHub được ghi tại [PRODUCTION_RELEASES.md](./PRODUCTION_RELEASES.md). Workflow phát hành tự tạo GitHub Release khi push tag dạng `vX.Y.Z`; người dùng cần bật Watch → Custom → Releases trên repository để nhận thông báo.

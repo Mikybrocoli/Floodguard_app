@@ -33,3 +33,7 @@ cp .env.example .env
 docker compose up -d --build
 ```
 Chi tiết vận hành, bảo mật và sao lưu xem tại [`DEPLOYMENT.md`](./DEPLOYMENT.md).
+
+## Vận hành và phát hành
+
+Xem [PRODUCTION_RELEASES.md](./PRODUCTION_RELEASES.md) để chạy production trên Windows, kiểm tra trạng thái dịch vụ, ghi changelog, tăng version, tạo GitHub Release và nhận thông báo bản phát hành mới. Nhật ký phiên bản nằm trong [CHANGELOG.md](./CHANGELOG.md).
