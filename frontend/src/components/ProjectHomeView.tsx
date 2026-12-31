@@ -83,7 +83,7 @@ export function ProjectHomeView({
 
   const t = HOME_UI[uiLang];
   const citizenPreviewFig = getFigureById("fig1");
-  const simulatorPreviewFig = getFigureById("fig6");
+  const simulatorPreviewFig = getFigureById("fig2");
 
   const refreshBotStats = useCallback(() => {
     const reqId = ++botReqIdRef.current;
@@ -193,8 +193,8 @@ export function ProjectHomeView({
 
   const heroSubtitle =
     uiLang === "vi"
-      ? "Chứng kiến bà con quê mình ở hạ du Sông Ba Hạ (Phú Yên) thường bị động khi mưa lớn kết hợp xả lũ, mình tự khảo sát thực địa, gom số liệu mở (xả đập EVN, thời tiết, ảnh vệ tinh) và làm trang web này để mọi người tra cứu ngập gần nhà, nhận tin Zalo/Telegram miễn phí và báo điểm ngập giúp nhau."
-      : "Seeing how quickly floods can surprise families in my hometown area downstream of Song Ba Ha (Phu Yen), I surveyed local bridges and culverts, gathered open dam-release, weather, and satellite data, and built this site so residents can check home flood risk, receive free Zalo/Telegram alerts, and share flooded-road photos.";
+      ? "Nền tảng bản đồ tương tác mô phỏng độ sâu ngập, phân tích hiệu ứng dềnh nước (Δh) qua các tuyến đường đắp cao & khẩu độ cống, đồng thời gửi cảnh báo tự động qua Zalo/Telegram cho cộng đồng hạ du Sông Ba Hạ (Phú Yên)."
+      : "An interactive WebGIS platform that simulates local flood depth, isolates backwater rise (Δh) behind highway embankments and culverts, and delivers automated Zalo/Telegram flood alerts across the lower Song Ba Ha basin.";
 
   const dataBundle = {
     holdout,
@@ -210,12 +210,13 @@ export function ProjectHomeView({
     uiLang,
     data: dataBundle,
     onOpenFigure: (fig: ProjectFigureMeta) => setLightboxFigure(fig),
-    onOpenHelp: (topicId?: string) => setHelpTopicId(topicId ?? "window12h"),
+    onOpenHelp: (topicId?: string) => setHelpTopicId(topicId ?? "backwater"),
     onNavigateCitizen: onSwitchToCitizen,
     onNavigateDss: onSwitchToDss,
     onSelectTab: selectTab,
   };
 
+  const modelTabLabel = HOME_TABS.find((tab) => tab.id === "model")?.label[uiLang] ?? "";
   const botsTabLabel = HOME_TABS.find((tab) => tab.id === "bots")?.label[uiLang] ?? "";
   const validationTabLabel = HOME_TABS.find((tab) => tab.id === "validation2026")?.label[uiLang] ?? "";
   const journeyTabLabel = HOME_TABS.find((tab) => tab.id === "journey")?.label[uiLang] ?? "";
@@ -228,13 +229,13 @@ export function ProjectHomeView({
           headerCompact ? "-translate-y-[52px] shadow-md" : "shadow-xs"
         }`}
       >
-        {/* Row 1: Brand + Student label + Live Community Ticker + Utilities */}
+        {/* Row 1: Brand + Live Telemetry Ticker + Utilities */}
         <div className="border-b border-slate-200/80 bg-white dark:border-slate-800 dark:bg-slate-950">
           <div className="mx-auto flex h-[52px] max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-6">
             <button
               type="button"
               onClick={() => selectTab("overview")}
-              title={uiLang === "vi" ? "Về đầu Trang chủ" : "Back to Home top"}
+              title={uiLang === "vi" ? "Về đầu Trang chủ" : "Back to Overview top"}
               className="brand-home-btn shrink-0 gap-2.5 text-left"
             >
               <BrandLogoMark size={34} />
@@ -273,7 +274,7 @@ export function ProjectHomeView({
               </button>
               <button
                 type="button"
-                onClick={() => setHelpTopicId("window12h")}
+                onClick={() => setHelpTopicId("backwater")}
                 title={t.helpTitle}
                 aria-label={t.helpTitle}
                 className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
@@ -308,7 +309,7 @@ export function ProjectHomeView({
           </div>
         </div>
 
-        {/* Row 2: Folder-Tab Navigation Bar */}
+        {/* Row 2: Product-First Folder-Tab Navigation Bar */}
         <nav aria-label="Project sections" className="w-full bg-[#8dd8c5] dark:bg-[#103846]">
           <div className="mx-auto flex h-[44px] max-w-[1440px] items-end gap-1 overflow-x-auto px-3 sm:px-6">
             {HOME_TABS.map((tab) => {
@@ -339,16 +340,16 @@ export function ProjectHomeView({
               <button
                 type="button"
                 onClick={onSwitchToCitizen}
-                className="rounded-full bg-[#036486] px-3 py-1 text-[11px] font-bold text-white transition hover:bg-sky-700"
+                className="rounded-full bg-[#0284c7] px-3 py-1 text-[11px] font-bold text-white transition hover:bg-[#036486]"
               >
-                {uiLang === "vi" ? "Bản đồ Người dân" : "Resident Map"}
+                {uiLang === "vi" ? "Cổng Cộng đồng" : "Community Map"}
               </button>
               <button
                 type="button"
                 onClick={() => onSwitchToDss()}
-                className="rounded-full bg-white/85 px-3 py-1 text-[11px] font-bold text-slate-800 transition hover:bg-white dark:bg-slate-900/80 dark:text-slate-100"
+                className="rounded-full bg-[#036486] px-3 py-1 text-[11px] font-bold text-white transition hover:bg-teal-800"
               >
-                {uiLang === "vi" ? "Mô phỏng Kịch bản →" : "Scenario Simulator →"}
+                {uiLang === "vi" ? "Mô phỏng Δh →" : "Simulator →"}
               </button>
             </div>
           </div>
@@ -369,7 +370,7 @@ export function ProjectHomeView({
       <main>
         {activeTab === "overview" && (
           <>
-            {/* Hero + Dual Portal Cards (Citizen First) */}
+            {/* Hero + Balanced Dual Portal Cards */}
             <section className="relative overflow-hidden bg-gradient-to-b from-[#f6fafc] via-[#eef7fa] to-[#e9f5f3] py-12 sm:py-16 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
               <span
                 aria-hidden="true"
@@ -397,9 +398,9 @@ export function ProjectHomeView({
                   </p>
                 </div>
 
-                {/* 50/50 Dual Portal Cards */}
+                {/* Balanced 50/50 Dual Portal Cards */}
                 <div className="mt-10 grid grid-cols-1 gap-7 lg:grid-cols-2">
-                  {/* PRIMARY LEFT CARD: Resident Flood Map (/citizen) */}
+                  {/* LEFT CARD: Community Flood Map (/citizen) */}
                   <div className="group relative flex flex-col overflow-hidden rounded-[28px] border-[2.5px] border-[#0284c7] bg-white shadow-[0_22px_44px_-14px_rgba(3,100,134,0.22)] transition-all hover:-translate-y-1 dark:border-sky-500/80 dark:bg-slate-900">
                     <div className="flex items-center justify-between bg-[#e6f3f9] px-5 py-3.5 transition-colors duration-300 group-hover:bg-[#0284c7] group-hover:text-white dark:bg-sky-950/60 dark:group-hover:bg-sky-600">
                       <div className="flex items-center gap-2 text-base font-extrabold text-[#036486] group-hover:text-white dark:text-sky-300">
@@ -415,19 +416,17 @@ export function ProjectHomeView({
                       <ResilientFigureImage
                         src={citizenPreviewFig.thumbUrl}
                         fallbackSrc={citizenPreviewFig.url}
-                        alt={uiLang === "vi" ? "Bản đồ khu vực hạ du Sông Ba Hạ" : "Lower Song Ba Ha map preview"}
+                        alt={citizenPreviewFig.title[uiLang]}
                         code={citizenPreviewFig.code}
                         uiLang={uiLang}
                         loading="eager"
-                        className="h-full w-full object-cover object-left opacity-90 transition-transform duration-500 group-hover:scale-105"
+                        className="h-full w-full object-cover object-center opacity-95 transition-transform duration-500 group-hover:scale-105"
                       />
-                      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/45 via-transparent to-slate-950/15" />
+                      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/40 via-transparent to-slate-950/10" />
 
                       <div className="absolute left-4 top-4 flex items-center gap-2 rounded-full bg-white/95 px-3.5 py-1.5 text-xs font-bold text-slate-800 shadow-md backdrop-blur-xs dark:bg-slate-900/90 dark:text-slate-100">
                         <Compass className="h-3.5 w-3.5 text-[#0284c7]" />
-                        <span>
-                          {uiLang === "vi" ? "Tra cứu nhanh quanh nhà" : "Quick home lookup"}
-                        </span>
+                        <span>{uiLang === "vi" ? "Tra cứu GPS & báo ngập" : "GPS lookup & reports"}</span>
                       </div>
 
                       <div className="absolute bottom-4 right-4 flex items-center gap-2 rounded-2xl border border-sky-200 bg-white/95 px-3 py-2 shadow-lg backdrop-blur-xs dark:border-sky-500/40 dark:bg-slate-900/95">
@@ -442,7 +441,7 @@ export function ProjectHomeView({
 
                       <div className="pointer-events-none absolute inset-0 flex flex-col justify-center bg-white/92 px-6 opacity-0 backdrop-blur-md transition-opacity duration-300 group-hover:opacity-100 group-focus-within:opacity-100 dark:bg-slate-900/94">
                         <div className="text-xs font-extrabold uppercase tracking-wider text-[#0284c7] dark:text-sky-400">
-                          {uiLang === "vi" ? "Dành cho bà con" : "Built for Local Residents"}
+                          {uiLang === "vi" ? "Tính năng cổng cộng đồng" : "Community Portal Features"}
                         </div>
                         <ul className="mt-3 space-y-2.5 text-sm font-semibold text-slate-800 dark:text-slate-100">
                           {t.citizenBullets.map((b) => (
@@ -477,8 +476,8 @@ export function ProjectHomeView({
                     </div>
                   </div>
 
-                  {/* SECONDARY RIGHT CARD: Flood Scenario Simulator (/dss) */}
-                  <div className="group relative flex flex-col overflow-hidden rounded-[28px] border-[2px] border-[#036486]/70 bg-white shadow-[0_18px_36px_-16px_rgba(3,100,134,0.18)] transition-all hover:-translate-y-1 dark:border-teal-400/70 dark:bg-slate-900">
+                  {/* RIGHT CARD: Flood & Backwater Simulator (/dss) */}
+                  <div className="group relative flex flex-col overflow-hidden rounded-[28px] border-[2.5px] border-[#036486] bg-white shadow-[0_22px_44px_-14px_rgba(3,100,134,0.22)] transition-all hover:-translate-y-1 dark:border-teal-400/80 dark:bg-slate-900">
                     <div className="flex items-center justify-between bg-[#e0f2f1] px-5 py-3.5 transition-colors duration-300 group-hover:bg-[#036486] group-hover:text-white dark:bg-teal-950/60 dark:group-hover:bg-teal-600">
                       <div className="flex items-center gap-2 text-base font-extrabold text-[#036486] group-hover:text-white dark:text-teal-300">
                         <SlidersHorizontal className="h-5 w-5" />
@@ -493,26 +492,26 @@ export function ProjectHomeView({
                       <ResilientFigureImage
                         src={simulatorPreviewFig.thumbUrl}
                         fallbackSrc={simulatorPreviewFig.url}
-                        alt={uiLang === "vi" ? "Minh họa mô phỏng dòng chảy qua cống" : "Culvert flood simulation preview"}
+                        alt={simulatorPreviewFig.title[uiLang]}
                         code={simulatorPreviewFig.code}
                         uiLang={uiLang}
                         loading="eager"
-                        className="h-full w-full object-cover object-top opacity-95 transition-transform duration-500 group-hover:scale-105"
+                        className="h-full w-full object-cover object-center opacity-95 transition-transform duration-500 group-hover:scale-105"
                       />
-                      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/45 via-transparent to-slate-950/15" />
+                      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/40 via-transparent to-slate-950/10" />
 
                       <div className="absolute left-4 top-4 flex flex-wrap items-center gap-1.5">
                         <span className="rounded-full bg-white/95 px-3 py-1 text-[11px] font-bold text-[#036486] shadow-xs">
-                          {uiLang === "vi" ? "Mưa & Xả hồ" : "Rain & Dam Flow"}
+                          {uiLang === "vi" ? "Phân tích Δh" : "Backwater Δh"}
                         </span>
                         <span className="rounded-full bg-slate-900/85 px-3 py-1 text-[11px] font-bold text-white shadow-xs">
-                          {uiLang === "vi" ? "Cống thoát nước" : "Road Culverts"}
+                          {uiLang === "vi" ? "Khẩu độ cống" : "Culvert Control"}
                         </span>
                       </div>
 
                       <div className="pointer-events-none absolute inset-0 flex flex-col justify-center bg-white/92 px-6 opacity-0 backdrop-blur-md transition-opacity duration-300 group-hover:opacity-100 group-focus-within:opacity-100 dark:bg-slate-900/94">
                         <div className="text-xs font-extrabold uppercase tracking-wider text-[#036486] dark:text-teal-300">
-                          {uiLang === "vi" ? "Khám phá tình huống ngập" : "Explore Flood Scenarios"}
+                          {uiLang === "vi" ? "Phân tích & mô phỏng kịch bản" : "Simulation & Backwater Tools"}
                         </div>
                         <ul className="mt-3 space-y-2.5 text-sm font-semibold text-slate-800 dark:text-slate-100">
                           {t.dssBullets.map((b) => (
@@ -554,7 +553,7 @@ export function ProjectHomeView({
                       <button
                         type="button"
                         onClick={() => onSwitchToDss()}
-                        className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#036486] bg-teal-50/70 px-5 py-2 text-sm font-extrabold text-[#036486] transition hover:bg-[#036486] hover:text-white dark:border-teal-400 dark:bg-teal-950/60 dark:text-teal-300 dark:hover:bg-teal-500 dark:hover:text-slate-950"
+                        className="inline-flex items-center gap-1.5 rounded-full bg-[#036486] px-5 py-2 text-sm font-extrabold text-white shadow-sm transition hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500"
                       >
                         <span>{t.dssCardCta}</span>
                         <ArrowRight className="h-4 w-4" />
@@ -565,17 +564,17 @@ export function ProjectHomeView({
               </div>
             </section>
 
-            {/* Interactive 4-Story Showcase */}
+            {/* Interactive 4-Capability Showcase */}
             <InteractiveShowcaseSection {...sharedTabProps} />
 
-            {/* Live Community Bot Hub + Transparency Note & Key Visuals */}
+            {/* Community Alert Hub + Core Question & Key Visuals */}
             <BotAndFiguresStrip {...sharedTabProps} />
           </>
         )}
 
-        {activeTab === "bots" && <BotsTabView {...sharedTabProps} />}
         {activeTab === "model" && <ModelPowerTabView {...sharedTabProps} />}
         {activeTab === "validation2026" && <Validation2026TabView {...sharedTabProps} />}
+        {activeTab === "bots" && <BotsTabView {...sharedTabProps} />}
         {activeTab === "journey" && <JourneyTabView {...sharedTabProps} />}
       </main>
 
@@ -606,13 +605,18 @@ export function ProjectHomeView({
                 </button>
               </li>
               <li>
-                <button type="button" onClick={() => selectTab("bots")} className="hover:text-[#0284c7] hover:underline">
-                  {botsTabLabel}
+                <button type="button" onClick={() => selectTab("model")} className="hover:text-[#0284c7] hover:underline">
+                  {modelTabLabel}
                 </button>
               </li>
               <li>
                 <button type="button" onClick={() => selectTab("validation2026")} className="hover:text-[#0284c7] hover:underline">
                   {validationTabLabel}
+                </button>
+              </li>
+              <li>
+                <button type="button" onClick={() => selectTab("bots")} className="hover:text-[#0284c7] hover:underline">
+                  {botsTabLabel}
                 </button>
               </li>
               <li>

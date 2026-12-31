@@ -5,7 +5,7 @@ import {
   Camera,
   Check,
   CheckCircle2,
-  Clock,
+  Compass,
   Copy,
   ExternalLink,
   HeartHandshake,
@@ -270,7 +270,7 @@ export function FigureProofCard({
           code={fig.code}
           uiLang={uiLang}
           loading="lazy"
-          className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.03]"
+          className="h-full w-full object-cover object-center transition-transform duration-300 group-hover:scale-[1.03]"
         />
         <span className="absolute left-2.5 top-2.5 rounded-full bg-slate-900/80 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-white backdrop-blur-xs">
           {fig.code}
@@ -325,7 +325,7 @@ export function RealWorldCheckTable({
           : "Rise-and-fall flood timing at Cung Son",
       hint:
         uiLang === "vi"
-          ? "Đợt lũ 11/2026 có 2 nhịp lên xuống liên tiếp"
+          ? "Đợt lũ 11/2026 gồm 2 nhịp nước dâng liên tiếp"
           : "The Nov 2026 storm arrived in two consecutive waves",
       refVal: uiLang === "vi" ? "Giảm → Tăng → Giảm" : "Drop → Rise → Drop",
       simVal: stats.signsMatch
@@ -340,34 +340,34 @@ export function RealWorldCheckTable({
           ? "Đúng nhịp 2 đỉnh"
           : "Matched waves"
         : uiLang === "vi"
-          ? "Cần theo dõi thêm"
+          ? "Cần rà soát thêm"
           : "Needs review",
       tone: "emerald" as const,
     },
     {
       label:
         uiLang === "vi"
-          ? "Độ khớp giữa chế độ Nhanh & mô phỏng Chi tiết"
-          : "Fast lookup vs. detailed water-flow mode",
+          ? "Tính nhất quán giữa Tra cứu nhanh & Mô phỏng chi tiết"
+          : "Consistency: Fast lookup vs. detailed flow",
       hint:
         uiLang === "vi"
-          ? "Kiểm tra xem chế độ chạy trên điện thoại có lệch nhiều không"
-          : "Checking whether phone-speed mode stays consistent with full flow physics",
+          ? "Đảm bảo bản đồ chạy nhanh trên điện thoại bám sát mô phỏng dòng chảy"
+          : "Ensures phone-speed maps track step-by-step water-flow outputs",
       refVal: uiLang === "vi" ? "Mô phỏng dòng chảy" : "Detailed flow",
-      simVal: uiLang === "vi" ? "Tra cứu nhanh < 1 giây" : "Fast lookup < 1 s",
+      simVal: uiLang === "vi" ? "Tra cứu < 1 giây" : "Fast lookup < 1 s",
       verdict: uiLang === "vi" ? "Bám sát xu hướng" : "Consistent",
       tone: "sky" as const,
     },
     {
       label:
         uiLang === "vi"
-          ? "Đối chiếu với 9 đợt lũ lịch sử trước năm 2026"
-          : "Comparison against 9 earlier storms (≤ 2025)",
+          ? `Đối chiếu với 9 đợt lũ lịch sử (2019–${stats.cutoffYear})`
+          : `Comparison against 9 earlier storms (2019–${stats.cutoffYear})`,
       hint:
         uiLang === "vi"
-          ? "Đánh giá trên ảnh vệ tinh vùng thoáng lẫn vùng nhiều nhà/cây"
+          ? "Kiểm tra trên cả vùng đồng ruộng thoáng và vùng nhiều nhà/cây"
           : "Checked across both open fields and tree- or roof-covered zones",
-      refVal: uiLang === "vi" ? `2019–${stats.cutoffYear} (9 đợt)` : `2019–${stats.cutoffYear} (9 floods)`,
+      refVal: uiLang === "vi" ? `9 đợt lũ ≤ ${stats.cutoffYear}` : `9 floods ≤ ${stats.cutoffYear}`,
       simVal: uiLang === "vi" ? "Lũ mới 11/2026" : "New Nov 2026 flood",
       verdict: uiLang === "vi" ? "Ổn định, không tụt độ khớp" : "Steady, no drop-off",
       tone: "sky" as const,
@@ -383,8 +383,8 @@ export function RealWorldCheckTable({
           </span>
           <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
             {uiLang === "vi"
-              ? `Kết quả thử nghiệm độc lập trên trận lũ 11/2026 (dùng mô hình đến ${stats.cutoffYear})`
-              : `Unseen Nov 2026 flood check (using model built through ${stats.cutoffYear})`}
+              ? `Đối chiếu độc lập trận lũ 11/2026 (mô hình giữ nguyên từ ${stats.cutoffYear})`
+              : `Unseen Nov 2026 check (model unchanged since ${stats.cutoffYear})`}
           </span>
         </div>
         <button
@@ -393,17 +393,17 @@ export function RealWorldCheckTable({
           className="inline-flex items-center gap-1 rounded-full border border-slate-300/90 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-slate-600 transition hover:border-sky-400 hover:text-sky-700 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-300"
         >
           <HelpCircle className="h-3 w-3" />
-          <span>{uiLang === "vi" ? "Cách kiểm tra" : "How I checked"}</span>
+          <span>{uiLang === "vi" ? "Quy trình kiểm tra" : "Check method"}</span>
         </button>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full border-collapse text-left text-xs tabular-nums">
           <thead>
             <tr className="border-b border-slate-200/80 text-[11px] uppercase tracking-wide text-slate-500 dark:border-slate-800 dark:text-slate-400">
-              <th className="px-4 py-2 font-semibold">{uiLang === "vi" ? "Nội dung kiểm tra" : "What I checked"}</th>
-              <th className="px-3 py-2 font-semibold">{uiLang === "vi" ? "Số liệu thực tế" : "Observed"}</th>
-              <th className="px-3 py-2 font-semibold">{uiLang === "vi" ? "Hệ thống ước tính" : "Estimated"}</th>
-              <th className="px-4 py-2 text-right font-semibold">{uiLang === "vi" ? "Nhận xét" : "Takeaway"}</th>
+              <th className="px-4 py-2 font-semibold">{uiLang === "vi" ? "Hạng mục kiểm tra" : "Check item"}</th>
+              <th className="px-3 py-2 font-semibold">{uiLang === "vi" ? "Thực tế" : "Observed"}</th>
+              <th className="px-3 py-2 font-semibold">{uiLang === "vi" ? "WebGIS ước tính" : "Estimated"}</th>
+              <th className="px-4 py-2 text-right font-semibold">{uiLang === "vi" ? "Đánh giá" : "Takeaway"}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -435,13 +435,12 @@ export function RealWorldCheckTable({
   );
 }
 
-/** 4-Card Interactive Community-First Showcase on Home Tab */
+/** 4-Card Product-First Capabilities Showcase on Home Tab */
 export function InteractiveShowcaseSection({
   uiLang,
   data,
   onOpenFigure,
   onOpenHelp,
-  onNavigateCitizen,
   onNavigateDss,
   onSelectTab,
 }: SharedProps) {
@@ -462,109 +461,116 @@ export function InteractiveShowcaseSection({
 
   const items = [
     {
-      id: "bots",
-      badge: uiLang === "vi" ? "CỘNG ĐỒNG" : "COMMUNITY",
-      tabTarget: "bots" as HomeTabId,
-      title: uiLang === "vi" ? "Cảnh báo Zalo & Telegram miễn phí" : "Free Zalo & Telegram Flood Alerts",
+      id: "backwater",
+      badge: uiLang === "vi" ? "DỀNH NƯỚC Δh" : "BACKWATER Δh",
+      tabTarget: "model" as HomeTabId,
+      title: uiLang === "vi" ? "Phân tích hiệu ứng dềnh nước qua cao tốc CT.01" : "Backwater Rise Analysis Along CT.01",
       shortDesc:
         uiLang === "vi"
-          ? `${tgCount + zaloCount} hộ đang nhận tin · Không cần cài thêm app`
-          : `${tgCount + zaloCount} subscribed · Works right in chat apps`,
+          ? "So sánh trước – sau hạ tầng để tách riêng mức dâng Δh phía Tây"
+          : "Hold rain constant to isolate extra western backwater Δh",
       panelHeading:
         uiLang === "vi"
-          ? "Đưa cảnh báo ngập đến thẳng điện thoại người dân"
-          : "Bringing flood alerts straight to residents' phones",
+          ? "Liệu tuyến đường đắp cao có làm nước lũ dềnh cao hơn phía Tây?"
+          : "Does a raised highway embankment raise western flood levels?",
       bullets:
         uiLang === "vi"
           ? [
-              "Nhiều cô chú lớn tuổi ở quê quen dùng Zalo, nên mình làm bot gửi tin nhắn và ảnh bản đồ ngay trong hộp chat.",
-              "Tự động tổng hợp khi có mưa lớn hoặc thông báo xả lũ từ thủy điện, không phải dò nhiều trang web kỹ thuật.",
-              "Người dân có thể chụp ảnh chỗ ngập gửi lại để hàng xóm xung quanh biết đường tránh.",
+              "Giữ nguyên lượng mưa, mực triều và lưu lượng xả hồ để đối chiếu trực tiếp mực nước trước và sau khi có tuyến cao tốc CT.01.",
+              "Bản đồ chênh lệch (Δh) chỉ rõ những vùng trũng nước bị giữ lại và chậm rút hơn ở phía Tây tuyến đường.",
+              "Phân tích ảnh hưởng khi cống thoát nước bị tắc rác (2%), ở mức nền (6%) hay mở rộng khẩu độ (12–20%).",
             ]
           : [
-              "Most parents and older neighbors already use Zalo daily, so I built chat bots that send plain-language warnings and local map images.",
-              "Automatically gathers heavy rain and dam-release updates so families don't have to hunt across technical websites.",
-              "Residents can send photos of flooded streets directly from chat to help warn neighbors.",
+              "Holds rainfall, tide, and dam release identical to compare flood depth before and after CT.01.",
+              "Difference maps (Δh) pinpoint low-lying western zones where water backs up and drains more slowly.",
+              "Tests drainage sensitivity from debris-clogged culverts (2%) to baseline (6%) and widened openings (12–20%).",
             ],
-      ctaLabel: uiLang === "vi" ? "Xem mã QR & cách đăng ký" : "View QR & sign-up guide",
-      onCta: () => onSelectTab("bots"),
-      helpTopic: "limits",
-      fig: getFigureById("fig1"),
-      miniSummary: null,
+      ctaLabel: uiLang === "vi" ? "Thử phân tích Δh trên bản đồ" : "Inspect Δh in Simulator",
+      onCta: () => onNavigateDss(DSS_PRESET_QUERIES.nov2025),
+      helpTopic: "backwater",
+      fig: getFigureById("fig2"),
+      miniSummary: {
+        caption: uiLang === "vi" ? "Phạm vi phân tích dềnh nước" : "Backwater Comparison Scope",
+        rightTag: "Δh (cm)",
+        rows: [
+          [uiLang === "vi" ? "Tuyến so sánh" : "Corridors", "CT.01 · QL.1A · Đường sắt"],
+          [uiLang === "vi" ? "Biến thử nghiệm cống" : "Culvert test range", "2% – 20%"],
+          [uiLang === "vi" ? "Chỉ báo đầu ra" : "Outputs", uiLang === "vi" ? "Độ sâu Δh & thời gian rút" : "Depth Δh & drain lag"],
+        ],
+      },
     },
     {
-      id: "journey",
-      badge: uiLang === "vi" ? "THỰC ĐỊA" : "FIELDWORK",
-      tabTarget: "journey" as HomeTabId,
-      title: uiLang === "vi" ? "Chủ động khảo sát & gom dữ liệu mở" : "Local Fieldwork & Open Data",
+      id: "simulation",
+      badge: uiLang === "vi" ? "MÔ PHỎNG NGẬP" : "SIMULATION",
+      tabTarget: "model" as HomeTabId,
+      title: uiLang === "vi" ? "Mô phỏng kịch bản mưa, xả hồ & khẩu độ cống" : "Rain, Dam-Release & Culvert Simulation",
       shortDesc:
         uiLang === "vi"
-          ? "12 điểm cầu/cống thực tế · Dữ liệu EVN & thời tiết công khai"
-          : "12 local bridge/culvert notes · Public EVN & weather data",
+          ? "Chỉnh thanh trượt tương tác · Cắt ngang mặt cắt địa hình – mực nước"
+          : "Interactive sliders · Terrain–water cross-sections",
       panelHeading:
         uiLang === "vi"
-          ? "Bắt đầu từ những con đường quê quen thuộc"
-          : "Starting from familiar local roads and culverts",
+          ? "Khám phá nhanh mọi tình huống thoát lũ trên đồng bằng"
+          : "Explore flood and drainage scenarios interactively",
       bullets:
         uiLang === "vi"
           ? [
-              "Tự đi ghi nhận hiện trạng 12 vị trí cầu, cống thoát nước dọc quốc lộ và cao tốc quanh vùng hạ du.",
-              "Kết nối nguồn dữ liệu mở: thông tin xả đập EVN, dự báo mưa Open-Meteo, bản đồ đường OpenStreetMap.",
-              "Gom tất cả về một giao diện tiếng Việt đơn giản để bà con xem ngay trên điện thoại khi trời chuyển mưa.",
+              "Điều chỉnh riêng khẩu độ cống theo từng đoạn CT.01, QL.1A và đường sắt thay vì dùng chung một hệ số.",
+              "Kẻ mặt cắt địa hình tại bất kỳ vĩ độ nào để quan sát trực tiếp chênh lệch mực nước hai bên nền đường.",
+              "Chế độ Tra cứu nhanh trả kết quả dưới 1 giây trên điện thoại; chế độ Mô phỏng chi tiết xử lý chuỗi mưa nhiều ngày.",
             ]
           : [
-              "Documented 12 bridge and culvert points along local roads and highway embankments downstream.",
-              "Combined open public sources: EVN dam release logs, Open-Meteo rainfall forecasts, and OpenStreetMap roads.",
-              "Unified everything into a simple bilingual interface residents can open right on their phones before a storm.",
+              "Adjust culvert openings independently along CT.01 segments, QL.1A, and the railway corridor.",
+              "Draw terrain–water cross-sections across the valley to see water-level steps at road embankments.",
+              "Fast Lookup responds in under a second; Detailed Flow mode chains multi-day storms.",
             ],
-      ctaLabel: uiLang === "vi" ? "Đọc hành trình thực hiện" : "Read my project journey",
-      onCta: () => onNavigateCitizen(),
-      helpTopic: "limits",
-      fig: getFigureById("fig4"),
+      ctaLabel: uiLang === "vi" ? "Mở bản đồ mô phỏng" : "Launch Flood Simulator",
+      onCta: () => onNavigateDss(),
+      helpTopic: "window12h",
+      fig: getFigureById("fig1"),
       miniSummary: {
-        caption: uiLang === "vi" ? "Nguồn dữ liệu sử dụng" : "Data Sources Combined",
-        rightTag: "2019–2026",
+        caption: uiLang === "vi" ? "Chế độ vận hành trên WebGIS" : "Simulator Operating Modes",
+        rightTag: uiLang === "vi" ? "Tương tác" : "Interactive",
         rows: [
-          [uiLang === "vi" ? "Khảo sát thực địa" : "Field survey", uiLang === "vi" ? "12 cầu/cống" : "12 points"],
-          [uiLang === "vi" ? "Xả đập công khai" : "Public dam logs", uiLang === "vi" ? "EVN (2 hồ)" : "EVN (2 dams)"],
-          [uiLang === "vi" ? "Vệ tinh radar" : "Radar satellites", "Sentinel-1"],
+          [uiLang === "vi" ? "Tra cứu nhanh (12h)" : "Fast Lookup (12 h)", uiLang === "vi" ? "< 1 giây" : "< 1 second"],
+          [uiLang === "vi" ? "Dòng chảy chi tiết" : "Detailed Flow", uiLang === "vi" ? "Vài giây / đa ngày" : "Seconds / multi-day"],
+          [uiLang === "vi" ? "Mốc khảo sát thực địa" : "Field checkpoints", uiLang === "vi" ? "12 cầu/cống" : "12 bridges/culverts"],
         ],
       },
     },
     {
       id: "validation2026",
-      badge: uiLang === "vi" ? "KIỂM CHỨNG" : "FIELD CHECK",
+      badge: uiLang === "vi" ? "ĐỐI CHIẾU VỆ TINH" : "SATELLITE CHECK",
       tabTarget: "validation2026" as HomeTabId,
-      title: uiLang === "vi" ? "Kiểm tra thực tế với lũ 11/2026" : "Real-World Check on Nov 2026 Flood",
+      title: uiLang === "vi" ? "Theo dõi xả lũ thực & đối chiếu ảnh radar 11/2026" : "Live Dam Tracking & Nov 2026 Radar Check",
       shortDesc:
         uiLang === "vi"
-          ? `Dùng mô hình cũ (≤ ${stats.cutoffYear}) · Nói rõ cả điểm đúng & hạn chế`
-          : `Unchanged ≤ ${stats.cutoffYear} model · Honest strengths & limits`,
+          ? `Kiểm tra trên mô hình ≤ ${stats.cutoffYear} · Ghi rõ vùng khuất radar`
+          : `Unchanged ≤ ${stats.cutoffYear} model · Transparent limits`,
       panelHeading:
         uiLang === "vi"
-          ? "Không chỉnh sửa sau khi biết kết quả"
-          : "An honest test without peeking at 2026",
+          ? "Kiểm chứng khách quan trên đợt lũ chưa từng dùng để huấn luyện"
+          : "Out-of-time validation against an unseen storm",
       bullets:
         uiLang === "vi"
           ? [
-              `Mô hình được xây từ dữ liệu các đợt lũ trước năm ${stats.cutoffYear + 1}, giữ nguyên khi thử trên trận lũ kép 11/2026.`,
-              "Trên vùng ruộng thoáng không bị che khuất, diện tích ước tính khá tương đồng với ảnh vệ tinh radar ngày 29/11/2026.",
-              "Mình cũng ghi rõ hạn chế: ảnh vệ tinh khó nhìn xuyên qua tán cây rậm hoặc khu nhà san sát.",
+              "Kết nối trực tuyến dữ liệu xả hai hồ Sông Ba Hạ và Sông Hinh (EVN) cùng dự báo mưa Open-Meteo.",
+              `Mô hình giữ nguyên từ dữ liệu 2019–${stats.cutoffYear} cho diện tích ngập vùng thoáng ngày 29/11/2026 tương đồng ảnh radar Sentinel-1 (~${Math.round(stats.predKm2)} vs. ~${Math.round(stats.obsKm2)} km²).`,
+              "Báo cáo rõ giới hạn quan sát: sóng radar băng C bị tán cây và mái nhà che khuất nên độ tin cậy cao nhất ở đồng ruộng thoáng.",
             ]
           : [
-              `Built using floods through ${stats.cutoffYear} and left unchanged when tested against the Nov 2026 double-wave storm.`,
-              "Over open farmland with clear radar sightlines, estimated flood area aligned closely with Nov 29, 2026 satellite imagery.",
-              "I also clearly document what it misses: satellite radar cannot easily see water under dense trees or tight roofs.",
+              "Connects live EVN reservoir releases (Song Ba Ha & Song Hinh) with Open-Meteo rainfall forecasts.",
+              `An unchanged 2019–${stats.cutoffYear} model aligns closely with Nov 29, 2026 Sentinel-1 radar across open farmland (~${Math.round(stats.predKm2)} vs. ~${Math.round(stats.obsKm2)} km²).`,
+              "Clearly notes limits: radar cannot reliably detect floodwater under dense trees or urban roofs.",
             ],
-      ctaLabel: uiLang === "vi" ? "Mở kịch bản lũ 11/2026" : "Try Nov 2026 scenario",
+      ctaLabel: uiLang === "vi" ? "Mở kịch bản lũ 11/2026" : "Open Nov 2026 Case",
       onCta: () => onNavigateDss(DSS_PRESET_QUERIES.nov2026),
       helpTopic: "test2026",
-      fig: getFigureById("fig8"),
+      fig: getFigureById("fig4"),
       miniSummary: {
-        caption: uiLang === "vi" ? "Tóm tắt lần thử 11/2026" : "Nov 2026 Check Snapshot",
-        rightTag: uiLang === "vi" ? "Không học lại" : "Unchanged",
+        caption: uiLang === "vi" ? "Đối chiếu lũ 11/2026" : "Nov 2026 Check Snapshot",
+        rightTag: `≤ ${stats.cutoffYear}`,
         rows: [
-          [uiLang === "vi" ? "Dữ liệu học" : "Built on", `2019–${stats.cutoffYear}`],
           [
             uiLang === "vi" ? "Vùng thoáng 29/11" : "Open land Nov 29",
             `~${Math.round(stats.predKm2)} / ~${Math.round(stats.obsKm2)} km²`,
@@ -573,53 +579,46 @@ export function InteractiveShowcaseSection({
             uiLang === "vi" ? "Nhịp trạm Củng Sơn" : "Cung Son waves",
             stats.signsMatch
               ? uiLang === "vi"
-                ? "Đúng nhịp"
+                ? "Đúng nhịp 2 đỉnh"
                 : "Matched"
               : uiLang === "vi"
-                ? "Cần cải thiện"
-                : "Needs work",
+                ? "Cần rà soát"
+                : "Review",
           ],
+          [uiLang === "vi" ? "Nguồn ảnh đối chiếu" : "Reference imagery", "Sentinel-1 RTC"],
         ],
       },
     },
     {
-      id: "model",
-      badge: uiLang === "vi" ? "CÁCH LÀM" : "HOW IT WORKS",
-      tabTarget: "model" as HomeTabId,
-      title: uiLang === "vi" ? "Vì sao tra cứu nhanh trên điện thoại?" : "Why Lookups Load in Under a Second",
+      id: "bots",
+      badge: uiLang === "vi" ? "CỘNG ĐỒNG" : "COMMUNITY",
+      tabTarget: "bots" as HomeTabId,
+      title: uiLang === "vi" ? "Cảnh báo Zalo/Telegram & báo ngập hai chiều" : "Zalo/Telegram Alerts & Crowd Reports",
       shortDesc:
         uiLang === "vi"
-          ? "Kết hợp mô phỏng dòng chảy cơ bản & ước tính nhanh"
-          : "Basic flow simulation paired with fast lookup",
+          ? `${tgCount + zaloCount} hộ đăng ký · Gửi ảnh ngập ngay trong hộp chat`
+          : `${tgCount + zaloCount} subscribers · Share photos right in chat`,
       panelHeading:
         uiLang === "vi"
-          ? "Giải thích đơn giản cách bản đồ ước tính ngập"
-          : "Plain-language view of how estimates work",
+          ? "Chuyển hóa dữ liệu thủy văn thành cảnh báo dễ hiểu cho từng hộ dân"
+          : "Turning river data into timely, plain-language alerts",
       bullets:
         uiLang === "vi"
           ? [
-              "Tính trực tiếp dòng chảy từng ô đất trên bản đồ tốn khá nhiều thời gian nếu mở trên điện thoại.",
-              "Mình dùng các kịch bản mô phỏng dòng chảy làm dữ liệu mẫu để huấn luyện mô hình học máy gọn nhẹ, trả kết quả dưới 1 giây.",
-              "Với mưa nhiều ngày hoặc khi chỉnh riêng khẩu độ cống từng đoạn đường, web chuyển sang mô phỏng dòng chảy chi tiết.",
+              "Gửi cảnh báo tự động khi lượng mưa dự báo tăng cao hoặc lưu lượng xả đập thượng nguồn dâng mạnh.",
+              "Hỗ trợ nhắn tên xã trên Zalo/Telegram để nhận ảnh bản đồ ngập khu vực lân cận mà không cần cài thêm app.",
+              "Tiếp nhận ảnh báo ngập hiện trường kèm tọa độ GPS để cập nhật trực tiếp lên Cổng Cộng đồng.",
             ]
           : [
-              "Computing water flow across thousands of grid cells from scratch is too slow for a quick phone lookup.",
-              "I trained a lightweight approximation on pre-run flow simulations so common scenarios return in under a second.",
-              "When rain lasts multiple days or you adjust individual road culverts, the simulator switches to step-by-step water flow.",
+              "Sends automated heads-up messages when forecast rainfall or upstream dam releases climb.",
+              "Supports simple commune-name queries on Zalo and Telegram with local flood map snapshots.",
+              "Accepts geo-tagged flood photos from residents to update the shared Community Map.",
             ],
-      ctaLabel: uiLang === "vi" ? "Thử chỉnh cống thoát nước" : "Try culvert sliders",
-      onCta: () => onNavigateDss(),
-      helpTopic: "window12h",
-      fig: getFigureById("fig6"),
-      miniSummary: {
-        caption: uiLang === "vi" ? "2 Chế độ trên Web" : "Two Simulator Modes",
-        rightTag: uiLang === "vi" ? "Dễ dùng" : "Simple",
-        rows: [
-          [uiLang === "vi" ? "Tra cứu nhanh" : "Fast lookup", uiLang === "vi" ? "< 1 giây" : "< 1 second"],
-          [uiLang === "vi" ? "Mô phỏng chi tiết" : "Detailed flow", uiLang === "vi" ? "Vài giây" : "A few seconds"],
-          [uiLang === "vi" ? "Khẩu độ cống" : "Road culverts", uiLang === "vi" ? "Chỉnh từng đoạn" : "By segment"],
-        ],
-      },
+      ctaLabel: uiLang === "vi" ? "Xem mã QR & hướng dẫn đăng ký" : "View QR & Sign-Up Guide",
+      onCta: () => onSelectTab("bots"),
+      helpTopic: "limits",
+      fig: getFigureById("fig3"),
+      miniSummary: null,
     },
   ];
 
@@ -730,7 +729,7 @@ export function InteractiveShowcaseSection({
                   onClick={() => onSelectTab(active.tabTarget)}
                   className="inline-flex items-center gap-1 rounded-full border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700 transition hover:border-sky-400 hover:text-sky-700 dark:border-slate-700 dark:text-slate-200"
                 >
-                  <span>{uiLang === "vi" ? "Xem chi tiết mục này" : "Read more"}</span>
+                  <span>{uiLang === "vi" ? "Xem chi tiết mục này" : "Explore section"}</span>
                 </button>
               </div>
             </div>
@@ -771,7 +770,7 @@ export function InteractiveShowcaseSection({
                         code={active.fig.code}
                         uiLang={uiLang}
                         loading="lazy"
-                        className="h-full w-full object-cover object-top"
+                        className="h-full w-full object-cover object-center"
                       />
                     </div>
                     <div className="mt-2 flex items-center justify-between px-1">
@@ -829,7 +828,7 @@ export function InteractiveShowcaseSection({
   );
 }
 
-/** Section 3 on Home Tab: Live Community Bots + Transparency Note & Key Visuals */
+/** Section 3 on Home Tab: Live Community Bots + Core Question & Scope + 3 Key Visuals */
 export function BotAndFiguresStrip({ uiLang, data, onOpenFigure, onSelectTab }: SharedProps) {
   const [copied, setCopied] = useState(false);
   const t = HOME_UI[uiLang];
@@ -940,21 +939,21 @@ export function BotAndFiguresStrip({ uiLang, data, onOpenFigure, onSelectTab }: 
           </div>
         </div>
 
-        {/* Right: Student Ownership & Transparency Card + 3 Key Visuals */}
+        {/* Right: Subtle Core Question & Scope + 3 Key Visuals */}
         <div className="flex flex-col justify-between gap-4 lg:col-span-7">
-          <div className="rounded-2xl border border-amber-200/90 bg-amber-50/55 p-5 dark:border-amber-500/30 dark:bg-amber-950/20">
-            <div className="flex items-center gap-2 text-sm font-extrabold text-amber-900 dark:text-amber-300">
-              <HeartHandshake className="h-4 w-4" />
+          <div className="rounded-2xl border border-slate-200/90 bg-sky-50/50 p-5 dark:border-sky-500/30 dark:bg-sky-950/20">
+            <div className="flex items-center gap-2 text-sm font-extrabold text-[#036486] dark:text-sky-300">
+              <Compass className="h-4 w-4" />
               <span>
                 {uiLang === "vi"
-                  ? "Vì sao mình làm dự án này & Giới hạn trung thực"
-                  : "Why I Built This & Honest Limits"}
+                  ? "Câu hỏi khởi nguồn & Phạm vi ứng dụng"
+                  : "Core Question & Technical Scope"}
               </span>
             </div>
             <p className="mt-2 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
               {uiLang === "vi"
-                ? "Mình là học sinh THPT ở Phú Yên, trực tiếp đi ghi nhận 12 vị trí cầu/cống, thu thập dữ liệu mở về xả đập và thời tiết, rồi xây dựng giao diện cùng bot Zalo/Telegram để hỗ trợ bà con tra cứu ngập sớm. Công cụ dùng bản đồ cao độ mở 30 m nên chỉ phục vụ tham khảo bước đầu — khi có thiên tai, xin luôn ưu tiên hướng dẫn sơ tán của chính quyền địa phương."
-                : "As a high-school student from Phu Yen, I personally visited 12 local bridge and culvert points, compiled public dam-release and weather records, and built this web map plus Zalo/Telegram bots to help neighbors check flood risk earlier. Because it relies on open 30 m elevation maps, it is strictly a reference tool—official local disaster-prevention orders always come first."}
+                ? "Khởi nguồn từ câu hỏi thực tế tại hạ du Sông Ba Hạ — liệu các tuyến đường đắp cao và khẩu độ cống có làm nước lũ dềnh cao hơn về phía Tây — BaHa-FloodGuard kết hợp ghi nhận thực địa tại 12 vị trí cầu/cống, dữ liệu mở (EVN, Open-Meteo, Sentinel-1) và mô phỏng dòng chảy để phục vụ tra cứu cộng đồng. Nền tảng dùng bản đồ cao độ mở 30 m nên giữ vai trò sàng lọc sớm bên cạnh chỉ đạo chính thức của Ban Chỉ huy PCTT địa phương."
+                : "Motivated by a practical question across the lower Song Ba Ha valley—whether raised transport corridors and narrow culverts amplify western backwater—BaHa-FloodGuard combines field notes from 12 bridge/culvert points, open datasets (EVN, Open-Meteo, Sentinel-1), and water-flow modeling for public awareness. Relying on open 30 m elevation data, it serves as an early screening aid alongside official disaster-prevention guidance."}
             </p>
           </div>
 
@@ -966,12 +965,12 @@ export function BotAndFiguresStrip({ uiLang, data, onOpenFigure, onSelectTab }: 
                 onClick={() => onSelectTab("journey")}
                 className="inline-flex items-center gap-1 text-xs font-bold text-[#0284c7] hover:underline dark:text-sky-400"
               >
-                <span>{uiLang === "vi" ? "Xem cả 4 hình & hành trình" : "See all 4 visuals & journey"}</span>
+                <span>{uiLang === "vi" ? "Xem cả 4 hình & phương pháp" : "All 4 visuals & notes"}</span>
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>
             </div>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              {[getFigureById("fig1"), getFigureById("fig6"), getFigureById("fig8")].map((fig) => (
+              {[getFigureById("fig1"), getFigureById("fig2"), getFigureById("fig4")].map((fig) => (
                 <FigureProofCard key={fig.id} fig={fig} uiLang={uiLang} onOpen={onOpenFigure} compact />
               ))}
             </div>
@@ -982,7 +981,286 @@ export function BotAndFiguresStrip({ uiLang, data, onOpenFigure, onSelectTab }: 
   );
 }
 
-/** Tab 2: Community Alerts & How Neighbors Use It */
+/** Tab 2: Flood Simulation & Backwater Analysis (Grade-12 Physics) */
+export function ModelPowerTabView({ uiLang, onOpenFigure, onOpenHelp, onNavigateDss }: SharedProps) {
+  const capabilityCards = [
+    {
+      icon: Waves,
+      title:
+        uiLang === "vi" ? "Tách riêng hiệu ứng dềnh nước (Δh)" : "Isolating Backwater Rise (Δh)",
+      desc:
+        uiLang === "vi"
+          ? "Giữ nguyên lượng mưa, mực triều và mức xả hồ rồi đổi trạng thái tuyến đường để đo phần nước dâng thêm ở bờ Tây và mức độ thoát chậm do nền đường đắp cao."
+          : "Keeps rain, tide, and dam release identical while switching road layouts to measure how much extra water backs up west of raised embankments.",
+    },
+    {
+      icon: Layers,
+      title:
+        uiLang === "vi" ? "Độ nhạy khẩu độ cống & tắc rác" : "Culvert & Clogging Sensitivity",
+      desc:
+        uiLang === "vi"
+          ? "Tách riêng từng nhóm cống dọc cao tốc CT.01, QL.1A và đường sắt để kiểm thử kịch bản nghẽn rác (2%), hiện trạng (6%) hay mở rộng khẩu độ thoát lũ (12–20%)."
+          : "Separates culvert openings along CT.01 stretches, QL.1A, and the railway to compare clogged drains (2%), baseline (6%), and widened drainage (12–20%).",
+    },
+    {
+      icon: SlidersHorizontal,
+      title:
+        uiLang === "vi" ? "Mặt cắt địa hình & chuỗi mưa nhiều ngày" : "Cross-Sections & Multi-Day Storms",
+      desc:
+        uiLang === "vi"
+          ? "Kẻ mặt cắt ngang vùng đồng bằng để nhìn trực diện bậc chênh mực nước hai bên đường; hỗ trợ cộng nối tiếp lượng nước tồn đọng khi mưa kéo dài nhiều ngày."
+          : "Draws valley cross-sections showing water-level steps across embankments and carries standing floodwater forward across multi-day storms.",
+    },
+  ];
+
+  return (
+    <section className="mx-auto max-w-[1320px] space-y-8 px-4 py-10 sm:px-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <span className="rounded-full bg-sky-100 px-3 py-1 text-xs font-bold text-[#036486] dark:bg-sky-500/20 dark:text-sky-300">
+            {uiLang === "vi" ? "NĂNG LỰC MÔ PHỎNG WEBGIS" : "SIMULATION & BACKWATER"}
+          </span>
+          <h2 className="mt-2.5 text-2xl font-extrabold text-slate-900 sm:text-3xl dark:text-white">
+            {uiLang === "vi"
+              ? "Mô phỏng Ngập lụt, Phân tích Dềnh nước (Δh) & Khẩu độ Cống"
+              : "Flood Simulation, Backwater Rise (Δh) & Culvert Controls"}
+          </h2>
+        </div>
+        <button
+          type="button"
+          onClick={() => onNavigateDss()}
+          className="inline-flex items-center gap-2 rounded-full bg-[#0284c7] px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-[#036486]"
+        >
+          <SlidersHorizontal className="h-4 w-4" />
+          <span>{uiLang === "vi" ? "Thử trên Bản đồ Mô phỏng" : "Open Simulator"}</span>
+        </button>
+      </div>
+
+      {/* 3 Capability Cards */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        {capabilityCards.map((card) => (
+          <div
+            key={card.title}
+            className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900"
+          >
+            <card.icon className="h-5 w-5 text-[#0284c7] dark:text-sky-400" />
+            <h3 className="mt-3 text-sm font-extrabold text-slate-900 dark:text-white">{card.title}</h3>
+            <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">{card.desc}</p>
+          </div>
+        ))}
+      </div>
+
+      {/* Clean 2-Mode Table */}
+      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50 px-5 py-3 dark:border-slate-800 dark:bg-slate-800/60">
+          <span className="text-sm font-bold text-slate-900 dark:text-white">
+            {uiLang === "vi" ? "Hai chế độ tính toán trên bản đồ mô phỏng" : "Two modes inside the simulator"}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onOpenHelp("backwater")}
+              className="inline-flex items-center gap-1 rounded-full border border-slate-300 px-3 py-1 text-xs font-semibold text-slate-700 hover:border-sky-400 hover:text-sky-700 dark:border-slate-700 dark:text-slate-200"
+            >
+              <HelpCircle className="h-3.5 w-3.5" />
+              <span>{uiLang === "vi" ? "Δh là gì?" : "What is Δh?"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenHelp("window12h")}
+              className="inline-flex items-center gap-1 rounded-full border border-slate-300 px-3 py-1 text-xs font-semibold text-slate-700 hover:border-sky-400 hover:text-sky-700 dark:border-slate-700 dark:text-slate-200"
+            >
+              <HelpCircle className="h-3.5 w-3.5" />
+              <span>{uiLang === "vi" ? "Cửa sổ 12h?" : "12 h window?"}</span>
+            </button>
+          </div>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs tabular-nums sm:text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 text-xs uppercase text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                <th className="px-5 py-3">{uiLang === "vi" ? "Chế độ" : "Mode"}</th>
+                <th className="px-4 py-3">{uiLang === "vi" ? "Tốc độ phản hồi" : "Speed"}</th>
+                <th className="px-4 py-3">{uiLang === "vi" ? "Nguyên lý cơ bản" : "Core approach"}</th>
+                <th className="px-5 py-3">{uiLang === "vi" ? "Ứng dụng phù hợp" : "Best for"}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              <tr>
+                <td className="px-5 py-3.5 font-bold text-slate-900 dark:text-white">
+                  {uiLang === "vi" ? "Tra cứu Nhanh" : "Fast Lookup"}
+                </td>
+                <td className="px-4 py-3.5 font-bold text-emerald-700 dark:text-emerald-300">
+                  {uiLang === "vi" ? "Dưới 1 giây" : "Under 1 second"}
+                </td>
+                <td className="px-4 py-3.5 text-slate-600 dark:text-slate-300">
+                  {uiLang === "vi"
+                    ? "Mô hình học máy gọn nhẹ học từ các kịch bản dòng chảy đã mô phỏng trước."
+                    : "Lightweight approximation trained on pre-run water-flow simulations."}
+                </td>
+                <td className="px-5 py-3.5 text-slate-600 dark:text-slate-300">
+                  {uiLang === "vi"
+                    ? "Tra cứu nhanh trên điện thoại, kéo thử thanh trượt mưa, xả hồ và mực triều."
+                    : "Instant phone lookups and testing rain, dam-release, and tide sliders."}
+                </td>
+              </tr>
+              <tr>
+                <td className="px-5 py-3.5 font-bold text-slate-900 dark:text-white">
+                  {uiLang === "vi" ? "Mô phỏng Dòng chảy Chi tiết" : "Detailed Flow Mode"}
+                </td>
+                <td className="px-4 py-3.5 font-bold text-[#0284c7] dark:text-sky-300">
+                  {uiLang === "vi" ? "Vài giây" : "A few seconds"}
+                </td>
+                <td className="px-4 py-3.5 text-slate-600 dark:text-slate-300">
+                  {uiLang === "vi"
+                    ? "Giải trực tiếp phương trình dòng chảy mặt qua địa hình, cống và tràn mặt đường."
+                    : "Solves surface-flow equations directly with road culverts and overtopping."}
+                </td>
+                <td className="px-5 py-3.5 text-slate-600 dark:text-slate-300">
+                  {uiLang === "vi"
+                    ? "Chỉnh riêng từng đoạn cống, vẽ bờ chắn thử nghiệm hoặc mô phỏng mưa nhiều ngày."
+                    : "Adjusting individual culverts, testing custom barriers, or chaining multi-day storms."}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* 2 Clean Visual Figures */}
+      <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+        <FigureProofCard fig={getFigureById("fig2")} uiLang={uiLang} onOpen={onOpenFigure} />
+        <FigureProofCard fig={getFigureById("fig3")} uiLang={uiLang} onOpen={onOpenFigure} />
+      </div>
+    </section>
+  );
+}
+
+/** Tab 3: Objective Satellite Check on the Nov 2026 Flood */
+export function Validation2026TabView({ uiLang, data, onOpenFigure, onOpenHelp, onNavigateDss }: SharedProps) {
+  const stats = readSimpleCheckStats(data.holdout);
+  const limits =
+    uiLang === "vi"
+      ? [
+          "Dữ liệu cao độ mở có độ phân giải 30 m nên chưa phản ánh chi tiết hẻm nhỏ, mương nội đồng hay cao độ nền từng hộ dân.",
+          "Sóng radar Sentinel-1 bị suy giảm dưới tán cây rậm và khu dân cư dày đặc, nên phép so sánh đáng tin nhất trên đồng ruộng thoáng.",
+          "Rác trôi chắn cửa cống và thay đổi lịch xả hồ thực tế diễn ra rất nhanh — WebGIS không thay thế cảnh báo chính thức.",
+          "Các bản cập nhật tương lai cần bổ sung thêm số đo mực nước và ảnh xác nhận thực địa ở nhiều xã hơn.",
+        ]
+      : [
+          "Open 30 m elevation data cannot resolve narrow alleys, small ditches, or raised house foundations.",
+          "Sentinel-1 radar loses accuracy under dense trees and tight roofs, so satellite comparisons are clearest over open farmland.",
+          "Culvert debris and live reservoir operation changes happen rapidly—WebGIS never replaces official warnings.",
+          "Future accuracy gains depend on additional local river gauges and geo-tagged resident flood photos.",
+        ];
+
+  return (
+    <section className="mx-auto max-w-[1320px] space-y-8 px-4 py-10 sm:px-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
+            <CheckCircle2 className="h-3.5 w-3.5" />
+            {uiLang === "vi"
+              ? `KIỂM CHỨNG ĐỘC LẬP · MÔ HÌNH GIỮ NGUYÊN TỪ ${stats.cutoffYear}`
+              : `OUT-OF-TIME CHECK · UNCHANGED SINCE ${stats.cutoffYear}`}
+          </span>
+          <h2 className="mt-2.5 text-2xl font-extrabold text-slate-900 sm:text-3xl dark:text-white">
+            {uiLang === "vi"
+              ? "Đối chiếu kết quả mô phỏng với ảnh vệ tinh trận lũ 11/2026"
+              : "Comparing WebGIS Estimates to Nov 2026 Satellite Imagery"}
+          </h2>
+        </div>
+        <button
+          type="button"
+          onClick={() => onNavigateDss(DSS_PRESET_QUERIES.nov2026)}
+          className="inline-flex items-center gap-2 rounded-full bg-[#0284c7] px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-[#036486]"
+        >
+          <span>{uiLang === "vi" ? "Mở kịch bản lũ 11/2026" : "Run Nov 2026 Case"}</span>
+          <ArrowRight className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* 3-Step Protocol */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        {[
+          {
+            step: "01",
+            title: uiLang === "vi" ? `Xây dựng trên lũ cũ (2019–${stats.cutoffYear})` : `Built on earlier floods (2019–${stats.cutoffYear})`,
+            desc:
+              uiLang === "vi"
+                ? "Chỉ sử dụng chuỗi dữ liệu mưa, xả hồ, ảnh vệ tinh và ghi chép thực địa trước năm 2026."
+                : "Relies solely on weather, dam releases, satellite masks, and field notes prior to 2026.",
+            accent: "border-slate-200 dark:border-slate-800",
+          },
+          {
+            step: "02",
+            title: uiLang === "vi" ? "Giữ nguyên khi xảy ra lũ 11/2026" : "Left unchanged for Nov 2026",
+            desc:
+              uiLang === "vi"
+                ? "Không điều chỉnh tham số theo kết quả sau lũ để đánh giá đúng khả năng tổng quát hóa."
+                : "No parameters were re-tuned after observing Nov 2026, keeping the check unbiased.",
+            accent: "border-sky-300 dark:border-sky-500/50",
+          },
+          {
+            step: "03",
+            title: uiLang === "vi" ? "Đối chiếu radar & trạm Củng Sơn" : "Checked vs. radar & river gauge",
+            desc:
+              uiLang === "vi"
+                ? "So sánh phạm vi ngập ước tính với ảnh radar Sentinel-1 và nhịp nước lên xuống tại Củng Sơn."
+                : "Compares modeled extent against Sentinel-1 radar imagery and Cung Son rise-fall waves.",
+            accent: "border-emerald-300 dark:border-emerald-500/50",
+          },
+        ].map((st) => (
+          <div key={st.step} className={`rounded-2xl border-2 bg-white p-5 shadow-xs dark:bg-slate-900 ${st.accent}`}>
+            <div className="font-mono text-xs font-bold text-[#0284c7] dark:text-sky-400">
+              {uiLang === "vi" ? `BƯỚC ${st.step}` : `STEP ${st.step}`}
+            </div>
+            <div className="mt-1 text-sm font-extrabold text-slate-900 dark:text-white">{st.title}</div>
+            <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">{st.desc}</p>
+          </div>
+        ))}
+      </div>
+
+      {/* Table + Visual + Boundaries */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <div className="space-y-4 lg:col-span-8">
+          <RealWorldCheckTable uiLang={uiLang} holdout={data.holdout} onOpenHelp={onOpenHelp} />
+          <FigureProofCard fig={getFigureById("fig4")} uiLang={uiLang} onOpen={onOpenFigure} />
+        </div>
+
+        <div className="space-y-4 lg:col-span-4">
+          <div className="rounded-2xl border border-amber-200/90 bg-amber-50/55 p-5 dark:border-amber-500/30 dark:bg-amber-950/20">
+            <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wide text-amber-900 dark:text-amber-300">
+              <ShieldAlert className="h-4 w-4" />
+              <span>{uiLang === "vi" ? "Giới hạn kỹ thuật" : "Technical Boundaries"}</span>
+            </div>
+            <ul className="mt-3 space-y-2.5 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
+              {limits.map((item) => (
+                <li key={item} className="flex items-start gap-2">
+                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-600 dark:bg-amber-400" />
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+            <div className="text-sm font-extrabold text-slate-900 dark:text-white">
+              {uiLang === "vi" ? "Định hướng mở rộng" : "Planned Improvements"}
+            </div>
+            <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+              {uiLang === "vi"
+                ? "Bổ sung ảnh và mốc ngập thực tế do cộng đồng gửi về sau mỗi đợt mưa lớn để hiệu chỉnh cục bộ các vùng trũng ven sông."
+                : "Incorporate geo-tagged flood marks and resident photos after major rain events to refine low-lying neighborhood checks."}
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** Tab 4: Community Alert Network (Zalo & Telegram) */
 export function BotsTabView({ uiLang, data, onNavigateCitizen }: SharedProps) {
   const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
   const t = HOME_UI[uiLang];
@@ -998,31 +1276,31 @@ export function BotsTabView({ uiLang, data, onNavigateCitizen }: SharedProps) {
       title: uiLang === "vi" ? "Quét mã QR bằng Zalo hoặc Telegram" : "Scan the QR code in Zalo or Telegram",
       desc:
         uiLang === "vi"
-          ? "Không cần tải thêm ứng dụng lạ hay tạo tài khoản mới — tiện cho cả bố mẹ và người lớn tuổi."
-          : "No extra app download or signup required—easy for parents and older relatives.",
+          ? "Sử dụng ngay ứng dụng nhắn tin quen thuộc, không cần cài thêm phần mềm hay tạo tài khoản mới."
+          : "Works directly inside everyday chat apps—no extra download or signup required.",
     },
     {
       num: "2",
-      title: uiLang === "vi" ? "Nhắn /dangky kèm tên xã của nhà mình" : "Send /dangky followed by your commune",
+      title: uiLang === "vi" ? "Nhắn /dangky kèm tên xã" : "Send /dangky followed by a commune name",
       desc:
         uiLang === "vi"
-          ? "Ví dụ: /dangky Hòa Thịnh. Bot sẽ lưu khu vực để gửi tin đúng nơi bạn sống."
-          : "Example: /dangky Hoa Thinh. The bot saves your area to send relevant local warnings.",
+          ? "Ví dụ: /dangky Hòa Thịnh. Hệ thống lưu khu vực để gửi tin đúng địa bàn quan tâm."
+          : "Example: /dangky Hoa Thinh. Saves your selected area for relevant local alerts.",
     },
     {
       num: "3",
-      title: uiLang === "vi" ? "Nhận cảnh báo sớm & chia sẻ ảnh đường ngập" : "Get alerts & share flooded-road photos",
+      title: uiLang === "vi" ? "Nhận cảnh báo sớm & gửi ảnh ngập" : "Receive warnings & share flood photos",
       desc:
         uiLang === "vi"
-          ? "Khi mưa to hoặc hồ xả lũ mạnh, bot tự nhắn tin báo sớm. Bạn cũng có thể gửi ảnh điểm ngập thật để cảnh báo bà con."
-          : "Receive automatic heads-up messages when rain or dam releases rise, or report real flooding with a photo.",
+          ? "Bot tự thông báo khi mưa lớn hoặc lưu lượng xả đập tăng mạnh, đồng thời tiếp nhận báo cáo ngập từ người dân."
+          : "Sends automated alerts when rainfall or dam releases rise, and collects resident flood reports.",
     },
   ];
 
   const commands = [
     {
       cmd: "/dangky Hòa Thịnh",
-      desc: uiLang === "vi" ? "Đăng ký nhận tin cảnh báo theo tên xã" : "Subscribe to warnings for your commune",
+      desc: uiLang === "vi" ? "Đăng ký nhận tin cảnh báo theo tên xã" : "Subscribe to alerts for a commune",
     },
     {
       cmd: "/ngap Hòa Thịnh",
@@ -1030,11 +1308,11 @@ export function BotsTabView({ uiLang, data, onNavigateCitizen }: SharedProps) {
     },
     {
       cmd: "/baocao",
-      desc: uiLang === "vi" ? "Gửi ảnh và vị trí chỗ ngập lên bản đồ chung" : "Send a flood photo & location to the map",
+      desc: uiLang === "vi" ? "Gửi ảnh và vị trí điểm ngập lên bản đồ chung" : "Submit a flood photo & pin to the map",
     },
     {
       cmd: "/tongquan",
-      desc: uiLang === "vi" ? "Xem tóm tắt lượng mưa & xả đập 2 hồ" : "Quick summary of rain and dam releases",
+      desc: uiLang === "vi" ? "Xem tóm tắt lượng mưa & xả đập 2 hồ" : "Summary of basin rain and dam releases",
     },
   ];
 
@@ -1050,17 +1328,17 @@ export function BotsTabView({ uiLang, data, onNavigateCitizen }: SharedProps) {
         <div>
           <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
             <HeartHandshake className="h-3.5 w-3.5" />
-            {uiLang === "vi" ? "MIỄN PHÍ CHO CỘNG ĐỒNG" : "FREE COMMUNITY SERVICE"}
+            {uiLang === "vi" ? "CẢNH BÁO MIỄN PHÍ" : "FREE COMMUNITY ALERTS"}
           </span>
           <h2 className="mt-2.5 text-2xl font-extrabold text-slate-900 sm:text-3xl dark:text-white">
             {uiLang === "vi"
-              ? "Nhận cảnh báo ngập tự động qua Zalo & Telegram"
-              : "Automated Flood Alerts on Zalo & Telegram"}
+              ? "Hệ thống Bot Cảnh báo Ngập qua Zalo & Telegram"
+              : "Automated Flood Alerts via Zalo & Telegram"}
           </h2>
           <p className="mt-2 max-w-2xl text-sm text-slate-600 dark:text-slate-300">
             {uiLang === "vi"
-              ? "Mục tiêu lớn nhất của dự án là giúp bà con vùng hạ du biết sớm khi nào nước có thể dâng để kịp kê cao đồ đạc và chọn đường đi an toàn."
-              : "The main goal of this project is helping families downstream hear earlier when water may rise—so they can move belongings and pick safer routes."}
+              ? "Chuyển đổi số liệu xả đập và dự báo mưa thành tin nhắn ngắn gọn kèm ảnh bản đồ ngập khu vực lân cận, giúp các hộ dân chủ động phòng tránh sớm."
+              : "Converts live dam releases and rain forecasts into concise chat alerts and local map snapshots for timely household preparedness."}
           </p>
         </div>
         <button
@@ -1146,7 +1424,7 @@ export function BotsTabView({ uiLang, data, onNavigateCitizen }: SharedProps) {
             <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
               {uiLang === "vi"
                 ? "Cho phép gửi vị trí GPS trực tiếp để kiểm tra nhanh tình trạng ngập quanh nhà và nhận tin khi mưa vượt 100 mm/24 giờ hoặc hồ xả lũ lớn."
-                : "Share your live GPS pin to check nearby flood risk, and get alerts when forecast rain reaches 100 mm/24 h or dam releases climb."}
+                : "Share a live GPS pin to check nearby flood risk, and receive alerts when forecast rain reaches 100 mm/24 h or dam releases climb."}
             </p>
             <div className="font-mono text-xs text-slate-700 dark:text-slate-200">
               {uiLang === "vi" ? "Đang đăng ký:" : "Active:"} <b>{tg?.active_subscribers ?? "—"}</b> {t.botHouseholds}
@@ -1198,8 +1476,8 @@ export function BotsTabView({ uiLang, data, onNavigateCitizen }: SharedProps) {
             </div>
             <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
               {uiLang === "vi"
-                ? "Thiết kế riêng cho bà con quen dùng Zalo mỗi ngày: nhắn tên xã để xem ảnh bản đồ ngập khu vực lân cận, nhận cảnh báo tự động và báo điểm ngập."
-                : "Built for neighbors who use Zalo every day: message your commune name to receive a local flood map snapshot, alerts, or share road flooding."}
+                ? "Tối ưu cho người dùng Zalo hằng ngày: nhắn tên xã để xem ảnh bản đồ ngập khu vực lân cận, nhận cảnh báo tự động và báo điểm ngập."
+                : "Tailored for daily Zalo users: message a commune name to receive a local flood map snapshot, alerts, or submit road flooding."}
             </p>
             <div className="font-mono text-xs text-slate-700 dark:text-slate-200">
               {uiLang === "vi" ? "Đang đăng ký:" : "Active:"} <b>{zalo?.active_subscribers ?? "—"}</b>{" "}
@@ -1263,7 +1541,7 @@ export function BotsTabView({ uiLang, data, onNavigateCitizen }: SharedProps) {
         </div>
       </div>
 
-      {/* Citizen Photo Reporting Callout */}
+      {/* Resident Photo Reporting Callout */}
       <div className="flex flex-col items-start justify-between gap-4 rounded-2xl border border-sky-200 bg-sky-50/70 p-5 sm:flex-row sm:items-center dark:border-sky-500/30 dark:bg-sky-950/30">
         <div className="flex items-start gap-3">
           <div className="rounded-xl bg-white p-2.5 text-[#0284c7] shadow-xs dark:bg-slate-900 dark:text-sky-300">
@@ -1272,13 +1550,13 @@ export function BotsTabView({ uiLang, data, onNavigateCitizen }: SharedProps) {
           <div>
             <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
               {uiLang === "vi"
-                ? "Thấy đoạn đường nào đang ngập? Gửi báo cáo giúp hàng xóm"
-                : "See a flooded street nearby? Share a quick report"}
+                ? "Báo điểm ngập thực tế trực tiếp trên bản đồ chung"
+                : "Share real-time flooded-road reports on the community map"}
             </h3>
             <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
               {uiLang === "vi"
-                ? "Mở Cổng Tra cứu cho Người dân để ghim vị trí ngập và tải ảnh hiện trường trực tiếp lên bản đồ chung."
-                : "Open the Resident Flood Map to pin a flooded spot and post a photo directly onto the community map."}
+                ? "Mở Cổng Tra cứu Cộng đồng để ghim vị trí ngập và tải ảnh hiện trường giúp người đi đường chủ động tránh."
+                : "Open the Community Flood Map to pin a flooded spot and post a photo so nearby drivers can reroute."}
             </p>
           </div>
         </div>
@@ -1295,359 +1573,52 @@ export function BotsTabView({ uiLang, data, onNavigateCitizen }: SharedProps) {
   );
 }
 
-/** Tab 3: How It Works (Grade-12 Accessible Explanation) */
-export function ModelPowerTabView({ uiLang, onOpenFigure, onOpenHelp, onNavigateDss }: SharedProps) {
-  const pipelineSteps = [
-    {
-      step: "01",
-      title: uiLang === "vi" ? "Thu thập dữ liệu đầu vào" : "Gather public inputs",
-      desc:
-        uiLang === "vi"
-          ? "Lấy lượng mưa dự báo, mực nước triều cửa biển và số liệu xả lũ công khai của hai hồ Sông Ba Hạ & Sông Hinh."
-          : "Pull rainfall forecasts, river-mouth tides, and public release logs from Song Ba Ha and Song Hinh dams.",
-    },
-    {
-      step: "02",
-      title: uiLang === "vi" ? "Tính cách nước tràn qua địa hình & cống" : "Model water flowing around roads",
-      desc:
-        uiLang === "vi"
-          ? "Dùng bản đồ cao độ mở và phương trình dòng chảy cơ bản để ước tính nước đi đâu và bị dềnh ở đâu khi gặp đường cao, cống hẹp."
-          : "Use open ground elevation and basic water-flow equations to estimate where water spreads and backs up behind raised roads.",
-    },
-    {
-      step: "03",
-      title: uiLang === "vi" ? "Hiển thị nhanh & gửi cảnh báo" : "Show results fast & notify residents",
-      desc:
-        uiLang === "vi"
-          ? "Đổi kết quả sang bản đồ màu dễ đọc theo độ sâu, đồng thời rút gọn thành tin nhắn ngắn gọn trên Zalo và Telegram."
-          : "Turn depth grids into clear color-coded maps and short plain-language alerts on Zalo and Telegram.",
-    },
-  ];
-
-  return (
-    <section className="mx-auto max-w-[1320px] space-y-8 px-4 py-10 sm:px-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <span className="rounded-full bg-sky-100 px-3 py-1 text-xs font-bold text-[#036486] dark:bg-sky-500/20 dark:text-sky-300">
-            {uiLang === "vi" ? "GIẢI THÍCH ĐƠN GIẢN" : "HOW IT WORKS"}
-          </span>
-          <h2 className="mt-2.5 text-2xl font-extrabold text-slate-900 sm:text-3xl dark:text-white">
-            {uiLang === "vi"
-              ? "Cách hệ thống ước tính ngập nhanh & vừa sức sử dụng"
-              : "How Flood Estimates Stay Fast and Easy to Understand"}
-          </h2>
-        </div>
-        <button
-          type="button"
-          onClick={() => onNavigateDss()}
-          className="inline-flex items-center gap-2 rounded-full bg-[#0284c7] px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-[#036486]"
-        >
-          <SlidersHorizontal className="h-4 w-4" />
-          <span>{uiLang === "vi" ? "Thử trên Bản đồ Mô phỏng" : "Open the Simulator"}</span>
-        </button>
-      </div>
-
-      {/* 3-Step Pipeline */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-        {pipelineSteps.map((p) => (
-          <div
-            key={p.step}
-            className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900"
-          >
-            <div className="font-mono text-xs font-bold text-[#0284c7] dark:text-sky-400">
-              {uiLang === "vi" ? `BƯỚC ${p.step}` : `STEP ${p.step}`}
-            </div>
-            <h3 className="mt-1.5 text-sm font-extrabold text-slate-900 dark:text-white">{p.title}</h3>
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">{p.desc}</p>
-          </div>
-        ))}
-      </div>
-
-      {/* Simple 2-Mode Table */}
-      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50 px-5 py-3 dark:border-slate-800 dark:bg-slate-800/60">
-          <span className="text-sm font-bold text-slate-900 dark:text-white">
-            {uiLang === "vi" ? "2 chế độ tính trong bản đồ mô phỏng" : "Two modes inside the simulator"}
-          </span>
-          <button
-            type="button"
-            onClick={() => onOpenHelp("window12h")}
-            className="inline-flex items-center gap-1 rounded-full border border-slate-300 px-3 py-1 text-xs font-semibold text-slate-700 hover:border-sky-400 hover:text-sky-700 dark:border-slate-700 dark:text-slate-200"
-          >
-            <HelpCircle className="h-3.5 w-3.5" />
-            <span>{uiLang === "vi" ? "Hỏi về cửa sổ 12 giờ" : "About the 12-hour window"}</span>
-          </button>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs tabular-nums sm:text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 text-xs uppercase text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                <th className="px-5 py-3">{uiLang === "vi" ? "Chế độ" : "Mode"}</th>
-                <th className="px-4 py-3">{uiLang === "vi" ? "Thời gian chờ" : "Speed"}</th>
-                <th className="px-4 py-3">{uiLang === "vi" ? "Cách tính ngắn gọn" : "How it works"}</th>
-                <th className="px-5 py-3">{uiLang === "vi" ? "Nên dùng khi nào?" : "When to use"}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              <tr>
-                <td className="px-5 py-3.5 font-bold text-slate-900 dark:text-white">
-                  {uiLang === "vi" ? "Tra cứu Nhanh" : "Fast Lookup"}
-                </td>
-                <td className="px-4 py-3.5 font-bold text-emerald-700 dark:text-emerald-300">
-                  {uiLang === "vi" ? "Dưới 1 giây" : "Under 1 second"}
-                </td>
-                <td className="px-4 py-3.5 text-slate-600 dark:text-slate-300">
-                  {uiLang === "vi"
-                    ? "Mô hình học máy gọn nhẹ học từ các kịch bản dòng chảy đã chạy sẵn."
-                    : "Lightweight approximation learned from pre-run water-flow examples."}
-                </td>
-                <td className="px-5 py-3.5 text-slate-600 dark:text-slate-300">
-                  {uiLang === "vi"
-                    ? "Xem nhanh trên điện thoại hoặc kéo thử thanh trượt mưa, xả hồ, triều."
-                    : "Quick phone lookups and testing rainfall, dam release, or tide sliders."}
-                </td>
-              </tr>
-              <tr>
-                <td className="px-5 py-3.5 font-bold text-slate-900 dark:text-white">
-                  {uiLang === "vi" ? "Mô phỏng Dòng chảy Chi tiết" : "Detailed Flow Mode"}
-                </td>
-                <td className="px-4 py-3.5 font-bold text-[#0284c7] dark:text-sky-300">
-                  {uiLang === "vi" ? "Vài giây" : "A few seconds"}
-                </td>
-                <td className="px-4 py-3.5 text-slate-600 dark:text-slate-300">
-                  {uiLang === "vi"
-                    ? "Chạy trực tiếp phương trình dòng chảy trên bản đồ địa hình có tính cống và tràn mặt đường."
-                    : "Runs water-flow equations directly with road culverts and overtopping."}
-                </td>
-                <td className="px-5 py-3.5 text-slate-600 dark:text-slate-300">
-                  {uiLang === "vi"
-                    ? "Chỉnh riêng từng đoạn cống, vẽ thêm bờ chắn thử nghiệm hoặc mô phỏng mưa nhiều ngày liên tiếp."
-                    : "Adjusting individual road culverts, testing custom barriers, or chaining multi-day storms."}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* 3 Plain-English Concept Cards */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-        {[
-          {
-            icon: Clock,
-            title: uiLang === "vi" ? "Đợt lũ 12 giờ vs. mưa nhiều ngày" : "12-hour peaks vs. multi-day rain",
-            desc:
-              uiLang === "vi"
-                ? "Xem nhanh một đợt đỉnh lũ 12 giờ giúp trả kết quả tức thì. Với những cơn bão mưa nhiều ngày liền, nước cũ còn đọng sẽ được cộng nối tiếp sang bước tiếp theo."
-                : "Single 12-hour pulses keep phone maps fast. For multi-day storms, leftover standing water is carried forward into the next time window.",
-          },
-          {
-            icon: Layers,
-            title: uiLang === "vi" ? "Tách khẩu độ cống theo đoạn đường" : "Separate culverts by road stretch",
-            desc:
-              uiLang === "vi"
-                ? "Không dùng chung một thanh trượt cho cả tuyến dài: bạn có thể mở/khép riêng từng nhóm cống trên cao tốc, QL.1A và đường sắt để thấy điểm nào dễ nghẽn nhất."
-                : "Instead of one blanket slider, each stretch of highway, QL.1A, and railway can be adjusted separately to pinpoint drainage bottlenecks.",
-          },
-          {
-            icon: Waves,
-            title: uiLang === "vi" ? "So sánh trước và sau khi có đường cao" : "Comparing before & after roads",
-            desc:
-              uiLang === "vi"
-                ? "Bằng cách giữ nguyên lượng mưa và mức xả hồ rồi đổi bản đồ nền đường, người xem dễ nhận ra phần nước nào do địa hình tự nhiên và phần nào bị giữ lại thêm."
-                : "Keeping rain and dam release the same while toggling road embankments makes it easy to see where water naturally pools versus where it backs up extra.",
-          },
-        ].map((card) => (
-          <div
-            key={card.title}
-            className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900"
-          >
-            <card.icon className="h-5 w-5 text-[#0284c7] dark:text-sky-400" />
-            <h3 className="mt-3 text-sm font-extrabold text-slate-900 dark:text-white">{card.title}</h3>
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">{card.desc}</p>
-          </div>
-        ))}
-      </div>
-
-      {/* 2 Curated Visuals */}
-      <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-        <FigureProofCard fig={getFigureById("fig6")} uiLang={uiLang} onOpen={onOpenFigure} />
-        <FigureProofCard fig={getFigureById("fig4")} uiLang={uiLang} onOpen={onOpenFigure} />
-      </div>
-    </section>
-  );
-}
-
-/** Tab 4: Honest Real-World Testing on the Nov 2026 Flood */
-export function Validation2026TabView({ uiLang, data, onOpenFigure, onOpenHelp, onNavigateDss }: SharedProps) {
-  const stats = readSimpleCheckStats(data.holdout);
-  const honestLimits =
-    uiLang === "vi"
-      ? [
-          "Bản đồ cao độ miễn phí có độ phân giải 30 m nên chưa nhìn thấy hẻm nhỏ, mương làng hay độ cao nền từng ngôi nhà.",
-          "Sóng radar vệ tinh Sentinel-1 khó nhận diện mặt nước dưới tán cây rậm và khu dân cư dày đặc, nên mình chỉ đánh giá kỹ trên vùng ruộng thoáng.",
-          "Ngoài thực tế, rác trôi mắc vào cửa cống và lịch điều tiết hồ có thể thay đổi rất nhanh — công cụ không thay thế được cảnh báo chính thức của địa phương.",
-          "Độ tin cậy sẽ tốt hơn nhiều nếu sau này có thêm dữ liệu đo mực nước thực tế tại nhiều xã và người dân cùng chụp ảnh xác nhận.",
-        ]
-      : [
-          "Free 30 m elevation maps cannot show narrow alleys, village ditches, or raised house foundations.",
-          "Sentinel-1 radar loses accuracy under dense trees and tight roofs, so satellite comparisons are clearest over open farmland.",
-          "Debris clogging culverts and sudden dam-operation updates change conditions quickly—this app never replaces official warnings.",
-          "Local accuracy would improve further with more community river gauges and real flood photos shared by residents.",
-        ];
-
-  return (
-    <section className="mx-auto max-w-[1320px] space-y-8 px-4 py-10 sm:px-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
-            <CheckCircle2 className="h-3.5 w-3.5" />
-            {uiLang === "vi"
-              ? `KIỂM TRA TRUNG THỰC · KHÔNG CHỈNH LẠI TỪ NĂM ${stats.cutoffYear}`
-              : `HONEST TEST · UNCHANGED SINCE ${stats.cutoffYear}`}
-          </span>
-          <h2 className="mt-2.5 text-2xl font-extrabold text-slate-900 sm:text-3xl dark:text-white">
-            {uiLang === "vi"
-              ? "Thử nghiệm công cụ với trận lũ thật tháng 11/2026"
-              : "Checking the Tool Against the Real Nov 2026 Flood"}
-          </h2>
-        </div>
-        <button
-          type="button"
-          onClick={() => onNavigateDss(DSS_PRESET_QUERIES.nov2026)}
-          className="inline-flex items-center gap-2 rounded-full bg-[#0284c7] px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-[#036486]"
-        >
-          <span>{uiLang === "vi" ? "Tự chạy thử trận lũ 11/2026" : "Run Nov 2026 scenario"}</span>
-          <ArrowRight className="h-4 w-4" />
-        </button>
-      </div>
-
-      {/* 3-Step Fair Test */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-        {[
-          {
-            step: "01",
-            title: uiLang === "vi" ? `Xây dựng từ các đợt lũ cũ (2019–${stats.cutoffYear})` : `Built on past floods (2019–${stats.cutoffYear})`,
-            desc:
-              uiLang === "vi"
-                ? "Chỉ dùng dữ liệu thời tiết, xả hồ, ảnh vệ tinh cũ và ghi chép thực địa trước năm 2026."
-                : "Only earlier weather logs, dam releases, satellite maps, and field notes before 2026 were used.",
-            accent: "border-slate-200 dark:border-slate-800",
-          },
-          {
-            step: "02",
-            title: uiLang === "vi" ? "Giữ nguyên khi có lũ tháng 11/2026" : "Left unchanged during Nov 2026",
-            desc:
-              uiLang === "vi"
-                ? "Không chỉnh lại tham số theo đáp án để xem công cụ có thực sự hữu ích khi gặp đợt lũ mới hay không."
-                : "No parameters were tweaked after seeing the flood, so the check stays honest.",
-            accent: "border-sky-300 dark:border-sky-500/50",
-          },
-          {
-            step: "03",
-            title: uiLang === "vi" ? "Đối chiếu vệ tinh & trạm đo nước" : "Compared with radar & river gauge",
-            desc:
-              uiLang === "vi"
-                ? "So sánh vùng ngập ước tính với ảnh radar Sentinel-1 và nhịp nước lên xuống tại trạm Củng Sơn."
-                : "Compared estimated flood extent to Sentinel-1 radar imagery and rise-fall timing at Cung Son.",
-            accent: "border-emerald-300 dark:border-emerald-500/50",
-          },
-        ].map((st) => (
-          <div key={st.step} className={`rounded-2xl border-2 bg-white p-5 shadow-xs dark:bg-slate-900 ${st.accent}`}>
-            <div className="font-mono text-xs font-bold text-[#0284c7] dark:text-sky-400">
-              {uiLang === "vi" ? `BƯỚC ${st.step}` : `STEP ${st.step}`}
-            </div>
-            <div className="mt-1 text-sm font-extrabold text-slate-900 dark:text-white">{st.title}</div>
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">{st.desc}</p>
-          </div>
-        ))}
-      </div>
-
-      {/* Summary Table + Honest Limits */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div className="space-y-4 lg:col-span-8">
-          <RealWorldCheckTable uiLang={uiLang} holdout={data.holdout} onOpenHelp={onOpenHelp} />
-          <FigureProofCard fig={getFigureById("fig8")} uiLang={uiLang} onOpen={onOpenFigure} />
-        </div>
-
-        <div className="space-y-4 lg:col-span-4">
-          <div className="rounded-2xl border border-amber-200/90 bg-amber-50/55 p-5 dark:border-amber-500/30 dark:bg-amber-950/20">
-            <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wide text-amber-900 dark:text-amber-300">
-              <ShieldAlert className="h-4 w-4" />
-              <span>{uiLang === "vi" ? "Giới hạn mình nhận ra" : "Honest Limitations I Learned"}</span>
-            </div>
-            <ul className="mt-3 space-y-2.5 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
-              {honestLimits.map((item) => (
-                <li key={item} className="flex items-start gap-2">
-                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-600 dark:bg-amber-400" />
-                  <span>{item}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-            <div className="text-sm font-extrabold text-slate-900 dark:text-white">
-              {uiLang === "vi" ? "Hướng cải thiện tiếp theo" : "What I Want to Improve Next"}
-            </div>
-            <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-              {uiLang === "vi"
-                ? "Mình mong nhận thêm ảnh và mốc ngập thực tế từ bà con sau mỗi đợt mưa lớn để kiểm tra kỹ hơn từng xóm thấp và cải thiện thông báo sớm trên Zalo."
-                : "After each heavy rain, I hope to collect more resident photos and flood marks so I can verify specific low-lying hamlets and make Zalo alerts even more helpful."}
-            </p>
-          </div>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-/** Tab 5: Authentic High-School Student Journey & Transparency */
+/** Tab 5: Approach & Field Notes (Understated, Product-First Context) */
 export function JourneyTabView({ uiLang, onOpenFigure }: SharedProps) {
-  const milestones = [
+  const stages = [
     {
-      step: uiLang === "vi" ? "Chặng 1 · Quan sát & thực địa" : "Step 1 · Local problem & fieldwork",
+      step: uiLang === "vi" ? "01 · Câu hỏi ban đầu" : "01 · Initial Question",
       title:
         uiLang === "vi"
-          ? "Từ nỗi lo ngập lũ ở quê đến ghi chép 12 cầu/cống"
-          : "From local flooding questions to 12 field notes",
+          ? "Liệu tuyến đường cao tốc có làm tăng dềnh nước?"
+          : "Do raised road corridors increase backwater?",
       detail:
         uiLang === "vi"
-          ? "Mỗi mùa mưa ở hạ du Sông Ba Hạ, mọi người thường hỏi nhau đường nào bị ngập hay hồ xả bao nhiêu. Mình đi ghi nhận 12 vị trí cầu, cống thoát nước và tập hợp số liệu xả lũ công khai của EVN."
-          : "Every rainy season downstream of Song Ba Ha, neighbors asked which roads were underwater or how much the dam was releasing. I documented 12 local bridge and culvert points and collected public EVN logs.",
+          ? "Từ thực tế ngập úng dọc hạ du Sông Ba Hạ mỗi mùa mưa lớn, dự án đặt trọng tâm định lượng chênh lệch mực nước (Δh) giữa phía Tây và phía Đông các tuyến đường cắt ngang đồng bằng."
+          : "Prompted by recurring seasonal flooding across the lower Song Ba Ha valley, the project focuses on quantifying water-level differences (Δh) across raised transport embankments.",
     },
     {
-      step: uiLang === "vi" ? "Chặng 2 · Tự học mô phỏng & bản đồ" : "Step 2 · Learning maps & flow modeling",
+      step: uiLang === "vi" ? "02 · Thực địa & dữ liệu mở" : "02 · Field Notes & Open Data",
       title:
         uiLang === "vi"
-          ? "Tìm hiểu Python, GIS và ảnh vệ tinh radar"
-          : "Picking up Python, GIS, and radar satellite maps",
+          ? "Khảo sát 12 vị trí cầu/cống & gom dữ liệu công khai"
+          : "12 bridge/culvert checkpoints & public telemetry",
       detail:
         uiLang === "vi"
-          ? "Mình tự học cách đọc bản đồ cao độ mở, ghép ảnh vệ tinh Sentinel-1 (loại nhìn xuyên qua mây bão) và mô phỏng dòng chảy cơ bản để ước tính chỗ nước dễ dềnh."
-          : "I learned to read open elevation maps, work with cloud-penetrating Sentinel-1 radar imagery, and run basic water-flow simulations to understand where water backs up.",
+          ? "Ghi nhận hiện trạng 12 vị trí cầu, cống thoát nước dọc hành lang giao thông, kết hợp dữ liệu xả hồ EVN, dự báo mưa Open-Meteo và bản đồ cao độ/ảnh radar ESA Copernicus."
+          : "Combines local documentation at 12 bridge and culvert points with public EVN dam releases, Open-Meteo forecasts, and ESA Copernicus elevation and radar imagery.",
     },
     {
-      step: uiLang === "vi" ? "Chặng 3 · Làm cho bà con dễ dùng" : "Step 3 · Designing for residents",
+      step: uiLang === "vi" ? "03 · Mô phỏng kép" : "03 · Dual-Mode Modeling",
       title:
         uiLang === "vi"
-          ? "Xây Cổng Người dân & bot Zalo/Telegram"
-          : "Building the resident map & Zalo/Telegram bots",
+          ? "Kết hợp dòng chảy vật lý & tra cứu nhanh"
+          : "Pairing flow physics with fast lookup",
       detail:
         uiLang === "vi"
-          ? "Bản đồ kỹ thuật khó xem trên điện thoại lúc trời mưa gió, nên mình tách riêng trang tra cứu đơn giản cho bà con, kèm bot Zalo và Telegram gửi cảnh báo tự động miễn phí."
-          : "Technical charts are hard to read on a phone during a storm, so I built a simple resident lookup page and connected free Zalo and Telegram bots for automated alerts.",
+          ? "Các kịch bản dòng chảy 2D cung cấp nền dữ liệu để mô hình học máy gọn nhẹ trả kết quả dưới 1 giây cho điện thoại, trong khi chế độ chi tiết xử lý khẩu độ cống riêng và mưa nhiều ngày."
+          : "Pre-run 2D water-flow simulations train a lightweight model for sub-second lookups on phones, while detailed mode handles custom culverts and multi-day storms.",
     },
     {
-      step: uiLang === "vi" ? "Chặng 4 · Kiểm tra & lắng nghe" : "Step 4 · Testing & listening",
+      step: uiLang === "vi" ? "04 · Phục vụ cộng đồng" : "04 · Community Access",
       title:
         uiLang === "vi"
-          ? "Thử với lũ 11/2026 & tiếp thu phản hồi"
-          : "Testing on Nov 2026 & improving from feedback",
+          ? "Tích hợp cổng tra cứu & bot Zalo/Telegram"
+          : "Public portal & Zalo/Telegram alerts",
       detail:
         uiLang === "vi"
-          ? "Mình kiểm tra lại công cụ bằng trận lũ tháng 11/2026, ghi nhận trung thực những hạn chế và tiếp tục chỉnh sửa từ góp ý thực tế của người dân trong vùng."
-          : "I checked the tool against the Nov 2026 flood, openly documented its limits, and keep refining the site based on feedback from local residents.",
+          ? "Đóng gói kết quả kỹ thuật thành hai giao diện tách biệt (/citizen và /dss) cùng kênh cảnh báo nhắn tin tự động miễn phí, và kiểm chứng độc lập trên đợt lũ tháng 11/2026."
+          : "Translates modeling outputs into focused /citizen and /dss interfaces plus free chat-bot alerts, checked out-of-time against the Nov 2026 flood.",
     },
   ];
 
@@ -1655,17 +1626,17 @@ export function JourneyTabView({ uiLang, onOpenFigure }: SharedProps) {
     <section className="mx-auto max-w-[1320px] space-y-10 px-4 py-10 sm:px-6">
       <div>
         <span className="rounded-full bg-teal-100 px-3 py-1 text-xs font-bold text-teal-800 dark:bg-teal-500/20 dark:text-teal-300">
-          {uiLang === "vi" ? "HÀNH TRÌNH THỰC HIỆN" : "MY JOURNEY"}
+          {uiLang === "vi" ? "PHƯƠNG PHÁP & THỰC ĐỊA" : "APPROACH & FIELD NOTES"}
         </span>
         <h2 className="mt-2.5 text-2xl font-extrabold text-slate-900 sm:text-3xl dark:text-white">
           {uiLang === "vi"
-            ? "4 chặng xây dựng BaHa-FloodGuard & sự minh bạch"
-            : "4 Steps Building BaHa-FloodGuard & Transparency"}
+            ? "Cách tiếp cận, ghi chú thực địa & nguồn dữ liệu mở"
+            : "Design Approach, Field Notes & Open Data"}
         </h2>
       </div>
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
-        {milestones.map((ms) => (
+        {stages.map((ms) => (
           <div
             key={ms.step}
             className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900"
@@ -1679,49 +1650,18 @@ export function JourneyTabView({ uiLang, onOpenFigure }: SharedProps) {
         ))}
       </div>
 
-      {/* Tools & Transparency Card */}
+      {/* Open Data & Methodology Transparency Note */}
       <div className="grid grid-cols-1 gap-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs md:grid-cols-2 dark:border-slate-800 dark:bg-slate-900">
         <div>
           <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-            {uiLang === "vi" ? "Phần mình trực tiếp thực hiện" : "What I Personally Worked On"}
-          </h3>
-          <ul className="mt-2.5 space-y-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-            <li className="flex items-start gap-2">
-              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              <span>
-                {uiLang === "vi"
-                  ? "Xác định bài toán ngập cục bộ ở quê nhà và ghi nhận 12 vị trí cầu, cống thoát nước thực tế."
-                  : "Defined the local flooding problem in my hometown area and documented 12 bridge/culvert sites."}
-              </span>
-            </li>
-            <li className="flex items-start gap-2">
-              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              <span>
-                {uiLang === "vi"
-                  ? "Thiết kế luồng trải nghiệm đơn giản cho người dân, chọn dữ liệu mở và kiểm thử đối chiếu với lũ thực tế."
-                  : "Designed the simple resident-facing flow, selected open datasets, and checked outputs against real floods."}
-              </span>
-            </li>
-            <li className="flex items-start gap-2">
-              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              <span>
-                {uiLang === "vi"
-                  ? "Vận hành kênh cảnh báo Zalo/Telegram miễn phí và cập nhật bản đồ từ phản hồi của bà con."
-                  : "Operate the free Zalo/Telegram alert channels and refine local labels from community feedback."}
-              </span>
-            </li>
-          </ul>
-        </div>
-        <div>
-          <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-            {uiLang === "vi" ? "Công cụ & dữ liệu mở mình sử dụng" : "Open Tools & Datasets Used"}
+            {uiLang === "vi" ? "Nền tảng công nghệ & dữ liệu mở" : "Open-Source Stack & Public Data"}
           </h3>
           <ul className="mt-2.5 space-y-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
             <li className="flex items-start gap-2">
               <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#0284c7]" />
               <span>
                 {uiLang === "vi"
-                  ? "Mã nguồn mở: Python, React, TypeScript, Tailwind CSS và bản đồ MapLibre GL."
+                  ? "Mã nguồn mở: Python, React, TypeScript, Tailwind CSS và MapLibre GL."
                   : "Open-source stack: Python, React, TypeScript, Tailwind CSS, and MapLibre GL."}
               </span>
             </li>
@@ -1733,24 +1673,39 @@ export function JourneyTabView({ uiLang, onOpenFigure }: SharedProps) {
                   : "Public data: EVN dam releases, Open-Meteo rain & tides, ESA Copernicus (Sentinel-1 & 30 m DEM), OpenStreetMap."}
               </span>
             </li>
+          </ul>
+        </div>
+        <div>
+          <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+            {uiLang === "vi" ? "Lưu ý minh bạch & an toàn" : "Transparency & Safety Note"}
+          </h3>
+          <ul className="mt-2.5 space-y-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
             <li className="flex items-start gap-2">
-              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#0284c7]" />
+              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
               <span>
                 {uiLang === "vi"
-                  ? "Công cụ lập trình hiện đại và hỗ trợ AI được sử dụng như trợ lý học tập; mọi lựa chọn sản phẩm và kiểm chứng cộng đồng đều do tác giả chịu trách nhiệm."
-                  : "Modern coding tools and AI assistance were used as learning support; I remain responsible for every design decision, field check, and community disclaimer."}
+                  ? "Quá trình xây dựng có sử dụng công cụ lập trình hiện đại và hỗ trợ AI trong học tập; thiết kế bài toán, khảo sát thực địa và kiểm chứng cộng đồng do tác giả chịu trách nhiệm."
+                  : "Modern coding tools and AI assistance supported development as learning aids; problem framing, field notes, and validation checks are managed by the project author."}
+              </span>
+            </li>
+            <li className="flex items-start gap-2">
+              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <span>
+                {uiLang === "vi"
+                  ? "Mọi bản đồ và cảnh báo trên hệ thống chỉ phục vụ tham khảo sớm — lệnh của Ban Chỉ huy PCTT địa phương luôn có giá trị quyết định."
+                  : "All maps and alerts serve as early reference only; official civil-defense orders always govern safety decisions."}
               </span>
             </li>
           </ul>
         </div>
       </div>
 
-      {/* 4 Curated Visuals in 2x2 Grid */}
+      {/* 4 Clean Web Figures in 2x2 Grid */}
       <div>
         <h3 className="mb-4 text-lg font-extrabold text-slate-900 dark:text-white">
           {uiLang === "vi"
-            ? "4 hình minh họa chính của dự án (bấm để phóng to)"
-            : "4 key project visuals (click to expand)"}
+            ? "Bộ 4 hình minh họa trực quan (bấm để phóng to)"
+            : "4 visual figures from project data (click to expand)"}
         </h3>
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
           {PROJECT_FIGURES.map((fig) => (
