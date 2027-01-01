@@ -54,19 +54,19 @@ export function AnalyticsDrawer({
           onChange={(event) => setTab(event.target.value as AnalyticsTabId)}
         >
           <option value="transect">{t.tabTransect}</option>
-          <option value="roads">{t.tabRoadsPareto}</option>
           <option value="optimization">{uiLang === "vi" ? "Mở cống & chi phí" : "Culverts & costs"}</option>
+          <option value="roads">{t.tabRoadsPareto}</option>
         </select>
         <div className="hidden gap-1 lg:flex">
-          <TabBtn active={tab === "optimization"} onClick={() => setTab("optimization")} icon={<Route className="h-3.5 w-3.5" />}>
-            {uiLang === "vi" ? "Mở cống & chi phí" : "Culverts & costs"}
-          </TabBtn>
           <TabBtn
             active={tab === "transect"}
             onClick={() => setTab("transect")}
             icon={<BarChart3 className="h-3.5 w-3.5" />}
           >
             {t.tabTransect}
+          </TabBtn>
+          <TabBtn active={tab === "optimization"} onClick={() => setTab("optimization")} icon={<Route className="h-3.5 w-3.5" />}>
+            {uiLang === "vi" ? "Mở cống & chi phí" : "Culverts & costs"}
           </TabBtn>
           <TabBtn
             active={tab === "roads"}

@@ -29,7 +29,6 @@ import type {
 } from "../types/flood";
 import { BrandLogoMark } from "./BrandLogo";
 import { PhaoBahaMascot } from "./PhaoBahaMascot";
-import { CulvertOptimizationView, optimizationQuery } from "./CulvertOptimizationView";
 import {
   BotAndFiguresStrip,
   BotsTabView,
@@ -56,6 +55,68 @@ interface Props {
   onChangeLang: (lang: UiLang) => void;
   onSwitchToCitizen: () => void;
   onSwitchToDss: (presetQuery?: string) => void;
+}
+
+function CulvertSummaryTab({ uiLang, onOpenDss }: { uiLang: UiLang; onOpenDss: () => void }) {
+  const vi = uiLang === "vi";
+  const steps = vi
+    ? [
+        { title: "Chia cao tốc thành 4 đoạn", body: "Tuy An → Phú Hòa → Tây Hòa → Đông Hòa, mỗi đoạn có thể mở thêm cống riêng." },
+        { title: "Thử nhiều mức mở cống", body: "Mô phỏng lại trận lũ lớn với từng cách mở khác nhau, giữ nguyên các điều kiện còn lại." },
+        { title: "So sánh mức giảm dềnh nước", body: "Xem phương án nào làm mực nước dâng sau nền đường giảm nhiều nhất so với hiện trạng." },
+      ]
+    : [
+        { title: "Split the expressway into 4 segments", body: "Tuy An → Phu Hoa → Tay Hoa → Dong Hoa; each segment can get extra culverts." },
+        { title: "Try different openings", body: "Re-run the big flood with each option while keeping other conditions the same." },
+        { title: "Compare backwater reduction", body: "See which option lowers the water piled up behind the embankment the most versus today." },
+      ];
+  return (
+    <section className="mx-auto max-w-4xl px-4 py-12 sm:px-6">
+      <h1 className="text-2xl font-extrabold text-slate-900 sm:text-3xl dark:text-white">
+        {vi ? "Phương án mở cống dưới cao tốc" : "Culvert options under the expressway"}
+      </h1>
+      <p className="mt-4 text-base leading-relaxed text-slate-700 dark:text-slate-300">
+        {vi
+          ? "Nền đường cao tốc giống một bức tường thấp chắn ngang cánh đồng. Cống là những “cửa” cho nước đi qua. Giống như lỗ thoát của bồn rửa: lỗ càng nhỏ, nước càng đọng lại. Nhóm muốn biết: nếu mở thêm cống, nước đọng sau nền đường (hiệu ứng dềnh) có giảm không, và nên mở ở đoạn nào?"
+          : "An expressway embankment acts like a low wall across the floodplain. Culverts are the “doors” letting water through. Like a sink drain: the smaller the hole, the more water backs up. We asked: if more culverts are opened, does the backed-up water drop, and which segment matters most?"}
+      </p>
+      <ol className="mt-8 grid gap-4 sm:grid-cols-3">
+        {steps.map((s, i) => (
+          <li key={s.title} className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+            <div className="text-xs font-extrabold text-[#0284c7] dark:text-sky-400">{vi ? `Bước ${i + 1}` : `Step ${i + 1}`}</div>
+            <div className="mt-1 font-bold text-slate-900 dark:text-white">{s.title}</div>
+            <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">{s.body}</p>
+          </li>
+        ))}
+      </ol>
+      <div className="mt-8 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-5 dark:border-emerald-900 dark:bg-emerald-950/40">
+        <div className="flex items-start gap-2.5">
+          <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+          <p className="text-sm leading-relaxed text-slate-800 dark:text-slate-200">
+            {vi
+              ? "Kết quả chính: mở thêm cống đúng chỗ giúp giảm dềnh nước ở phía thượng lưu, nhưng hiệu quả khác nhau giữa các đoạn — không phải cứ mở nhiều là tốt nhất. Vì vậy cần cân nhắc giữa lợi ích giảm ngập và chi phí xây dựng."
+              : "Main finding: adding culverts in the right places lowers upstream backwater, but the benefit differs by segment — more openings are not always better. Flood reduction must be weighed against construction cost."}
+          </p>
+        </div>
+      </div>
+      <p className="mt-4 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+        {vi
+          ? "Lưu ý: đây là kết quả mô phỏng trên máy tính, chưa được kiểm chứng ngoài thực địa và không phải đề xuất thiết kế chính thức."
+          : "Note: these are computer simulations, not yet field-verified, and not an official design proposal."}
+      </p>
+      <button
+        type="button"
+        onClick={onOpenDss}
+        className="mt-6 inline-flex items-center gap-1.5 rounded-full bg-[#036486] px-5 py-2 text-sm font-extrabold text-white shadow-sm transition hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500"
+      >
+        <span>{vi ? "Mở công cụ chi tiết trong Mô phỏng Δh" : "Open detailed tool in the Simulator"}</span>
+        <ArrowRight className="h-4 w-4" />
+      </button>
+      <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+        {vi ? "Trong trang mô phỏng: mở Phân tích → tab “Mở cống & chi phí”." : "In the simulator: open Analytics → “Culverts & costs” tab."}
+      </p>
+    </section>
+  );
 }
 
 export function ProjectHomeView({
@@ -561,16 +622,31 @@ export function ProjectHomeView({
               </div>
             </section>
 
-            {/* Interactive 4-Capability Showcase */}
-            <section id="culvert-optimization" className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
-              <h2 className="mb-3 text-2xl font-extrabold text-slate-900 dark:text-white">
-                {uiLang === "vi" ? "Mở cống ở đâu, đầu tư bao nhiêu?" : "Where to widen culverts, and at what cost?"}
-              </h2>
-              <p className="mb-5 text-slate-600 dark:text-slate-400">
-                {uiLang === "vi" ? "So sánh phương án theo ngân sách, xem đánh đổi chi phí–giảm ngập và đưa lựa chọn lên bản đồ mô phỏng." : "Compare options within your budget, inspect cost–flood reduction tradeoffs, and open a design in the simulator."}
-              </p>
-              <CulvertOptimizationView uiLang={uiLang} metadata={metadata} onApply={(option) => onSwitchToDss(optimizationQuery(option))} />
+            {/* Culvert options teaser (details in dedicated tab) */}
+            <section id="culvert-optimization" className="mx-auto max-w-7xl px-4 pt-10 sm:px-6 lg:px-8">
+              <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-sky-200 bg-sky-50/70 p-5 dark:border-sky-900 dark:bg-sky-950/40">
+                <div className="max-w-2xl">
+                  <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                    {uiLang === "vi" ? "Mở rộng cống có giúp nước rút nhanh hơn?" : "Can wider culverts help floodwater drain faster?"}
+                  </h2>
+                  <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+                    {uiLang === "vi"
+                      ? "Nhóm thử mô phỏng việc mở thêm cống dưới cao tốc CT.01 theo từng đoạn để xem nơi nào giảm dềnh nước rõ nhất."
+                      : "We simulated adding culvert openings under the CT.01 expressway, segment by segment, to see where backwater drops most."}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => selectTab("culverts")}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#0284c7] px-5 py-2 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#036486]"
+                >
+                  <span>{uiLang === "vi" ? "Xem phương án mở cống" : "See culvert options"}</span>
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </div>
             </section>
+
+            {/* Interactive 4-Capability Showcase */}
             <InteractiveShowcaseSection {...sharedTabProps} />
 
             {/* Community Alert Hub + Core Question & Key Visuals */}
@@ -579,6 +655,7 @@ export function ProjectHomeView({
         )}
 
         {activeTab === "model" && <ModelPowerTabView {...sharedTabProps} />}
+        {activeTab === "culverts" && <CulvertSummaryTab uiLang={uiLang} onOpenDss={() => onSwitchToDss()} />}
         {activeTab === "validation2026" && <Validation2026TabView {...sharedTabProps} />}
         {activeTab === "bots" && <BotsTabView {...sharedTabProps} />}
         {activeTab === "journey" && <JourneyTabView {...sharedTabProps} />}

@@ -1,6 +1,6 @@
 import type { UiLang } from "../../i18n";
 
-export type HomeTabId = "overview" | "model" | "validation2026" | "bots" | "journey";
+export type HomeTabId = "overview" | "model" | "culverts" | "validation2026" | "bots" | "journey";
 
 export interface ProjectFigureMeta {
   id: string;
@@ -181,6 +181,7 @@ export const HELP_GLOSSARY: GlossaryItem[] = [
 export const HOME_TABS: Array<{ id: HomeTabId; label: Record<UiLang, string> }> = [
   { id: "overview", label: { vi: "Trang chủ", en: "Overview" } },
   { id: "model", label: { vi: "Mô phỏng & Dềnh nước", en: "Flood & Backwater" } },
+  { id: "culverts", label: { vi: "Phương án mở cống", en: "Culvert Options" } },
   { id: "validation2026", label: { vi: "Kiểm chứng Thực tế", en: "Satellite Check" } },
   { id: "bots", label: { vi: "Cảnh báo Cộng đồng", en: "Community Alerts" } },
   { id: "journey", label: { vi: "Phương pháp & Thực địa", en: "Approach & Field Notes" } },
