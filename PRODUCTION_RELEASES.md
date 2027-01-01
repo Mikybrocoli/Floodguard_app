@@ -26,7 +26,7 @@ The canonical application version is APP_VERSION in backend/app/core/config.py. 
 
 ## Record and publish an update
 
-1. Review the source diff and the Security Reviewer skill at ../../.agents/skills/security-reviewer/SKILL.md for web/API changes.
+1. Review the source diff and the Security Reviewer skill at ../../.agents/skills/security-reviewer/SKILL.md for web/API changes. Incident photos under backend/data/operational/incident_photos/ are excluded from Git and Docker builds. Removing tracked photos from the current revision preserves local files but does not erase earlier Git history or existing container images; restrict access to those copies separately.
 2. Update the version and add a changelog entry describing user-visible changes, fixes, and any operator action needed.
 3. Build the production bundle with .\build_prod.ps1; resolve any failure before release.
 4. Commit the reviewed change. Create a version tag and push both commit and tag:
@@ -34,12 +34,13 @@ The canonical application version is APP_VERSION in backend/app/core/config.py. 
 ~~~powershell
 git add <reviewed-files>
 git commit -m "Release vX.Y.Z"
-git tag -a vX.Y.Z -m "BaHa-FloodGuard vX.Y.Z"
 git push origin <branch>
+# Wait for Production CI to pass on this exact commit before publishing its tag.
+git tag -a vX.Y.Z -m "BaHa-FloodGuard vX.Y.Z"
 git push origin vX.Y.Z
 ~~~
 
-5. The GitHub Actions workflow creates a GitHub Release and generates release notes when a vX.Y.Z tag is pushed. To receive update notices, sign in to GitHub, open the repository Watch menu, choose Custom, and enable Releases. The workspace currently has no Git remote configured; set origin to the intended GitHub repository before using push commands. No remote or notification destination is assumed here.
+5. The workflow at .github/workflows/publish-release.yml in this application repository creates a GitHub Release with generated notes when a vX.Y.Z tag is pushed. It requires an existing remote tag and does not run CI itself. The configured origin is https://github.com/Mikybrocoli/Floodguard_app.git (private); verify with git remote get-url origin before pushing. To receive release notices, sign in to GitHub, open the repository Watch menu, choose Custom, and enable Releases. These notices follow published releases; individual commits do not automatically publish a release. Delivery depends on your GitHub notification settings.
 6. For a deployment, build and start the tagged source on the server, then check /api/health and /api/ready. Keep the prior release tag and a database backup so you can roll back.
 
 ## Roll back

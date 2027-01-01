@@ -18,6 +18,7 @@ backend/data/operational/*.db
 backend/data/operational/warm_start_state_300m.npz
 backend/data/operational/*.db-wal
 backend/data/operational/*.db-shm
+backend/data/operational/incident_photos/
 
 # Temporary & OS files
 *.tmp
