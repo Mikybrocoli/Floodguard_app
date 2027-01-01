@@ -5,6 +5,7 @@ import { CitizenView } from "./components/CitizenView";
 import { KpiHeaderBar } from "./components/KpiHeaderBar";
 import { MapView } from "./components/MapView";
 import { ProjectHomeView } from "./components/ProjectHomeView";
+import type { OptimizationOption } from "./components/CulvertOptimizationView";
 import { ScenarioControlPanel, type FloatingControlGroup } from "./components/ScenarioControlPanel";
 import { StationChartModal } from "./components/StationChartModal";
 import { TutorialChatbot } from "./components/TutorialChatbot";
@@ -108,7 +109,8 @@ function liveScenarioInputs(live: LiveConditionsResponse | null, ops: OpsSummary
   const key = JSON.stringify([source, active?.id, rainRef, weather?.valid_at,
     source === "evn_scada" ? [evn?.sbh?.obs_datetime_iso, evn?.song_hinh?.obs_datetime_iso] : null,
     q, rain, tide, fieldCulvertAlphas, warm]);
-  return { key, q, rain, tide, rainRef, useFieldCulverts: fieldCulvertAlphas !== null };
+  const verifiedFlow = active?.discharge_rate != null || (weather?.discharge_source === "evn_scada" && validEvn);
+  return { key, q, rain, tide, rainRef, verifiedFlow, useFieldCulverts: fieldCulvertAlphas !== null };
 }
 
 function readInitialTheme(): UiTheme {
@@ -383,7 +385,7 @@ function DssWorkspace({
   }, [autoLiveMode, use4ZoneRain, liveConditions, rainfall24h, initStateMode]);
 
   const liveInputs = autoLiveMode ? liveScenarioInputs(liveConditions, opsSummary, initStateMode === "warm_live") : null;
-  const liveReady = !!liveInputs && appliedLiveKey === liveInputs.key &&
+  const liveReady = !liveRequestFailed && !!liveInputs && liveInputs.verifiedFlow && appliedLiveKey === liveInputs.key &&
     [liveInputs.q, liveInputs.rain, liveInputs.tide].every(Number.isFinite);
   const activeScenario = useMemo(() => ({
     init_state_mode: initStateMode,
@@ -427,8 +429,8 @@ function DssWorkspace({
   useEffect(() => {
     currentScenarioRef.current = scenarioKey;
   }, [scenarioKey]);
-  const prediction = predictionSnapshot?.key === scenarioKey ? predictionSnapshot.data : null;
-  const mapPrediction = errorMsg ? null : (prediction ?? predictionSnapshot?.data ?? null);
+  const prediction = (!autoLiveMode || liveReady) && predictionSnapshot?.key === scenarioKey ? predictionSnapshot.data : null;
+  const mapPrediction = errorMsg || (autoLiveMode && !liveReady) ? null : (prediction ?? predictionSnapshot?.data ?? null);
   const hasPendingChanges = !autoLiveMode && !loading && prediction === null;
   const inspectedPoint = pointSnapshot?.key === scenarioKey ? pointSnapshot.data : null;
   const anyModalOpen = opsOpen || historyOpen || (reportOpen && Boolean(prediction));
@@ -455,35 +457,37 @@ function DssWorkspace({
 
   const loadStaticData = useCallback(() => {
     return Promise.all([
-      getMetadata(),
-      getSpatialLayer("corridors"),
-      getSpatialLayer("bridges_culverts"),
-      getSpatialLayer("survey_checkpoints"),
-      getSpatialLayer("admin_boundaries"),
+      getMetadata().then(setMetadata),
+      getSpatialLayer("corridors").then(setCorridors),
+      getSpatialLayer("bridges_culverts").then(setBridgesCulverts),
+      getSpatialLayer("survey_checkpoints").then(setCheckpoints),
+      getSpatialLayer("admin_boundaries").then(setAdminBoundaries),
     ])
-      .then(([m, c, bc, cp, adm]) => {
-        setMetadata(m);
-        setCorridors(c);
-        setBridgesCulverts(bc);
-        setCheckpoints(cp);
-        setAdminBoundaries(adm);
-      })
       .catch((err: Error) => setErrorMsg(`Không thể kết nối Backend FastAPI: ${err.message}`));
   }, []);
+
+  useEffect(() => {
+    ++opsRequest.current;
+    setFieldSurveys([]);
+    setIncidents([]);
+  }, [operatorKey]);
 
   const refreshOpsData = useCallback(() => {
     const request = ++opsRequest.current;
     return Promise.all([
       getOpsSummary().then((sum) => { if (request === opsRequest.current) setOpsSummary(sum); }),
-      getFieldSurveys().then((sv) => { if (request === opsRequest.current) setFieldSurveys(sv.items); }),
-      getIncidents().then((inc) => { if (request === opsRequest.current) setIncidents(inc.items); }),
+      getFieldSurveys(operatorKey).then((sv) => { if (request === opsRequest.current) setFieldSurveys(sv.items); }),
+      getIncidents(undefined, operatorKey).then((inc) => { if (request === opsRequest.current) setIncidents(inc.items); }),
       getBulletins().then((bul) => { if (request === opsRequest.current) setBulletins(bul.items); }),
     ])
       .catch((err: Error) => {
         if (request !== opsRequest.current) return;
-        setErrorMsg((prev) => prev ?? `Không thể đồng bộ dữ liệu điều hành (đang giữ bản gần nhất): ${err.message}`);
+        ++opsRequest.current;
+        setFieldSurveys([]);
+        setIncidents([]);
+        setErrorMsg((prev) => prev ?? `Không thể đồng bộ dữ liệu điều hành: ${err.message}`);
       });
-  }, []);
+  }, [operatorKey]);
 
   const refreshLive = useCallback((force = false) => {
     const request = ++liveRequest.current;
@@ -942,6 +946,16 @@ function DssWorkspace({
     if (next.channelProfile !== undefined) setChannelProfile(next.channelProfile);
   };
 
+  const handleApplyOptimization = (option: OptimizationOption) => {
+    handleChangeParams({
+      infraState: "S2", compareBaseline: "S2", engineMode: "lsg_hybrid",
+      initStateMode: "cold", culvertAlpha: 0.06,
+      segAlphas: option.alphas ?? null, retrofitDesignId: option.id,
+      channelProfile: option.id.startsWith("D") ? "c4_d35_n025" : channelProfile,
+    });
+    setAutoRunNonce((n) => n + 1);
+  };
+
   const handleApplyLiveConditions = (stationId: string) => {
     if (
       !liveConditions?.suggested_inputs ||
@@ -1297,6 +1311,7 @@ function DssWorkspace({
         liveConditions={liveConditions}
         monitoringStations={monitoringStations}
         autoLiveMode={autoLiveMode}
+        liveDataReady={liveReady}
         uiTheme={uiTheme}
         uiLang={uiLang}
         latestOpenIncident={latestOpenIncident}
@@ -1454,6 +1469,10 @@ function DssWorkspace({
           setHistoryOpen(true);
         }}
         onSelectPreset={handleSelectPreset}
+        onOpenOptimization={() => {
+          setActivePanel("analytics");
+          setTutorialAnalyticsTab((prev) => ({ tab: "optimization", seq: (prev?.seq ?? 0) + 1 }));
+        }}
         onApplyLiveConditions={handleApplyLiveConditions}
         onRunModel={runPrediction}
         effectiveMode={effectiveMode}
@@ -1489,6 +1508,9 @@ function DssWorkspace({
         open={activePanel === "analytics"}
         prediction={prediction}
         requestedTab={tutorialAnalyticsTab}
+        metadata={metadata}
+        activeDesign={retrofitDesignId}
+        onApplyDesign={handleApplyOptimization}
         onClose={() => setActivePanel(null)}
       />
 
@@ -1547,6 +1569,7 @@ function DssWorkspace({
         )}
         {reportOpen && (
           <ReportExportModal
+            apiKey={operatorKey}
             open={reportOpen}
             prediction={prediction}
             dischargeRate={dischargeRate}

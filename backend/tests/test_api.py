@@ -188,9 +188,9 @@ def test_production_suite():
         print("10. GeoJSON export OK:", len(r_geo.json()["features"]), "cells")
 
         # 8. Operational SQLite CRUD + API Key Auth
-        r_sv = client.get("/api/ops/field-surveys")
+        r_sv = client.get("/api/ops/field-surveys", headers={"X-API-Key": OPERATOR_API_KEY})
         assert r_sv.status_code == 200 and len(r_sv.json()["items"]) == 16
-        r_csv = client.get("/api/ops/field-surveys/export.csv")
+        r_csv = client.get("/api/ops/field-surveys/export.csv", headers={"X-API-Key": OPERATOR_API_KEY})
         assert r_csv.status_code == 200 and "CT01-CP-07" in r_csv.text
 
         r_inc_new = client.post(

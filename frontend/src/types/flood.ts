@@ -151,6 +151,27 @@ export interface ParetoDesign {
   hoa_thinh_p95_delta_H_CT01_m: number;
 }
 
+export interface DefenseCostSummary {
+  tier_a_designs?: Array<{
+    design_id: string;
+    label: string;
+    operational_envelope: boolean;
+    E_dose_red_pct: number;
+  }>;
+  cba?: {
+    assumptions?: {
+      capex_ct01_usd_m?: number[];
+      horizon_years?: number;
+      discount_rate_central?: number;
+    };
+    designs?: Record<string, {
+      CAPEX_MUSD_central: number;
+      BCR_gated_p10_p50_p90?: number[];
+      NPV30_gated_MUSD_p50?: number;
+    }>;
+  };
+}
+
 export interface MultitemporalSarRow {
   date_ict: string;
   orbit: string;
@@ -369,6 +390,7 @@ export interface MonitoringStationsResponse {
 }
 
 export interface MetadataResponse {
+  paper2_defense_cba?: DefenseCostSummary;
   warm_start_available?: boolean;
   c4_available?: boolean;
   presets: PresetScenario[];

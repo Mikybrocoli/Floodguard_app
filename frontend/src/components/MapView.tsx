@@ -149,6 +149,7 @@ export function MapView({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const crossingPopupRef = useRef<maplibregl.Popup | null>(null);
+  const operationalPopupRef = useRef<maplibregl.Popup | null>(null);
   const uiLangRef = useRef(uiLang);
   uiLangRef.current = uiLang;
   const [mapLoaded, setMapLoaded] = useState(false);
@@ -523,7 +524,8 @@ export function MapView({
             ? `Vết lũ đã nhập (${sv.survey_status}): ${sv.observed_delta_h_m} m (${sv.structure_type || "Đã khảo sát"})`
             : "Chưa nhập số đo thực tế tại mốc này (Mở Trung tâm Hiện trường để cập nhật)";
 
-        new maplibregl.Popup({ closeButton: true, maxWidth: "295px" })
+        operationalPopupRef.current?.remove();
+        operationalPopupRef.current = new maplibregl.Popup({ closeButton: true, maxWidth: "295px" })
           .setLngLat(coords)
           .setDOMContent(popupContent([
             { text: `${cid} (${props.corridor_zone ?? ""})`, className: "baha-popup-title-amber" },
@@ -541,7 +543,8 @@ export function MapView({
         if (!feat || feat.geometry.type !== "Point") return;
         const coords = feat.geometry.coordinates as [number, number];
         const p = feat.properties || {};
-        new maplibregl.Popup({ closeButton: true, maxWidth: "295px" })
+        operationalPopupRef.current?.remove();
+        operationalPopupRef.current = new maplibregl.Popup({ closeButton: true, maxWidth: "295px" })
           .setLngLat(coords)
           .setDOMContent(popupContent([
             { text: String(p.location_name ?? ""), className: "baha-popup-title-rose" },
@@ -804,6 +807,12 @@ export function MapView({
     if (src) src.setData(checkpoints);
     map.setLayoutProperty("checkpoints-layer", "visibility", showCheckpoints ? "visible" : "none");
   }, [checkpoints, showCheckpoints, mapLoaded]);
+
+  useEffect(() => {
+    // Remove already-rendered private text when access or operational data changes.
+    operationalPopupRef.current?.remove();
+    operationalPopupRef.current = null;
+  }, [fieldSurveys, incidents]);
 
   useEffect(() => {
     const map = mapRef.current;

@@ -6,6 +6,7 @@ frontend/*.tsbuildinfo
 **/__pycache__/
 *.py[cod]
 .pytest_cache/
+backend/data/research/delta_h_cache/
 
 # Environment & Secrets
 .env

@@ -152,16 +152,14 @@ export function CitizenView({
   const loadData = useCallback((force = false) => {
     setRefreshing(true);
     return Promise.all([
-      getPublicLiveStatus(force),
-      getMonitoringStations(72),
-      getIncidents(),
+      getPublicLiveStatus(force).then(setPublicStatus).catch((err: Error) => {
+        setPublicStatus(null);
+        throw err;
+      }),
+      getMonitoringStations(72).then(setMonitoringStations),
+      getIncidents().then((inc) => setIncidents(inc.items)),
     ])
-      .then(([pub, mon, inc]) => {
-        setPublicStatus(pub);
-        setMonitoringStations(mon);
-        setIncidents(inc.items);
-        setErrorMsg(null);
-      })
+      .then(() => setErrorMsg(null))
       .catch((err: Error) => {
         setErrorMsg(err.message);
       })
@@ -285,7 +283,7 @@ export function CitizenView({
       detail: sa.message,
     });
   }
-  const critInc = incidents.find((i) => i.status === "OPEN" && i.severity === "CRITICAL");
+  const critInc = incidents.find((i) => i.status === "VERIFIED" && i.severity === "CRITICAL");
   if (critInc) {
     alertItems.push({
       id: `inc-${critInc.id}`,
@@ -466,8 +464,7 @@ export function CitizenView({
             <span className={`h-1.5 w-1.5 rounded-full ${isOfficialLive ? "bg-rose-500" : "bg-[var(--muted)]"}`} />
             {isOfficialLive
               ? uiLang === "vi" ? "Cảnh báo xả đập Live" : "Live Dam Alert"
-              : !publicStatus ? (uiLang === "vi" ? "Chờ dữ liệu" : "Awaiting data")
-              : uiLang === "vi" ? "Theo dõi nền" : "Background watch"}
+              : uiLang === "vi" ? "Chưa đủ dữ liệu" : "Insufficient data"}
           </span>
         </div>
 

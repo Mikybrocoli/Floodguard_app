@@ -1,0 +1,634 @@
+{
+  "schema_version": 1,
+  "generated_at": "2027-01-01T02:17:04.850844+00:00",
+  "status": "screening_only",
+  "cost": "existing_local_compute_and_open_data",
+  "scope": {
+    "solver_sha256": "1d32ce6d9e94fae0444332a1f33ed5b2bd6854ae4eb5e21233e415771777024a",
+    "mesh_sha256": "9d948555db90218c3636d01ea7955fcf5c0240df0594941db499be4a570504c4",
+    "grid_sha256": "bf93e5783e7e6e6e8810999cf7e6b2b3c80cc8527c40a17921a4b0e7ca030ba3",
+    "audit_sha256": "44d8ff0150b7359d4623864d5b74ae924d79b51d369c4986a5f682e966f19726",
+    "sim_hours": 12.0,
+    "q_m3s": 16100.0,
+    "rain_mm": 260.0,
+    "tide_m": 1.9,
+    "fabdem_sha256": "6bf5cad56b87b036c0d8ca0510d55544e511474ec2a6f946cfefe2249dafa123",
+    "source_files": {
+      "app/models/surrogate_engine.py": "057ad4e137ec3957f16c2db16c732d6e74b1ad38b5aa595c697697934e3416ba",
+      "data/weights/webapp_depth_3state_c4_lgbm.pkl": "9160b602a1baa0a9240fe6ca08da4493cef074311b20027a0a41289697146322",
+      "data/weights/webapp_duration_3state_c4_lgbm.pkl": "d5b494730fac8154dc5f1d25d9dbe73e2b074b451cabf27e49c9950812862e4c",
+      "data/weights/webapp_lsg_v3_c4_depth_lgbm.pkl": "a9b893ff440bb229ebbe461c93dd9116eec6226559dc766be61c8b6668a5b74a"
+    },
+    "profile": "c4_d35_n025",
+    "mesh_m": 300,
+    "comparison": "S2_minus_S1",
+    "initial_state": "cold",
+    "quantity": "difference_of_12h_maximum_depths",
+    "forcing": "synthetic_hydrograph_not_observed_event_reconstruction",
+    "rain_rate_per_24h": true,
+    "dynamic_tide": true
+  },
+  "interpretation": {
+    "range_type": "min_max_over_tested_assumptions_not_95pct_confidence_interval",
+    "spatial_p95": "95th percentile across fixed spatial cells, not confidence",
+    "direction_tolerance_m": 0.01,
+    "tolerance_is": "reporting_rule_not_dem_accuracy",
+    "terrain": "one_seed42_correlated_pattern_sigma3cells_with_boundary_taper; amplitudes are stress assumptions, not measured error",
+    "support": "fixed_300m_cells_at_least_half_covered_by_150m_zone_including_dry_cells",
+    "fabdem": "alternative bare ground with retained channel offsets and pinned/tapered boundaries; derived from Copernicus, not independent validation",
+    "limits": [
+      "No field validation of centimetre-scale depths or causal CT.01 effect.",
+      "Coarse screening only; no grid-convergence claim.",
+      "Selected assumptions do not span all uncertainty; case frequencies are not probabilities.",
+      "Positive spatial P95 does not imply a whole-zone increase.",
+      "Does not automatically apply to the currently selected WebGIS scenario."
+    ]
+  },
+  "zones": [
+    {
+      "id": "west_0_5km",
+      "cells": 1044,
+      "mean_m": {
+        "median": 0.005690397694706917,
+        "min": 0.0014052840415388346,
+        "max": 0.026606909930706024
+      },
+      "spatial_p95_m": {
+        "median": 0.06153169646859169,
+        "min": 0.019178152084350586,
+        "max": 0.18393954634666443
+      },
+      "mean_direction": "unresolved",
+      "positive_mean_cases": 2,
+      "case_count": 20
+    },
+    {
+      "id": "hoa_thinh_commune",
+      "cells": 442,
+      "mean_m": {
+        "median": 3.0695455066620525e-08,
+        "min": -1.5188333009064081e-06,
+        "max": 1.2430975857569138e-06
+      },
+      "spatial_p95_m": {
+        "median": 7.569789772787772e-07,
+        "min": 1.1846422864891792e-07,
+        "max": 7.30735473553068e-06
+      },
+      "mean_direction": "unresolved",
+      "positive_mean_cases": 0,
+      "case_count": 20
+    }
+  ],
+  "cases": [
+    {
+      "case": {
+        "id": "reference",
+        "group": "reference"
+      },
+      "runtime_s": 10.88,
+      "zones": {
+        "west_0_5km": {
+          "mean_m": 0.005687439348548651,
+          "p95_m": 0.06153169646859169,
+          "negative_cell_fraction": 0.016283524904214558,
+          "positive_cell_fraction": 0.1206896551724138
+        },
+        "hoa_thinh_commune": {
+          "mean_m": -3.9945732055457484e-08,
+          "p95_m": 1.4446675322687952e-06,
+          "negative_cell_fraction": 0.0,
+          "positive_cell_fraction": 0.0
+        }
+      },
+      "timestep_check_18s_vs_9s": {
+        "west_0_5km": {
+          "mean_absolute_delta_difference_m": 0.00011915866343770176,
+          "max_absolute_delta_difference_m": 0.006506428122520447,
+          "spatial_p95_difference_m": 0.0001103915274143219
+        },
+        "hoa_thinh_commune": {
+          "mean_absolute_delta_difference_m": 6.469015261245659e-07,
+          "max_absolute_delta_difference_m": 2.7745962142944336e-05,
+          "spatial_p95_difference_m": -1.4446675322687952e-06
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "q_factor_0.8",
+        "group": "q_factor",
+        "q_factor": 0.8
+      },
+      "runtime_s": 3.69,
+      "zones": {
+        "west_0_5km": {
+          "mean_m": 0.0056565809063613415,
+          "p95_m": 0.06153849884867668,
+          "negative_cell_fraction": 0.016283524904214558,
+          "positive_cell_fraction": 0.12164750957854406
+        },
+        "hoa_thinh_commune": {
+          "mean_m": 1.7448233791128587e-07,
+          "p95_m": 3.2782554626464844e-07,
+          "negative_cell_fraction": 0.0,
+          "positive_cell_fraction": 0.0
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "q_factor_1.2",
+        "group": "q_factor",
+        "q_factor": 1.2
+      },
+      "runtime_s": 5.62,
+      "zones": {
+        "west_0_5km": {
+          "mean_m": 0.008793856017291546,
+          "p95_m": 0.08057373762130737,
+          "negative_cell_fraction": 0.017241379310344827,
+          "positive_cell_fraction": 0.1446360153256705
+        },
+        "hoa_thinh_commune": {
+          "mean_m": -1.59781876618581e-07,
+          "p95_m": 1.5763565670567914e-06,
+          "negative_cell_fraction": 0.0,
+          "positive_cell_fraction": 0.0
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "rain_factor_0.8",
+        "group": "rain_factor",
+        "rain_factor": 0.8
+      },
+      "runtime_s": 3.67,
+      "zones": {
+        "west_0_5km": {
+          "mean_m": 0.004597808700054884,
+          "p95_m": 0.052535030990839005,
+          "negative_cell_fraction": 0.011494252873563218,
+          "positive_cell_fraction": 0.11685823754789272
+        },
+        "hoa_thinh_commune": {
+          "mean_m": 6.463199611062009e-07,
+          "p95_m": 2.0205741293466417e-06,
+          "negative_cell_fraction": 0.0,
+          "positive_cell_fraction": 0.0
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "rain_factor_1.2",
+        "group": "rain_factor",
+        "rain_factor": 1.2
+      },
+      "runtime_s": 4.25,
+      "zones": {
+        "west_0_5km": {
+          "mean_m": 0.006667352747172117,
+          "p95_m": 0.06781384348869324,
+          "negative_cell_fraction": 0.016283524904214558,
+          "positive_cell_fraction": 0.12547892720306514
+        },
+        "hoa_thinh_commune": {
+          "mean_m": -1.5188333009064081e-06,
+          "p95_m": 1.7881393432617188e-07,
+          "negative_cell_fraction": 0.0,
+          "positive_cell_fraction": 0.0
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "manning_factor_0.8",
+        "group": "manning_factor",
+        "manning_factor": 0.8
+      },
+      "runtime_s": 3.36,
+      "zones": {
+        "west_0_5km": {
+          "mean_m": 0.006272539962083101,
+          "p95_m": 0.06380743533372879,
+          "negative_cell_fraction": 0.016283524904214558,
+          "positive_cell_fraction": 0.1206896551724138
+        },
+        "hoa_thinh_commune": {
+          "mean_m": -1.2240043645306287e-07,
+          "p95_m": 2.980232238769531e-07,
+          "negative_cell_fraction": 0.0,
+          "positive_cell_fraction": 0.0
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "manning_factor_1.2",
+        "group": "manning_factor",
+        "manning_factor": 1.2
+      },
+      "runtime_s": 3.47,
+      "zones": {
+        "west_0_5km": {
+          "mean_m": 0.005832131486386061,
+          "p95_m": 0.06455141305923462,
+          "negative_cell_fraction": 0.017241379310344827,
+          "positive_cell_fraction": 0.12452107279693486
+        },
+        "hoa_thinh_commune": {
+          "mean_m": 4.724981863546418e-07,
+          "p95_m": 9.477138291913434e-07,
+          "negative_cell_fraction": 0.0,
+          "positive_cell_fraction": 0.0
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "tide_offset_m_-0.3",
+        "group": "tide_offset_m",
+        "tide_offset_m": -0.3
+      },
+      "runtime_s": 3.92,
+      "zones": {
+        "west_0_5km": {
+          "mean_m": 0.005692053586244583,
+          "p95_m": 0.06137778237462044,
+          "negative_cell_fraction": 0.016283524904214558,
+          "positive_cell_fraction": 0.1206896551724138
+        },
+        "hoa_thinh_commune": {
+          "mean_m": -1.7494009796337195e-07,
+          "p95_m": 1.3920944184064865e-06,
+          "negative_cell_fraction": 0.0,
+          "positive_cell_fraction": 0.0
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "tide_offset_m_0.3",
+        "group": "tide_offset_m",
+        "tide_offset_m": 0.3
+      },
+      "runtime_s": 3.67,
+      "zones": {
+        "west_0_5km": {
+          "mean_m": 0.0056887418031692505,
+          "p95_m": 0.06173139810562134,
+          "negative_cell_fraction": 0.016283524904214558,
+          "positive_cell_fraction": 0.1206896551724138
+        },
+        "hoa_thinh_commune": {
+          "mean_m": 5.291313343036563e-08,
+          "p95_m": 3.200024423222203e-07,
+          "negative_cell_fraction": 0.0,
+          "positive_cell_fraction": 0.0
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "culvert_alpha_0.02",
+        "group": "culvert_alpha",
+        "culvert_alpha": 0.02
+      },
+      "runtime_s": 3.83,
+      "zones": {
+        "west_0_5km": {
+          "mean_m": 0.011999470181763172,
+          "p95_m": 0.10025770962238312,
+          "negative_cell_fraction": 0.016283524904214558,
+          "positive_cell_fraction": 0.13218390804597702
+        },
+        "hoa_thinh_commune": {
+          "mean_m": 4.2010128709080163e-08,
+          "p95_m": 4.4554471401170304e-07,
+          "negative_cell_fraction": 0.0,
+          "positive_cell_fraction": 0.0
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "culvert_alpha_0.15",
+        "group": "culvert_alpha",
+        "culvert_alpha": 0.15
+      },
+      "runtime_s": 4.02,
+      "zones": {
+        "west_0_5km": {
+          "mean_m": 0.0014052840415388346,
+          "p95_m": 0.019178152084350586,
+          "negative_cell_fraction": 0.017241379310344827,
+          "positive_cell_fraction": 0.09291187739463602
+        },
+        "hoa_thinh_commune": {
+          "mean_m": 5.136249114912061e-07,
+          "p95_m": 3.5762786865234375e-07,
+          "negative_cell_fraction": 0.0,
+          "positive_cell_fraction": 0.0
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "terrain_amplitude_m_-1",
+        "group": "terrain_amplitude_m",
+        "terrain_amplitude_m": -1.0
+      },
+      "runtime_s": 4.25,
+      "zones": {
+        "west_0_5km": {
+          "mean_m": 0.006518082693219185,
+          "p95_m": 0.060985714197158813,
+          "negative_cell_fraction": 0.017241379310344827,
+          "positive_cell_fraction": 0.12452107279693486
+        },
+        "hoa_thinh_commune": {
+          "mean_m": 1.2430975857569138e-06,
+          "p95_m": 2.3784232325851917e-06,
+          "negative_cell_fraction": 0.0,
+          "positive_cell_fraction": 0.0
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "terrain_amplitude_m_-0.5",
+        "group": "terrain_amplitude_m",
+        "terrain_amplitude_m": -0.5
+      },
+      "runtime_s": 3.5,
+      "zones": {
+        "west_0_5km": {
+          "mean_m": 0.006129221059381962,
+          "p95_m": 0.06191807612776756,
+          "negative_cell_fraction": 0.01532567049808429,
+          "positive_cell_fraction": 0.12643678160919541
+        },
+        "hoa_thinh_commune": {
+          "mean_m": -2.0032284453463944e-07,
+          "p95_m": 6.526708489218436e-07,
+          "negative_cell_fraction": 0.0,
+          "positive_cell_fraction": 0.0
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "terrain_amplitude_m_0.5",
+        "group": "terrain_amplitude_m",
+        "terrain_amplitude_m": 0.5
+      },
+      "runtime_s": 3.36,
+      "zones": {
+        "west_0_5km": {
+          "mean_m": 0.0054836031049489975,
+          "p95_m": 0.05936369299888611,
+          "negative_cell_fraction": 0.016283524904214558,
+          "positive_cell_fraction": 0.1235632183908046
+        },
+        "hoa_thinh_commune": {
+          "mean_m": 1.9380781424160887e-08,
+          "p95_m": 1.1846422864891792e-07,
+          "negative_cell_fraction": 0.0,
+          "positive_cell_fraction": 0.0
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "terrain_amplitude_m_1",
+        "group": "terrain_amplitude_m",
+        "terrain_amplitude_m": 1.0
+      },
+      "runtime_s": 3.09,
+      "zones": {
+        "west_0_5km": {
+          "mean_m": 0.005647259298712015,
+          "p95_m": 0.056978125125169754,
+          "negative_cell_fraction": 0.014367816091954023,
+          "positive_cell_fraction": 0.12260536398467432
+        },
+        "hoa_thinh_commune": {
+          "mean_m": 2.7916709655073646e-07,
+          "p95_m": 2.2314489456221054e-07,
+          "negative_cell_fraction": 0.0,
+          "positive_cell_fraction": 0.0
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "crest_lower_1m",
+        "group": "crest",
+        "crest_offset_m": -1.0
+      },
+      "runtime_s": 3.02,
+      "zones": {
+        "west_0_5km": {
+          "mean_m": 0.005757337436079979,
+          "p95_m": 0.06153169646859169,
+          "negative_cell_fraction": 0.016283524904214558,
+          "positive_cell_fraction": 0.1206896551724138
+        },
+        "hoa_thinh_commune": {
+          "mean_m": -3.9945732055457484e-08,
+          "p95_m": 1.4446675322687952e-06,
+          "negative_cell_fraction": 0.0,
+          "positive_cell_fraction": 0.0
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "crest_upper_1m",
+        "group": "crest",
+        "crest_offset_m": 1.0
+      },
+      "runtime_s": 3.03,
+      "zones": {
+        "west_0_5km": {
+          "mean_m": 0.005688084289431572,
+          "p95_m": 0.06153169646859169,
+          "negative_cell_fraction": 0.016283524904214558,
+          "positive_cell_fraction": 0.1206896551724138
+        },
+        "hoa_thinh_commune": {
+          "mean_m": -3.9945732055457484e-08,
+          "p95_m": 1.4446675322687952e-06,
+          "negative_cell_fraction": 0.0,
+          "positive_cell_fraction": 0.0
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "combined_lower",
+        "group": "combined",
+        "q_factor": 0.8,
+        "rain_factor": 0.8,
+        "manning_factor": 0.8,
+        "tide_offset_m": -0.3,
+        "culvert_alpha": 0.15,
+        "terrain_amplitude_m": -0.5
+      },
+      "runtime_s": 3.58,
+      "zones": {
+        "west_0_5km": {
+          "mean_m": 0.001868098508566618,
+          "p95_m": 0.025036882609128952,
+          "negative_cell_fraction": 0.014367816091954023,
+          "positive_cell_fraction": 0.09099616858237548
+        },
+        "hoa_thinh_commune": {
+          "mean_m": 7.815208391548367e-08,
+          "p95_m": 8.612871056357108e-07,
+          "negative_cell_fraction": 0.0,
+          "positive_cell_fraction": 0.0
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "combined_upper",
+        "group": "combined",
+        "q_factor": 1.2,
+        "rain_factor": 1.2,
+        "manning_factor": 1.2,
+        "tide_offset_m": 0.3,
+        "culvert_alpha": 0.02,
+        "terrain_amplitude_m": 0.5
+      },
+      "runtime_s": 3.52,
+      "zones": {
+        "west_0_5km": {
+          "mean_m": 0.026606909930706024,
+          "p95_m": 0.18393954634666443,
+          "negative_cell_fraction": 0.018199233716475097,
+          "positive_cell_fraction": 0.23084291187739464
+        },
+        "hoa_thinh_commune": {
+          "mean_m": -1.9875940893143706e-08,
+          "p95_m": 4.1278545381828735e-07,
+          "negative_cell_fraction": 0.0,
+          "positive_cell_fraction": 0.0
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "fabdem_alternative",
+        "group": "terrain_source"
+      },
+      "runtime_s": 3.31,
+      "zones": {
+        "west_0_5km": {
+          "mean_m": 0.004822590388357639,
+          "p95_m": 0.048966288566589355,
+          "negative_cell_fraction": 0.008620689655172414,
+          "positive_cell_fraction": 0.11685823754789272
+        },
+        "hoa_thinh_commune": {
+          "mean_m": 8.788461514086521e-08,
+          "p95_m": 7.30735473553068e-06,
+          "negative_cell_fraction": 0.0,
+          "positive_cell_fraction": 0.0
+        }
+      }
+    }
+  ],
+  "production_engine_diagnostic": {
+    "status": "completed",
+    "mesh_m": 150,
+    "scope": "reference forcing only, cold 12h C4",
+    "meaning": "model disagreement only; neither model is observed truth",
+    "zones": {
+      "west_0_5km": {
+        "fast_lgbm": {
+          "mean_m": 0.006548699457198381,
+          "spatial_p95_m": 0.04676177352666855
+        },
+        "lsg_hybrid": {
+          "mean_m": 0.0056098103523254395,
+          "spatial_p95_m": 0.0520988330245018
+        },
+        "mean_absolute_delta_disagreement_m": 0.009540354833006859
+      },
+      "hoa_thinh_commune": {
+        "fast_lgbm": {
+          "mean_m": -3.2294075936079025e-05,
+          "spatial_p95_m": 0.0
+        },
+        "lsg_hybrid": {
+          "mean_m": -2.5238430225726916e-06,
+          "spatial_p95_m": 1.1742115475499304e-06
+        },
+        "mean_absolute_delta_disagreement_m": 0.00033575634006410837
+      }
+    }
+  },
+  "runtime_s": 108.05,
+  "archived_evidence": [
+    {
+      "file": "nov2025_construction_stage_uncertainty.json",
+      "sha256": "0b576ce8cf8c657fe3623908833196039fe1f6f13158a7ebad7df1f47b174868",
+      "pooled_into_range": false,
+      "boundary_conditions": {
+        "Q_peak_m3s": 18133.43,
+        "R_24h_core_mm": 260.0,
+        "tide_m": 1.9,
+        "sim_hours": 12.0
+      },
+      "regimes": [
+        {
+          "regime_id": "S2a_incomplete_gaps",
+          "west_mean_delta_H_CT01_m": 0.043,
+          "west_p95_delta_H_CT01_m": 0.242,
+          "hoa_thinh_p95_delta_H_CT01_m": 0.049
+        },
+        {
+          "regime_id": "S2_design_base",
+          "west_mean_delta_H_CT01_m": 0.052,
+          "west_p95_delta_H_CT01_m": 0.298,
+          "hoa_thinh_p95_delta_H_CT01_m": 0.176
+        },
+        {
+          "regime_id": "S2b_construction_choked",
+          "west_mean_delta_H_CT01_m": 0.063,
+          "west_p95_delta_H_CT01_m": 0.37,
+          "hoa_thinh_p95_delta_H_CT01_m": 0.311
+        }
+      ],
+      "limitation": "wet support varies per regime; not pooled with fixed-support screening"
+    },
+    {
+      "file": "culvert_design_sensitivity.json",
+      "sha256": "f6ade487e43cefcca8cf8504053cd8c66275e8ef50ce28e5f3747dcd9a6846a7",
+      "pooled_into_range": false
+    },
+    {
+      "file": "did_sensitivity_parallel_trends_results.json",
+      "sha256": "5af69ac1f045c014b873e05a8ebe4bf56f02aa3e1a240812d7ed3f9217305213",
+      "pooled_into_range": false
+    },
+    {
+      "file": "corrected_observation_audit.json",
+      "sha256": "39ee4f702007edb89e2713cad5e2791c7d2cf8d3736174540f91e541f281f1a9",
+      "pooled_into_range": false,
+      "time_matched_rtc_extent": {
+        "csi": 0.3276,
+        "hit_rate_pod": 0.6796,
+        "precision": 0.3874,
+        "overall_accuracy": 0.6758,
+        "obs_wet_pct": 23.24,
+        "pred_wet_pct": 40.76
+      },
+      "limitation": "satellite extent only, not observed depth or CT.01 causal attribution"
+    }
+  ]
+}

@@ -17,6 +17,7 @@ import {
   clearActiveDamTelemetry,
   createBulletin,
   createIncident,
+  fetchOperationalFile,
   getDamTelemetry,
   getTelegramBotStatus,
   getZaloBotStatus,
@@ -62,6 +63,31 @@ const inputCls =
 
 const selectCls =
   "rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 focus:border-sky-500 dark:border-[var(--line)] dark:bg-[var(--subtle)] dark:text-slate-100";
+
+function IncidentPhoto({ url, apiKey }: { url: string; apiKey: string }) {
+  const [photo, setPhoto] = useState<{ url: string; key: string; blob: string } | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    let objectUrl: string | undefined;
+    setPhoto(null);
+    setFailed(false);
+    if (apiKey) {
+      fetchOperationalFile(url, apiKey, controller.signal).then((blob) => {
+        if (controller.signal.aborted) return;
+        objectUrl = URL.createObjectURL(blob);
+        setPhoto({ url, key: apiKey, blob: objectUrl });
+      }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    }
+    return () => { controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [url, apiKey]);
+  if (!apiKey) return null;
+  if (failed) return <p role="status" className="text-xs text-red-600">Không thể tải ảnh hiện trường.</p>;
+  if (!photo || photo.url !== url || photo.key !== apiKey) return null;
+  return <a href={photo.blob} target="_blank" rel="noreferrer" className="mt-1.5 inline-block">
+    <img src={photo.blob} alt="Ảnh hiện trường" className="max-h-36 rounded border border-slate-200 object-cover dark:border-[var(--line)]" />
+  </a>;
+}
 
 export function OpsCenterModal({
   apiKey,
@@ -1073,13 +1099,7 @@ export function OpsCenterModal({
                       </p>
                     )}
                     {inc.photo_url && (
-                      <a href={inc.photo_url} target="_blank" rel="noreferrer" className="mt-1.5 inline-block">
-                        <img
-                          src={inc.photo_url}
-                          alt={`Ảnh hiện trường ${inc.location_name}`}
-                          className="max-h-36 rounded border border-slate-200 object-cover dark:border-[var(--line)]"
-                        />
-                      </a>
+                      <IncidentPhoto url={inc.photo_url} apiKey={apiKey} />
                     )}
                     <div className="mt-2 flex items-center justify-between text-xs">
                       <span className="text-slate-500 dark:text-slate-400">Báo cáo: {inc.reporter_name}</span>

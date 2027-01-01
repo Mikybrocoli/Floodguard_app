@@ -35,6 +35,31 @@ function syntheticPng(value = 0) {
   return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]), chunk("IHDR", header), chunk("IDAT", deflateSync(pixels)), chunk("IEND", Buffer.alloc(0))]).toString("base64");
 }
 const requests = [];
+const operationalRequests = [];
+const fixtureKey = "fixture-operator-key-for-browser-tests";
+let delayPrivateIncidents = false;
+let liveSource = "glofas";
+let failLive = false;
+let liveRequests = 0;
+let delaySpatial = false;
+let spatialFinished = false;
+const liveConditions = () => ({
+  source_mode: "live_open_meteo", provider: "Open-Meteo", fetched_at: new Date().toISOString(),
+  valid_at: new Date().toISOString(), is_stale: false, discharge_source: liveSource,
+  effective_discharge_m3s: 1200, glofas_cung_son_m3s: 1200, glofas_tuy_hoa_m3s: 1200,
+  tide_source: "open_meteo_marine", suggested_inputs: { discharge_rate: 1200, rainfall_24h: 0, tide_level: 1.4 },
+  stations: [{ id: "Hoa_Thinh", name: "Hòa Thịnh", rain_last_24h_mm: 0, rain_next_24h_mm: 0 }],
+  downstream_rain_4zones_last24h_mm: [0, 0, 0, 0],
+  evn_scada: { available: liveSource === "evn_scada", sbh: {
+    sum_qx_m3s: 1200, obs_datetime_iso: new Date().toISOString(),
+  } },
+});
+const publicIncident = {
+  id: 913, created_at: "2026-12-08T00:00:00Z", latitude_deg: 13.02, longitude_deg: 109.31,
+  category: "FLOOD_DEPTH", severity: "INFO", measured_depth_m: 1, status: "VERIFIED",
+  location_name: "PUBLIC_VERIFIED_AREA", reporter_name: "Cộng đồng", description: "Vị trí đã làm tròn",
+};
+const photoPath = `/api/ops/incidents/photos/${"a".repeat(24)}.png`;
 const prediction = (req) => ({
   data_version: 1, inference_time_ms: 10, speedup_vs_physics: 100,
   engine_mode_used: "fast_lgbm", effective_culvert_alpha: .06,
@@ -68,6 +93,22 @@ const server = http.createServer(async (req, res) => {
       return json(prediction(data));
     }
     if (url.pathname === "/api/sync-status") return json({ data_version: 1, is_rebuilding: false, last_synced_at: "2026-12-08T00:00:00Z", last_changed_files: [], last_sync_mode: "fixture" });
+    if (url.pathname === "/api/live-conditions") {
+      liveRequests++;
+      return failLive ? json({ detail: "synthetic live outage" }, 503) : json(liveConditions());
+    }
+    if (url.pathname === "/api/metadata") return json({
+      presets: [{ id: "fixture", name: "READY_BEFORE_SPATIAL", discharge_rate: 1200, rainfall_24h: 0,
+        tide_level: 1.4, infra_state: "S2", compare_baseline: "S1" }],
+      sar_overlays: [], key_locations: [], mesh_corners_lonlat: [], patch30_corners_lonlat: [],
+    });
+    if (url.pathname.startsWith("/api/spatial/")) {
+      if (delaySpatial) {
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        spatialFinished = true;
+      }
+      return json({ type: "FeatureCollection", features: [] });
+    }
     if (url.pathname === "/api/public/live-status") {
       return json({
         mode: "BACKGROUND_WATCH",
@@ -108,6 +149,22 @@ const server = http.createServer(async (req, res) => {
       });
     }
     if (url.pathname === "/api/ops/summary") return json({ total_field_checkpoints: 0, verified_field_checkpoints: 0, open_incidents_count: 0, total_incidents_count: 0, active_bulletin: null });
+    if (["/api/ops/telegram/status", "/api/ops/zalo/status"].includes(url.pathname)) {
+      return json({ configured: false, running: false, active_subscribers: 0, top_areas: [], last_broadcast: null });
+    }
+    if (["/api/public/incidents", "/api/ops/incidents", "/api/ops/field-surveys", "/api/export/report.xlsx", photoPath].includes(url.pathname)) {
+      operationalRequests.push({ path: url.pathname, query: url.search, key: req.headers["x-api-key"] });
+      if (url.pathname === "/api/public/incidents") return json({ items: [publicIncident] });
+      const key = req.headers["x-api-key"];
+      if ((key || url.pathname !== "/api/export/report.xlsx") && key !== fixtureKey) return json({ detail: "Invalid operator key" }, 401);
+      if (url.pathname === "/api/ops/field-surveys") return json({ items: [] });
+      if (url.pathname === "/api/ops/incidents") {
+        if (delayPrivateIncidents) await new Promise((resolve) => setTimeout(resolve, 600));
+        return json({ items: [{ ...publicIncident, reporter_name: "PRIVATE_REPORTER", description: "PRIVATE_DESCRIPTION", photo_url: photoPath }] });
+      }
+      res.writeHead(200, { "Content-Type": url.pathname === photoPath ? "image/png" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Cache-Control": "private, no-store" });
+      return res.end(url.pathname === photoPath ? Buffer.from(syntheticPng(), "base64") : "fixture-xlsx");
+    }
     if (url.pathname.startsWith("/api/ops/")) return json({ items: [] });
     if (url.pathname.startsWith("/api/")) return json({ detail: "unneeded fixture endpoint" }, 503);
     if (url.pathname === "/popupContent.js") {
@@ -116,7 +173,7 @@ const server = http.createServer(async (req, res) => {
       return res.end(ts.transpileModule(code, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText);
     }
     const dist = path.join(root, "dist");
-    const target = path.resolve(dist, url.pathname === "/" || url.pathname === "/dss" ? "index.html" : "." + url.pathname);
+    const target = path.resolve(dist, ["/", "/citizen", "/dss"].includes(url.pathname) ? "index.html" : "." + url.pathname);
     assert.ok(target.startsWith(dist + path.sep));
     const type = target.endsWith(".js") ? "application/javascript" : target.endsWith(".css") ? "text/css" : "text/html";
     res.writeHead(200, { "Content-Type": type }); res.end(await readFile(target));
@@ -135,10 +192,11 @@ try {
     "--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--disable-gpu", "--window-size=1440,1000", "about:blank"],
     { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
   let errors = "";
+  const runtimeErrors = [];
   chrome.stderr.on("data", (chunk) => { errors += chunk; browserLog += chunk; });
   const until = async (fn, timeout = 15000) => {
     const end = Date.now() + timeout;
-    while (Date.now() < end) { const result = await fn(); if (result) return result; await new Promise((r) => setTimeout(r, 80)); }
+    while (Date.now() < end) { assert.equal(runtimeErrors.length, 0, JSON.stringify(runtimeErrors)); const result = await fn(); if (result) return result; await new Promise((r) => setTimeout(r, 80)); }
     throw new Error("Timed out waiting for browser assertion");
   };
   const match = await until(() => errors.match(/DevTools listening on (ws:\/\/[^\s]+)/));
@@ -148,7 +206,6 @@ try {
   await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
   let serial = 0;
   const pending = new Map();
-  const runtimeErrors = [];
   socket.onmessage = ({ data }) => {
     const message = JSON.parse(data);
     if (message.method === "Fetch.requestPaused") {
@@ -173,8 +230,13 @@ try {
   await send("Runtime.enable");
   await send("Network.enable");
   await send("Fetch.enable", { patterns: [{urlPattern: "https://*"}] });
-  await send("Page.navigate", { url: `${origin}/` });
-  await until(() => evaluate(`document.body.textContent.toUpperCase().includes('THEO DÕI NỀN')`));
+  await send("Page.navigate", { url: `${origin}/citizen` });
+  await until(() => evaluate(`document.body.textContent.includes('Chưa đủ dữ liệu')`));
+  assert.equal(await evaluate(`document.querySelector('.phao-panel')?.getAttribute('aria-hidden')`), "true", "First citizen visit must keep assistant collapsed");
+  await evaluate(`document.querySelector('button[aria-label="Mở trợ lý Phao BaHa"]').click()`);
+  await until(() => evaluate(`document.querySelector('.phao-panel')?.getAttribute('aria-hidden') === 'false'`));
+  await evaluate(`document.querySelector('button[aria-label="Thu gọn trợ lý"]').click()`);
+  await until(() => evaluate(`document.querySelector('.phao-panel')?.getAttribute('aria-hidden') === 'true'`));
   assert.equal(await evaluate(`document.body.textContent.includes('16.100')`), false, "Public background mode must not show 16.100 superflood");
   assert.equal(await evaluate(`!!document.querySelector('button[aria-label="Định vị vị trí hiện tại của tôi (GPS)"], button[aria-label="Định vị GPS của tôi"]')`), true, "Public view must expose personal GPS button");
   assert.equal(await evaluate(`!!document.querySelector('button[aria-label^="Dời mặt cắt ngang"]')`), false, "Citizen view must not expose transect button");
@@ -184,21 +246,48 @@ try {
   await evaluate(`Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Địa hình')?.click()`);
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(runtimeErrors.length, 0, JSON.stringify(runtimeErrors));
-  console.log("PASS: public route (/) opens safely in BACKGROUND_WATCH mode without SAFE/transect bugs");
+  console.log("PASS: public route (/citizen) opens safely in BACKGROUND_WATCH mode without SAFE/transect bugs");
 
+  await send("Page.navigate", { url: `${origin}/dss` });
+  await until(() => evaluate(`document.querySelector('[data-tour-id="dss-kpi-summary"]')?.textContent.includes('Chưa đủ dữ liệu')`));
+  assert.equal(await evaluate(`document.querySelector('.phao-panel')?.getAttribute('aria-hidden')`), "true", "First DSS visit must keep assistant collapsed");
+  assert.equal(await evaluate(`!!document.querySelector('.level-label')`), false, "GloFAS fallback must not imply Normal status");
+  assert.equal(requests.length, 0, "Missing EVN must not automatically run fallback inputs");
+  liveSource = "evn_scada";
+  await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await until(() => evaluate(`!!document.querySelector('.level-label')`));
+  assert.match(await evaluate(`document.querySelector('[data-tour-id="dss-kpi-summary"]').textContent`), /Mô phỏng tham khảo/);
+  failLive = true;
+  const previousLiveRequests = liveRequests;
+  await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await until(() => liveRequests > previousLiveRequests);
+  await until(() => evaluate(`document.querySelector('[data-tour-id="dss-kpi-summary"]')?.textContent.includes('Chưa đủ dữ liệu')`));
+  assert.equal(await evaluate(`!!document.querySelector('.level-label')`), false, "Live outage must remove stale Normal status");
+  failLive = false;
+  console.log("PASS: missing EVN and live outages show insufficient data; valid EVN permits reference simulation");
+
+  delaySpatial = true;
   await send("Page.navigate", { url: `${origin}/dss?q=16100` });
   await until(() => evaluate(`!!document.querySelector('input[type="range"][min="0"][max="20000"]')`));
+  await until(() => evaluate(`document.body.textContent.includes('READY_BEFORE_SPATIAL')`));
+  assert.equal(spatialFinished, false, "Scenario metadata must render before slow spatial layers finish");
+  delaySpatial = false;
   const runModel = () => evaluate(`Array.from(document.querySelectorAll('button')).find((b) => /^Chạy /.test(b.textContent?.trim() || ''))?.click()`);
   await runModel();
   await until(() => requests.includes(16100));
   const openReport = async () => {
     await evaluate(`document.querySelector('button[aria-label="Tiện ích hệ thống (Báo cáo, Chia sẻ, Đồng bộ)"]').click()`);
-    await until(() => evaluate(`Array.from(document.querySelectorAll('button')).some((b) => b.textContent?.includes('Xuất Báo cáo & GeoJSON') && !b.disabled)`));
-    await evaluate(`Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.includes('Xuất Báo cáo & GeoJSON')).click()`);
+    await until(() => evaluate(`Array.from(document.querySelectorAll('button')).some((b) => b.textContent?.includes('Xuất Báo cáo &') && !b.disabled)`));
+    await evaluate(`Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.includes('Xuất Báo cáo &')).click()`);
     await until(() => evaluate(`!!document.getElementById('report-modal-title')`));
   };
   await openReport();
   assert.match(await evaluate(`document.querySelector('[aria-labelledby="report-modal-title"]').textContent`), /16\.100/);
+  await evaluate(`HTMLAnchorElement.prototype.click = function () { if (this.download === 'baha_flood_report.xlsx') window.__xlsxDownload = this.href; };`);
+  const downloadExcel = () => evaluate(`Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.includes('Tải Excel'))?.click()`);
+  await downloadExcel();
+  await until(() => evaluate(`window.__xlsxDownload?.startsWith('blob:')`));
+  assert.equal(operationalRequests.find((r) => r.path === "/api/export/report.xlsx").key, undefined);
   const changeQ = async (q) => {
     await evaluate(`(() => { const e = document.querySelector('input[type="range"][min="0"][max="20000"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, '${q}'); e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     await runModel();
@@ -216,6 +305,42 @@ try {
   assert.equal(new URL(href).searchParams.get("discharge_rate"), "7000");
   assert.equal(new URL(href).searchParams.get("data_version"), "1");
   console.log("PASS: delayed older prediction cannot replace current report; export matches scenario/version");
+  await evaluate(`document.querySelector('button[aria-label="Đóng cửa sổ báo cáo"]').click()`);
+  await evaluate(`document.querySelector('[data-tour-id="dss-ops-btn"]').click()`);
+  await until(() => evaluate(`!!document.querySelector('#ops-modal-title')`));
+  await evaluate(`Array.from(document.querySelectorAll('.ops-tabs button')).find((b) => b.textContent?.includes('Sự cố')).click()`);
+  await until(() => evaluate(`document.querySelector('[aria-labelledby="ops-modal-title"]').textContent.includes('PUBLIC_VERIFIED_AREA')`));
+  assert.equal(operationalRequests.some((r) => r.path === "/api/ops/field-surveys" || r.path === "/api/ops/incidents"), false, "Public UI must not request private lists");
+  const setOperatorKey = (key) => evaluate(`(() => { const e = document.querySelector('[aria-labelledby="ops-modal-title"] input[type="password"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, ${JSON.stringify(key)}); e.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await setOperatorKey(fixtureKey);
+  await until(() => evaluate(`document.body.textContent.includes('PRIVATE_REPORTER')`));
+  await until(() => evaluate(`!!document.querySelector('img[alt="Ảnh hiện trường"][src^="blob:"]')`));
+  assert.equal(operationalRequests.find((r) => r.path === photoPath).key, fixtureKey, "Photo fetch must carry the key in a header");
+  await evaluate(`document.querySelector('button[aria-label="Đóng cửa sổ điều hành"]').click()`);
+  await openReport();
+  await evaluate(`window.__xlsxDownload = null`);
+  await downloadExcel();
+  await until(() => evaluate(`window.__xlsxDownload?.startsWith('blob:')`));
+  assert.equal(operationalRequests.filter((r) => r.path === "/api/export/report.xlsx").at(-1).key, fixtureKey);
+  assert.equal(operationalRequests.some((r) => r.query.includes(fixtureKey)), false, "Operator key must never appear in a URL");
+  await evaluate(`document.querySelector('button[aria-label="Đóng cửa sổ báo cáo"]').click()`);
+  await evaluate(`document.querySelector('[data-tour-id="dss-ops-btn"]').click()`);
+  await until(() => evaluate(`!!document.querySelector('#ops-modal-title')`));
+  await evaluate(`Array.from(document.querySelectorAll('.ops-tabs button')).find((b) => b.textContent?.includes('Sự cố')).click()`);
+  await setOperatorKey("wrong-key");
+  await until(() => evaluate(`!document.body.textContent.includes('PRIVATE_REPORTER') && !document.querySelector('img[alt="Ảnh hiện trường"]')`));
+  const beforeDelay = operationalRequests.filter((r) => r.path === "/api/ops/incidents").length;
+  delayPrivateIncidents = true;
+  await setOperatorKey(fixtureKey);
+  await until(() => operationalRequests.filter((r) => r.path === "/api/ops/incidents").length > beforeDelay);
+  await setOperatorKey("");
+  await new Promise((resolve) => setTimeout(resolve, 900));
+  assert.equal(await evaluate(`document.body.textContent.includes('PRIVATE_REPORTER')`), false, "Late private response must not restore data after key removal");
+  assert.equal(await evaluate(`!!document.querySelector('img[alt="Ảnh hiện trường"]')`), false);
+  await until(() => evaluate(`document.querySelector('[aria-labelledby="ops-modal-title"]').textContent.includes('PUBLIC_VERIFIED_AREA')`));
+  delayPrivateIncidents = false;
+  await evaluate(`document.querySelector('button[aria-label="Đóng cửa sổ điều hành"]').click()`);
+  console.log("PASS: public/private lists, authenticated photo and XLSX downloads, key removal and late-response isolation");
   await changeQ(8000);
   await until(() => evaluate(`document.body.textContent.includes('synthetic prediction failure')`));
   assert.equal(await evaluate(`!!document.getElementById('report-modal-title')`), false);

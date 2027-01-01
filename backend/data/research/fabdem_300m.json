@@ -1,0 +1,30 @@
+{
+  "dataset": "FABDEM V1-2",
+  "source": "https://data.bris.ac.uk/datasets/s5hqmjcdj8yo2ibzi9b4ew3sn/N10E100-N20E110_FABDEM_V1-2.zip",
+  "license": "CC BY-NC-SA 4.0",
+  "independent_of_copernicus": false,
+  "resampling": "average to existing EPSG:32649 300 m mesh",
+  "tiles": [
+    {
+      "name": "N12E108_FABDEM_V1-2.tif",
+      "bytes": 28187461,
+      "sha256": "6b05f01e6ebc0cff7c0b0d264d952a8b525a5aae7e11468df81ea08fba9016de"
+    },
+    {
+      "name": "N12E109_FABDEM_V1-2.tif",
+      "bytes": 8148555,
+      "sha256": "34b40d7f72bd1da0d7ec8843c311b4e54940043e2881338a6b73d1aca731cdfc"
+    },
+    {
+      "name": "N13E108_FABDEM_V1-2.tif",
+      "bytes": 28020043,
+      "sha256": "962500c6186ad7f35abc60ad9b6592d0068a9f2e0d3f0fac21d24d35f237ea00"
+    },
+    {
+      "name": "N13E109_FABDEM_V1-2.tif",
+      "bytes": 7644184,
+      "sha256": "6344eaa6aa2737e7defbcc320c3b5fc5a63ba7985a6c10ccbad641aad7920c7e"
+    }
+  ],
+  "covered_fraction": 1.0
+}

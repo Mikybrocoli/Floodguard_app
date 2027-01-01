@@ -1,22 +1,29 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import { BarChart3, Maximize2, Minimize2, Route, X } from "lucide-react";
 import { UI_TEXT, type UiLang } from "../i18n";
-import type { PredictFloodResponse } from "../types/flood";
+import type { MetadataResponse, PredictFloodResponse } from "../types/flood";
+import { CulvertOptimizationView, type OptimizationOption } from "./CulvertOptimizationView";
 
 interface Props {
   uiLang: UiLang;
   open: boolean;
   prediction: PredictFloodResponse | null;
+  metadata: MetadataResponse | null;
+  activeDesign: string | null;
+  onApplyDesign: (option: OptimizationOption) => void;
   requestedTab?: { tab: AnalyticsTabId; seq: number } | null;
   onClose: () => void;
 }
 
-export type AnalyticsTabId = "transect" | "roads";
+export type AnalyticsTabId = "transect" | "roads" | "optimization";
 
 export function AnalyticsDrawer({
   uiLang,
   open,
   prediction,
+  metadata,
+  activeDesign,
+  onApplyDesign,
   requestedTab = null,
   onClose,
 }: Props) {
@@ -48,8 +55,12 @@ export function AnalyticsDrawer({
         >
           <option value="transect">{t.tabTransect}</option>
           <option value="roads">{t.tabRoadsPareto}</option>
+          <option value="optimization">{uiLang === "vi" ? "Mở cống & chi phí" : "Culverts & costs"}</option>
         </select>
         <div className="hidden gap-1 lg:flex">
+          <TabBtn active={tab === "optimization"} onClick={() => setTab("optimization")} icon={<Route className="h-3.5 w-3.5" />}>
+            {uiLang === "vi" ? "Mở cống & chi phí" : "Culverts & costs"}
+          </TabBtn>
           <TabBtn
             active={tab === "transect"}
             onClick={() => setTab("transect")}
@@ -90,6 +101,9 @@ export function AnalyticsDrawer({
       </div>
 
       <div key={tab} className="min-h-0 flex-1 overflow-auto px-3 py-2 sm:px-5">
+        <p className="mb-1 text-[11px] text-amber-800 dark:text-amber-200">
+          {uiLang === "vi" ? "Δh là chênh lệch ngập mô phỏng; chưa kiểm chứng độ chính xác đến cm. Tác động CT.01 phụ thuộc vào giả định địa hình và cầu/cống." : "Δh is a simulated depth difference; centimetre accuracy is unverified. CT.01 effects depend on terrain and bridge/culvert assumptions."}
+        </p>
         {tab === "transect" && (
           <div className="h-full min-h-[220px]">
             <TransectChart uiLang={uiLang} prediction={prediction} />
@@ -100,6 +114,9 @@ export function AnalyticsDrawer({
             uiLang={uiLang}
             prediction={prediction}
           />
+        )}
+        {tab === "optimization" && (
+          <CulvertOptimizationView uiLang={uiLang} metadata={metadata} activeDesign={activeDesign} onApply={onApplyDesign} />
         )}
       </div>
     </section>
@@ -651,67 +668,67 @@ function RoadsSafetyView({
         </div>
       </div>
       <div className="overflow-x-auto">
-      <table className="w-full min-w-[520px] text-left text-xs">
-        <thead className="border-b border-slate-200 text-slate-500 dark:border-[#1E293B] dark:text-slate-400">
-          <tr>
-            <th className="py-1 pr-2">{t.roadsColSeg}</th>
-            <th className="pr-2">{t.roadsColStatus}</th>
-            <th className="w-40 pr-2">{uiLang === "vi" ? "Thước sâu (vạch 0,30 m)" : "Depth vs. 0.30 m cutoff"}</th>
-            <th className="pr-2 text-right">{t.roadsColDepth}</th>
-            <th className="text-right">{t.roadsColCutoff}</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-slate-200/80 dark:divide-[#1E293B]/70">
-          {segs.map((s) => {
-            const widthPct = Math.min(100, (Math.max(0, s.max_depth_m) / barCapM) * 100);
-            const barColor =
-              s.status === "IMPASSABLE"
-                ? "bg-rose-500"
-                : s.status === "CAUTION"
-                  ? "bg-amber-500"
-                  : "bg-emerald-500";
-            return (
-              <tr key={s.segment_name}>
-                <td className="py-1.5 pr-2 text-slate-800 dark:text-slate-200">{s.segment_name}</td>
-                <td className="pr-2">
-                  <span
-                    className={`whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[11px] font-bold ${s.status === "IMPASSABLE"
-                      ? "bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300"
-                      : s.status === "CAUTION"
-                        ? "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
-                        : "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300"
-                      }`}
-                  >
-                    {badgeText(s.status)}
-                  </span>
-                </td>
-                <td className="pr-2">
-                  <div
-                    className="relative h-2.5 w-full overflow-hidden rounded-full bg-slate-200/90 dark:bg-slate-800"
-                    title={uiLang === "vi" ? `Sâu nhất ${s.max_depth_m.toFixed(2)} m (mốc xe chết máy: 0,30 m · thang 0–${barCapM.toFixed(2)} m)` : `Max ${s.max_depth_m.toFixed(2)} m (vehicle cutoff: 0.30 m · scale 0–${barCapM.toFixed(2)} m)`}
-                  >
-                    <div
-                      className={`h-full rounded-full transition-[width] ${barColor}`}
-                      style={{ width: `${widthPct}%` }}
-                    />
+        <table className="w-full min-w-[520px] text-left text-xs">
+          <thead className="border-b border-slate-200 text-slate-500 dark:border-[#1E293B] dark:text-slate-400">
+            <tr>
+              <th className="py-1 pr-2">{t.roadsColSeg}</th>
+              <th className="pr-2">{t.roadsColStatus}</th>
+              <th className="w-40 pr-2">{uiLang === "vi" ? "Thước sâu (vạch 0,30 m)" : "Depth vs. 0.30 m cutoff"}</th>
+              <th className="pr-2 text-right">{t.roadsColDepth}</th>
+              <th className="text-right">{t.roadsColCutoff}</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-200/80 dark:divide-[#1E293B]/70">
+            {segs.map((s) => {
+              const widthPct = Math.min(100, (Math.max(0, s.max_depth_m) / barCapM) * 100);
+              const barColor =
+                s.status === "IMPASSABLE"
+                  ? "bg-rose-500"
+                  : s.status === "CAUTION"
+                    ? "bg-amber-500"
+                    : "bg-emerald-500";
+              return (
+                <tr key={s.segment_name}>
+                  <td className="py-1.5 pr-2 text-slate-800 dark:text-slate-200">{s.segment_name}</td>
+                  <td className="pr-2">
                     <span
-                      aria-hidden="true"
-                      style={{ left: `${cutoffPct}%` }}
-                      className="absolute inset-y-0 w-0.5 bg-slate-900/75 dark:bg-white/80"
-                    />
-                  </div>
-                </td>
-                <td className="pr-2 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
-                  {s.max_depth_m.toFixed(2)} m
-                </td>
-                <td className="text-right font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-200">
-                  {s.impassable_pct.toFixed(1)}%
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+                      className={`whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[11px] font-bold ${s.status === "IMPASSABLE"
+                        ? "bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300"
+                        : s.status === "CAUTION"
+                          ? "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
+                          : "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300"
+                        }`}
+                    >
+                      {badgeText(s.status)}
+                    </span>
+                  </td>
+                  <td className="pr-2">
+                    <div
+                      className="relative h-2.5 w-full overflow-hidden rounded-full bg-slate-200/90 dark:bg-slate-800"
+                      title={uiLang === "vi" ? `Sâu nhất ${s.max_depth_m.toFixed(2)} m (mốc xe chết máy: 0,30 m · thang 0–${barCapM.toFixed(2)} m)` : `Max ${s.max_depth_m.toFixed(2)} m (vehicle cutoff: 0.30 m · scale 0–${barCapM.toFixed(2)} m)`}
+                    >
+                      <div
+                        className={`h-full rounded-full transition-[width] ${barColor}`}
+                        style={{ width: `${widthPct}%` }}
+                      />
+                      <span
+                        aria-hidden="true"
+                        style={{ left: `${cutoffPct}%` }}
+                        className="absolute inset-y-0 w-0.5 bg-slate-900/75 dark:bg-white/80"
+                      />
+                    </div>
+                  </td>
+                  <td className="pr-2 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                    {s.max_depth_m.toFixed(2)} m
+                  </td>
+                  <td className="text-right font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-200">
+                    {s.impassable_pct.toFixed(1)}%
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
       </div>
     </div>
   );

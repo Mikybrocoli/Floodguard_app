@@ -2,6 +2,7 @@
 
 from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field, field_validator
+from app.core.model_limits import DELTA_H_NOTE_EN, DELTA_H_NOTE_VI
 
 AlertLevel = Literal["LEVEL_1_NORMAL", "LEVEL_2_WATCH", "LEVEL_3_WARNING", "LEVEL_4_EMERGENCY"]
 HazardTier = Literal["SAFE", "CAUTION_VEHICLES", "DANGER_PEDESTRIANS", "EXTREME_STRUCTURAL"]
@@ -124,6 +125,8 @@ class CrossSectionResponse(BaseModel):
 
 
 class PredictFloodResponse(BaseModel):
+    model_interpretation_vi: str = DELTA_H_NOTE_VI
+    model_interpretation_en: str = DELTA_H_NOTE_EN
     warm_start_info: Optional[WarmStartSummary] = None
     channel_profile_used: Literal["paper1_base", "c4_d35_n025"] = "c4_d35_n025"
     l1_tier_applied: Optional[str] = None

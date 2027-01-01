@@ -12,6 +12,7 @@ import math
 from typing import Any, Dict, List, Sequence, Tuple
 from xml.sax.saxutils import escape
 import zipfile
+from app.core.model_limits import DELTA_H_NOTE_VI
 
 _TZ_ICT = timezone(timedelta(hours=7))
 
@@ -211,6 +212,7 @@ def build_operational_report_xlsx(
         ["Tỷ lệ đường chia cắt (≥ 0,30 m)", pred.road_impassable_pct, "%"],
     ]
     cb_sum = getattr(pred, "custom_barrier_summary", None)
+    s1_rows.append(["Giới hạn diễn giải Δh", DELTA_H_NOTE_VI, "Mô phỏng tham khảo; P95 theo không gian"])
     if cb_sum is not None:
         s1_rows.extend([
             ["Công trình tự vẽ (số tuyến)", cb_sum.barrier_count, f"Tổng dài {cb_sum.total_length_km:.2f} km"],
@@ -289,6 +291,8 @@ def build_operational_report_xlsx(
     s4_rows: List[Sequence[Any]] = [
         ["Mã điểm", "Phân vùng", "Vĩ độ", "Kinh độ", "DEM (m)", "ΔH Mô hình (m)", "ΔH Thực đo (m)", "Rộng (m)", "Tắc rác (%)", "Trạng thái", "Ghi chú"],
     ]
+    if not surveys:
+        s4_rows.append(["Không có chi tiết khảo sát trong bản xuất này. Dữ liệu khảo sát yêu cầu quyền điều hành."])
     for sv in surveys:
         s4_rows.append([
             sv.get("checkpoint_id"),

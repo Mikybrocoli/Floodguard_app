@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { DeltaHUncertainty } from "./DeltaHUncertainty";
 import {
   Calendar,
   ChevronDown,
@@ -85,6 +86,7 @@ interface Props {
   showPermanentWater?: boolean;
   onClose: () => void;
   onOpenHistory: () => void;
+  onOpenOptimization: () => void;
   onSelectPreset: (p: PresetScenario) => void;
   onApplyLiveConditions: (stationId: string) => void;
   onToggleAutoLive: () => void;
@@ -175,6 +177,7 @@ export function ScenarioControlPanel({
   showPermanentWater = true,
   onClose,
   onOpenHistory,
+  onOpenOptimization,
   onSelectPreset,
   onApplyLiveConditions,
   onToggleAutoLive,
@@ -859,7 +862,12 @@ export function ScenarioControlPanel({
             </AccordionSection>
             </div>
 
+            <DeltaHUncertainty uiLang={uiLang} fastMode={effectiveMode === "fast_lgbm"} />
+
             {/* Accordion 2: Culvert Aperture & Field Calibration */}
+            <button type="button" onClick={onOpenOptimization} className="w-full rounded-md border border-sky-300 bg-sky-50 px-3 py-2 text-left text-sm font-semibold text-sky-900 hover:bg-sky-100 focus-visible:outline-2 focus-visible:outline-sky-600 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-200">
+              {uiLang === "vi" ? "Phương án mở cống & tối ưu chi phí →" : "Culvert retrofits & cost optimization →"}
+            </button>
             <div data-tour-id="dss-infra-culvert">
             <AccordionSection
               title={t.culvertTitle}

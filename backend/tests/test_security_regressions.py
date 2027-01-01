@@ -16,6 +16,9 @@ from unittest.mock import AsyncMock, patch
 os.environ["BAHA_OPERATOR_API_KEY"] = secrets.token_urlsafe(32)
 os.environ["BAHA_ENV"] = "production"
 os.environ["BAHA_ENABLE_AUTO_SYNC"] = "false"
+# Never let a developer .env connect these isolated tests to a real database.
+os.environ["BAHA_DATABASE_URL"] = ""
+os.environ["DATABASE_URL"] = ""
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import numpy as np
@@ -53,6 +56,10 @@ class SecurityRegressions(unittest.TestCase):
 
     def test_operator_actions_reject_missing_and_wrong_keys(self):
         for headers in ({}, {"X-API-Key": "wrong"}):
+            for path in ("/ops/field-surveys", "/ops/field-surveys/export.csv", "/ops/incidents", "/ops/incidents/photos/" + "a" * 24 + ".jpg"):
+                denied = self.client.get("/api" + path, headers=headers)
+                self.assertEqual(denied.status_code, 401, path)
+                self.assertEqual(denied.headers["Cache-Control"], "no-store")
             self.assertEqual(self.client.put("/api/ops/field-surveys/TEST", json={"structure_type": "box"}, headers=headers).status_code, 401)
             self.assertEqual(self.client.post("/api/ops/field-surveys/TEST/verify", json={"reviewer_name": "Reviewer"}, headers=headers).status_code, 401)
             self.assertEqual(self.client.get("/api/ops/field-surveys/TEST/history", headers=headers).status_code, 401)
@@ -86,10 +93,69 @@ class SecurityRegressions(unittest.TestCase):
     def test_csv_neutralizes_formulas_but_preserves_numeric_values(self):
         self.client.put("/api/ops/field-surveys/TEST", json={"notes": "\t=1+1", "structure_type": "+1+1", "invert_elev_m": -2.5}, headers=self.headers)
         import csv, io
-        row = next(csv.DictReader(io.StringIO(self.client.get("/api/ops/field-surveys/export.csv").text)))
+        row = next(csv.DictReader(io.StringIO(self.client.get("/api/ops/field-surveys/export.csv", headers=self.headers).text)))
         self.assertEqual(row["notes_and_photo_id"], "'\t=1+1")
         self.assertEqual(row["structure_type_box_pipe_bridge"], "'+1+1")
         self.assertEqual(row["invert_elev_m_MSL"], "-2.5")
+
+    def test_public_incidents_only_publish_verified_redacted_locations(self):
+        for status in ("OPEN", "VERIFIED", "RESOLVED"):
+            item = ops_db.create_incident(dict(
+                location_name="PRIVATE_HOME", latitude_deg=13.123456, longitude_deg=109.123456,
+                category="FLOOD_DEPTH", severity="CRITICAL", measured_depth_m=1,
+                reporter_name="PRIVATE_NAME", description="PRIVATE_PHONE", photo_url="PRIVATE_PHOTO",
+            ))
+            ops_db.update_incident_status(item["id"], status)
+        response = self.client.get("/api/public/incidents?status=OPEN")
+        items = response.json()["items"]
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["status"], "VERIFIED")
+        self.assertEqual(items[0]["latitude_deg"], 13.123)
+        self.assertEqual(items[0]["longitude_deg"], 109.123)
+        self.assertEqual(set(items[0]), {"id", "created_at", "latitude_deg", "longitude_deg", "category", "severity", "measured_depth_m", "status", "location_name", "reporter_name", "description"})
+        self.assertNotIn("PRIVATE_", response.text)
+        private = self.client.get("/api/ops/incidents", headers=self.headers)
+        self.assertEqual(len(private.json()["items"]), 3)
+        self.assertIn("PRIVATE_NAME", private.text)
+        self.assertIn("no-store", private.headers["Cache-Control"])
+        surveys = self.client.get("/api/ops/field-surveys", headers=self.headers)
+        self.assertEqual(surveys.status_code, 200)
+        self.assertIn("no-store", surveys.headers["Cache-Control"])
+
+    def test_photo_auth_covers_local_cache_and_remote_storage(self):
+        filename = "a" * 24 + ".jpg"
+        url = "/api/ops/incidents/photos/" + filename
+        photo_path = Path(self.temp.name) / filename
+        with patch.object(config, "INCIDENT_PHOTOS_DIR", Path(self.temp.name)), patch.object(routes.photo_storage, "read_incident_photo", new_callable=AsyncMock) as read:
+            read.return_value = (b"remote-photo", "image/jpeg")
+            self.assertEqual(self.client.get(url).status_code, 401)
+            read.assert_not_called()
+            remote = self.client.get(url, headers=self.headers)
+            self.assertEqual(remote.content, b"remote-photo")
+            self.assertIn("no-store", remote.headers["Cache-Control"])
+            photo_path.write_bytes(b"cached-photo")
+            read.reset_mock()
+            self.assertEqual(self.client.get(url, headers={"X-API-Key": "wrong"}).status_code, 401)
+            cached = self.client.get(url, headers=self.headers)
+            self.assertEqual(cached.content, b"cached-photo")
+            self.assertIn("no-store", cached.headers["Cache-Control"])
+            read.assert_not_called()
+
+    def test_xlsx_has_no_survey_data_without_operator_auth(self):
+        private_rows = [{"notes": "PRIVATE_SURVEY"}]
+        engine = SimpleNamespace(predict_scenario=lambda req: SimpleNamespace(data_version=1))
+        with patch.object(routes, "get_engine", return_value=engine), patch.object(routes.live_weather, "get_live_conditions", new_callable=AsyncMock, return_value={}), patch.object(ops_db, "list_field_surveys", return_value=private_rows) as surveys, patch.object(ops_db, "list_scada_history", return_value=[]), patch.object(routes.excel_export, "build_operational_report_xlsx", return_value=b"xlsx") as build:
+            public = self.client.get("/api/export/report.xlsx")
+            self.assertEqual(public.status_code, 200)
+            self.assertEqual(build.call_args.args[3], [])
+            surveys.assert_not_called()
+            private = self.client.get("/api/export/report.xlsx", headers=self.headers)
+            self.assertEqual(private.status_code, 200)
+            self.assertEqual(build.call_args.args[3], private_rows)
+            self.assertIn("no-store", private.headers["Cache-Control"])
+            build.reset_mock()
+            self.assertEqual(self.client.get("/api/export/report.xlsx", headers={"X-API-Key": "wrong"}).status_code, 401)
+            build.assert_not_called()
 
     def test_reload_is_authenticated_and_throttled_without_rebuilding(self):
         with patch.object(routes.sync_manager, "check_and_sync", return_value={"updated": True}) as reload_mock:

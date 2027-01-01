@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, Response
 import httpx
 
 from app.core import config as core_config
+from app.core.model_limits import DELTA_H_NOTE_EN, DELTA_H_NOTE_VI
 from app.core.config import (
     ENV_MODE,
     EXPERT_ACCESS_PASSWORD,
@@ -50,13 +51,22 @@ from app.schemas.flood import (
     StacIngestRequest,
 )
 from app.services import warm_start, evn_scada, excel_export, live_weather, ops_db, photo_storage, sar_stac_ingest
+from app.services.research_audit import load_delta_h_audit
 
 router = APIRouter(prefix="/api", tags=["flood"])
 
 
+@router.get("/research/delta-h-audit")
+def delta_h_audit():
+    try:
+        return load_delta_h_audit(core_config.BASE_DIR)
+    except (OSError, ValueError, KeyError, TypeError):
+        raise HTTPException(503, "Delta-h screening unavailable; no uncertainty range is assigned.")
+
+
 def _require_operator_key(x_api_key: Optional[str]) -> None:
     if not OPERATOR_API_KEY or not x_api_key or not secrets.compare_digest(x_api_key, OPERATOR_API_KEY):
-        raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key for operator action")
+        raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key for operator action", headers={"Cache-Control": "no-store"})
 
 
 def _prediction_slot(request: Request):
@@ -135,6 +145,7 @@ def get_metadata():
         "presets": PRESET_SCENARIOS,
         "warm_start_available": eng.c4_lsg_available,
         "c4_available": eng.c4_available,
+        "paper2_defense_cba": m.get("paper2_defense_cba", {}),
         "sar_overlays": sar_stac_ingest.load_sar_catalog(),
         "hotspot_30m_meta": hotspot_meta,
         "permanent_water_meta": {
@@ -638,6 +649,7 @@ async def get_monitoring_stations(hours: int = Query(72, ge=1, le=336)):
 
 @router.get("/export/report.xlsx", dependencies=[Depends(_prediction_slot)])
 async def export_report_xlsx(
+    x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
     discharge_rate: float = Query(18133.43, ge=0.0, le=20000.0),
     rainfall_24h: float = Query(260.0, ge=0.0, le=600.0),
     tide_level: float = Query(1.9, ge=0.0, le=3.0),
@@ -658,6 +670,8 @@ async def export_report_xlsx(
     init_state_mode: Literal["cold", "warm_live"] = Query("cold"),
     warm_start_version: Optional[str] = Query(None, max_length=80),
 ):
+    if x_api_key is not None:
+        _require_operator_key(x_api_key)
     version = sync_manager.data_version
     if data_version is not None and data_version != version:
         raise HTTPException(409, "Research data changed; run the scenario again before exporting")
@@ -683,13 +697,13 @@ async def export_report_xlsx(
     pred = await asyncio.to_thread(eng.predict_scenario, req)
     pred.data_version = version
     live = await live_weather.get_live_conditions(force_refresh=False)
-    surveys = ops_db.list_field_surveys()
+    surveys = ops_db.list_field_surveys() if x_api_key else []
     scada_hist = ops_db.list_scada_history(hours=72)
     xlsx_bytes = excel_export.build_operational_report_xlsx(pred, req.model_dump(), live, surveys, scada_hist)
     return Response(
         content=xlsx_bytes,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": 'attachment; filename="baha_floodguard_report.xlsx"'},
+        headers={"Content-Disposition": 'attachment; filename="baha_floodguard_report.xlsx"', "Cache-Control": "private, no-store"},
     )
 
 
@@ -741,6 +755,8 @@ def export_scenario_geojson(
     if version != sync_manager.data_version:
         raise HTTPException(409, "Research data changed during export; retry")
     fc["metadata"]["data_version"] = version
+    fc["metadata"]["model_interpretation_vi"] = DELTA_H_NOTE_VI
+    fc["metadata"]["model_interpretation_en"] = DELTA_H_NOTE_EN
     return PlainTextResponse(
         content=json.dumps(fc, ensure_ascii=False),
         media_type="application/geo+json",
@@ -820,7 +836,9 @@ async def get_bot_current_map(
 
 
 @router.get("/ops/field-surveys")
-def get_field_surveys():
+def get_field_surveys(response: Response, x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")):
+    _require_operator_key(x_api_key)
+    response.headers["Cache-Control"] = "private, no-store"
     return {"items": ops_db.list_field_surveys()}
 
 
@@ -852,18 +870,20 @@ def verify_field_survey(
 
 
 @router.get("/ops/field-surveys/{checkpoint_id}/history")
-def survey_history(checkpoint_id: str, x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")):
+def survey_history(checkpoint_id: str, response: Response, x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")):
     _require_operator_key(x_api_key)
+    response.headers["Cache-Control"] = "private, no-store"
     return {"items": ops_db.list_survey_history(checkpoint_id)}
 
 
 @router.get("/ops/field-surveys/export.csv")
-def export_field_surveys_csv():
+def export_field_surveys_csv(x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")):
+    _require_operator_key(x_api_key)
     csv_text = ops_db.export_field_surveys_csv()
     return PlainTextResponse(
         content=csv_text,
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": 'attachment; filename="field_survey_CT01_culverts_and_Nov2025_HWM.csv"'},
+        headers={"Content-Disposition": 'attachment; filename="field_survey_CT01_culverts_and_Nov2025_HWM.csv"', "Cache-Control": "private, no-store"},
     )
 
 
@@ -872,18 +892,27 @@ _PHOTO_URL_PREFIX = "/api/ops/incidents/photos/"
 
 
 @router.get("/ops/incidents")
-def get_incidents(status: Optional[str] = Query(None)):
+def get_incidents(response: Response, status: Optional[str] = Query(None), x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")):
+    _require_operator_key(x_api_key)
+    response.headers["Cache-Control"] = "private, no-store"
     return {"items": ops_db.list_incidents(status=status)}
 
 
+@router.get("/public/incidents")
+def get_public_incidents(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return {"items": ops_db.list_public_incidents()}
+
+
 @router.get("/ops/incidents/photos/{filename}")
-async def get_incident_photo(filename: str):
+async def get_incident_photo(filename: str, x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")):
+    _require_operator_key(x_api_key)
     if not photo_storage.PHOTO_NAME_RE.fullmatch(filename):
         raise HTTPException(status_code=404, detail="Photo not found")
     root = core_config.INCIDENT_PHOTOS_DIR.resolve()
     candidate = (root / filename).resolve()
     if root in candidate.parents and candidate.is_file():
-        return FileResponse(candidate)
+        return FileResponse(candidate, headers={"Cache-Control": "private, no-store"})
     fetched = await photo_storage.read_incident_photo(filename)
     if fetched is None:
         raise HTTPException(status_code=404, detail="Photo not found")
@@ -891,7 +920,7 @@ async def get_incident_photo(filename: str):
     return Response(
         content=data,
         media_type=media_type,
-        headers={"Cache-Control": "public, max-age=86400"},
+        headers={"Cache-Control": "private, no-store"},
     )
 
 

@@ -29,6 +29,7 @@ import type {
 } from "../types/flood";
 import { BrandLogoMark } from "./BrandLogo";
 import { PhaoBahaMascot } from "./PhaoBahaMascot";
+import { CulvertOptimizationView, optimizationQuery } from "./CulvertOptimizationView";
 import {
   BotAndFiguresStrip,
   BotsTabView,
@@ -104,20 +105,16 @@ export function ProjectHomeView({
   useEffect(() => {
     mountedRef.current = true;
     const ctrl = new AbortController();
+    const applyIfMounted = <T,>(setter: (value: T) => void) => (value: T) => {
+      if (!ctrl.signal.aborted && mountedRef.current) setter(value);
+    };
     Promise.allSettled([
-      getHoldout2026Validation(ctrl.signal),
-      getTelegramBotStatus(),
-      getZaloBotStatus(),
-      getPublicLiveStatus(false),
-      getMetadata(),
-    ]).then(([hRes, tgRes, zaloRes, pubRes, metaRes]) => {
-      if (ctrl.signal.aborted || !mountedRef.current) return;
-      if (hRes.status === "fulfilled") setHoldout(hRes.value);
-      if (tgRes.status === "fulfilled") setTgStatus(tgRes.value);
-      if (zaloRes.status === "fulfilled") setZaloStatus(zaloRes.value);
-      if (pubRes.status === "fulfilled") setPublicStatus(pubRes.value);
-      if (metaRes.status === "fulfilled") setMetadata(metaRes.value);
-    });
+      getHoldout2026Validation(ctrl.signal).then(applyIfMounted(setHoldout)),
+      getTelegramBotStatus().then(applyIfMounted(setTgStatus)),
+      getZaloBotStatus().then(applyIfMounted(setZaloStatus)),
+      getPublicLiveStatus(false).then(applyIfMounted(setPublicStatus)),
+      getMetadata().then(applyIfMounted(setMetadata)),
+    ]);
     const botTimer = window.setInterval(refreshBotStats, 60_000);
     return () => {
       mountedRef.current = false;
@@ -565,6 +562,15 @@ export function ProjectHomeView({
             </section>
 
             {/* Interactive 4-Capability Showcase */}
+            <section id="culvert-optimization" className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
+              <h2 className="mb-3 text-2xl font-extrabold text-slate-900 dark:text-white">
+                {uiLang === "vi" ? "Mở cống ở đâu, đầu tư bao nhiêu?" : "Where to widen culverts, and at what cost?"}
+              </h2>
+              <p className="mb-5 text-slate-600 dark:text-slate-400">
+                {uiLang === "vi" ? "So sánh phương án theo ngân sách, xem đánh đổi chi phí–giảm ngập và đưa lựa chọn lên bản đồ mô phỏng." : "Compare options within your budget, inspect cost–flood reduction tradeoffs, and open a design in the simulator."}
+              </p>
+              <CulvertOptimizationView uiLang={uiLang} metadata={metadata} onApply={(option) => onSwitchToDss(optimizationQuery(option))} />
+            </section>
             <InteractiveShowcaseSection {...sharedTabProps} />
 
             {/* Community Alert Hub + Core Question & Key Visuals */}

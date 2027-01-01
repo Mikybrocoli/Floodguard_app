@@ -75,6 +75,7 @@ interface Props {
   liveConditions: LiveConditionsResponse | null;
   monitoringStations?: MonitoringStationsResponse | null;
   autoLiveMode: boolean;
+  liveDataReady: boolean;
   shareAvailable: boolean;
   uiTheme: UiTheme;
   uiLang: UiLang;
@@ -116,6 +117,7 @@ export function KpiHeaderBar({
   liveConditions,
   monitoringStations = null,
   autoLiveMode,
+  liveDataReady,
   shareAvailable,
   uiTheme,
   uiLang,
@@ -331,14 +333,18 @@ export function KpiHeaderBar({
         <div className="summary-row">
           <div role="status" title={alertLabel} className="model-level">
             <span>
-              {uiLang === "vi" ? "Mô phỏng" : "Simulation"}
+              {uiLang === "vi" ? "Mô phỏng tham khảo" : "Reference simulation"}
               {prediction && loading && waitHint && (
                 <span className="ml-1 font-mono text-[11px] text-sky-600 dark:text-sky-400">
                   · {waitHint}
                 </span>
               )}
             </span>
-            {prediction ? (
+            {autoLiveMode && !liveDataReady ? (
+              <span className="text-xs font-medium text-amber-700 dark:text-amber-300">
+                {uiLang === "vi" ? "Chưa đủ dữ liệu" : "Insufficient data"}
+              </span>
+            ) : prediction ? (
               <span className={`level-label ${alertStyle}`}>
                 <AlertTriangle aria-hidden="true" />
                 {uiLang === "vi" ? "Cấp" : "Level"} {alertLevel.split("_")[1]}
@@ -447,6 +453,7 @@ export function KpiHeaderBar({
               }
               value={prediction ? formatSigned(primaryDeltaH, 3) : "—"}
               unit={prediction ? "m" : undefined}
+              tooltip={uiLang === "vi" ? "Δh mô phỏng theo giả định địa hình và công trình; chưa kiểm chứng độ chính xác đến cm. P95 theo không gian không phải độ tin cậy 95%." : "Simulated Δh depends on terrain and structure assumptions; centimetre accuracy is unverified. Spatial P95 is not 95% confidence."}
               sub={
                 prediction
                   ? isMitigationMode

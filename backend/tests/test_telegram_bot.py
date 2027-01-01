@@ -633,7 +633,7 @@ def test_citizen_flood_report_unblocked_and_webgis_ai_filter():
                 "callback_query": {"id": "cq-ok1", "data": ok_cb1, "message": {"chat": {"id": 987654321}}},
             })
             assert "ĐÃ GỬI BÁO CÁO" in sent_messages[-1]["text"]
-            items1 = client.get("/api/ops/incidents").json()["items"]
+            items1 = client.get("/api/ops/incidents", headers={"X-API-Key": OPERATOR_API_KEY}).json()["items"]
             assert len(items1) == 1
             inc1 = items1[0]
             assert inc1["status"] == "OPEN"
@@ -643,7 +643,7 @@ def test_citizen_flood_report_unblocked_and_webgis_ai_filter():
             assert "987654321" not in json.dumps(inc1, ensure_ascii=False)
             photo_fname = inc1["photo_url"].rsplit("/", 1)[-1]
             created_photo_paths.append(config.INCIDENT_PHOTOS_DIR / photo_fname)
-            r_img = client.get(inc1["photo_url"])
+            r_img = client.get(inc1["photo_url"], headers={"X-API-Key": OPERATOR_API_KEY})
             assert r_img.status_code == 200 and r_img.content.startswith(b"\xff\xd8\xff\xe0")
 
             # 2) Photo-only report asks whether to add description -> user adds "nước ngập hơn 1 mét" -> depth 1.0
@@ -687,7 +687,7 @@ def test_citizen_flood_report_unblocked_and_webgis_ai_filter():
                 "update_id": 108,
                 "callback_query": {"id": "cq-ok2", "data": ok_cb2, "message": {"chat": {"id": 555666}}},
             })
-            items2 = client.get("/api/ops/incidents").json()["items"]
+            items2 = client.get("/api/ops/incidents", headers={"X-API-Key": OPERATOR_API_KEY}).json()["items"]
             assert len(items2) == 2
             created_photo_paths.append(config.INCIDENT_PHOTOS_DIR / items2[0]["photo_url"].rsplit("/", 1)[-1])
             assert items2[0]["measured_depth_m"] == 1.0 and items2[0]["severity"] == "CRITICAL"
@@ -729,8 +729,8 @@ def test_citizen_flood_report_unblocked_and_webgis_ai_filter():
             assert len(ops_db.list_incidents()) == 2
 
             # 4) Path traversal guard on incident photos
-            assert client.get("/api/ops/incidents/photos/..%2Fsecret.jpg").status_code == 404
-            assert client.get("/api/ops/incidents/photos/nothex.jpg").status_code == 404
+            assert client.get("/api/ops/incidents/photos/..%2Fsecret.jpg", headers={"X-API-Key": OPERATOR_API_KEY}).status_code == 404
+            assert client.get("/api/ops/incidents/photos/nothex.jpg", headers={"X-API-Key": OPERATOR_API_KEY}).status_code == 404
 
             # 5) Create a spam-like incident too, then test WebGIS AI spam filter endpoint
             r_spam = client.post(
@@ -771,7 +771,7 @@ def test_citizen_flood_report_unblocked_and_webgis_ai_filter():
             assert r_flt.status_code == 200
             flt = r_flt.json()
             assert flt["scanned"] == 3 and flt["valid_count"] == 2 and flt["spam_count"] == 1
-            after_items = client.get("/api/ops/incidents").json()["items"]
+            after_items = client.get("/api/ops/incidents", headers={"X-API-Key": OPERATOR_API_KEY}).json()["items"]
             spam_row = next(i for i in after_items if "alo test" in i["description"])
             assert spam_row["ai_triage_status"] == "SPAM"
             assert "thử nghiệm" in spam_row["ai_triage_reason"]

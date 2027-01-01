@@ -7,7 +7,7 @@
 ## 2. Biến môi trường (`.env`)
 Sao chép `.env.example` thành `.env` và đặt `BAHA_OPERATOR_API_KEY` riêng (ít nhất 32 ký tự ngẫu nhiên). Production từ chối khởi động nếu khóa trống, quá ngắn hoặc là khóa mẫu cũ. Có thể tạo khóa bằng `python -c "import secrets; print(secrets.token_urlsafe(32))"`; lưu riêng và không commit `.env`.
 - `BAHA_ENV`: `production` hoặc `development`.
-- `BAHA_OPERATOR_API_KEY`: khóa xác thực header `X-API-Key` khi sửa/xác minh khảo sát, xem lịch sử khảo sát, phát hành bản tin, xác minh/đóng sự cố và **mọi** lần gọi `reload-research-data`. Docker Compose đọc `.env`, không đọc `.env.example`. Trên UI, nhập khóa trong Trung tâm Điều hành; khóa chỉ giữ trong bộ nhớ của tab.
+- `BAHA_OPERATOR_API_KEY`: khóa xác thực header `X-API-Key` khi đọc/xuất/sửa/xác minh khảo sát, xem lịch sử khảo sát, đọc chi tiết/ảnh sự cố, phát hành bản tin, xác minh/đóng sự cố và **mọi** lần gọi `reload-research-data`. Docker Compose đọc `.env`, không đọc `.env.example`. Trên UI, nhập khóa trong Trung tâm Điều hành; khóa chỉ giữ trong bộ nhớ của tab.
 - `BAHA_CORS_ORIGINS`: danh sách origin hợp lệ phân tách bằng dấu phẩy.
 - `BAHA_LIVE_METEO_TTL_SECONDS`: chu kỳ cache API Open-Meteo / GloFAS / EVN SCADA (mặc định `600` giây = `10 phút`).
 - `BAHA_ENABLE_AUTO_SYNC`: `true` khi chạy cạnh thư mục nghiên cứu `02_Xu_ly/`, đặt `false` trong container độc lập.
@@ -27,7 +27,7 @@ Kiểm tra hồi quy trình duyệt sau khi build frontend:
 cd frontend
 node tests/security-regressions.mjs
 ```
-Test dùng Chrome/Edge headless với profile tạm và API giả trên localhost, kiểm tra popup XSS và báo cáo khi phản hồi đến muộn/lỗi. Nếu không tìm được trình duyệt, đặt `CHROME_BIN` tới executable đã cài.
+Test dùng Chrome/Edge headless với profile tạm và API giả trên localhost, kiểm tra popup XSS, báo cáo khi phản hồi đến muộn/lỗi, tải ảnh/Excel bằng header xác thực và xóa dữ liệu riêng khi đổi/xóa khóa. Nếu không tìm được trình duyệt, đặt `CHROME_BIN` tới executable đã cài.
 
 ## 4. Vận hành & Sao lưu Dữ liệu Hiện trường
 - Cơ sở dữ liệu vận hành SQLite nằm tại `backend/data/operational/floodguard_ops.db` (chế độ `WAL`).
@@ -37,6 +37,15 @@ Test dùng Chrome/Edge headless với profile tạm và API giả trên localhos
   ```
 - Giám sát sức khỏe dịch vụ qua endpoint `GET /api/health` (liveness) và `GET /api/ready` (readiness).
 - Khi triển khai sau Nginx / Caddy với HTTPS: proxy toàn bộ `/` về `http://127.0.0.1:8000` (single-origin cho cả SPA, `/api/*`, và `/static/tiles/*`).
+- Docker Compose chỉ công bố cổng `127.0.0.1:8000:8000`. Reverse proxy chạy trên cùng máy chủ sẽ truy cập được; nếu proxy chạy trong container khác, dùng mạng Docker riêng và tên service thay vì `127.0.0.1` của container proxy.
+
+### Quyền đọc dữ liệu hiện trường
+
+- `GET /api/ops/field-surveys`, `/api/ops/field-surveys/export.csv`, `/api/ops/incidents` và `/api/ops/incidents/photos/{filename}` yêu cầu `X-API-Key`. Thiếu/sai khóa trả `401`; phản hồi dữ liệu riêng dùng `Cache-Control: private, no-store`.
+- Bản đồ công khai dùng `GET /api/public/incidents`: chỉ sự cố `VERIFIED`, tối đa 200 bản gần nhất; tọa độ làm tròn 3 chữ số thập phân (khoảng 100 m). Tên người báo, địa chỉ tự nhập, mô tả tự do, ghi chú AI và ảnh không được công bố. Việc làm tròn chỉ giảm độ chính xác vị trí, không bảo đảm ẩn danh tuyệt đối.
+- `POST /api/ops/incidents` vẫn nhận báo cáo công dân với giới hạn gửi hiện có. Báo cáo mới chỉ xuất hiện công khai sau khi người điều hành xác minh.
+- Excel công khai vẫn xuất kết quả mô phỏng nhưng không có hàng dữ liệu khảo sát. Muốn có khảo sát, gửi `X-API-Key` khi tải `/api/export/report.xlsx`; khóa sai bị từ chối. UI tự gửi header cho ảnh/Excel và không đưa khóa vào URL. Xóa khóa trong Trung tâm Điều hành để xóa dữ liệu riêng đang hiển thị.
+- Giữ bucket ảnh ở chế độ private và không công bố URL storage trực tiếp. Quyền API không bảo vệ ảnh đã được đưa lên một bucket public hoặc dữ liệu người dùng đã tải về trước đó.
 
 ## 5. Thay đổi vận hành của đợt sửa chặng 9
 

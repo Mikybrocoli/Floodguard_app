@@ -1048,6 +1048,24 @@ def list_incidents(status: Optional[str] = None) -> List[Dict[str, Any]]:
         return [dict(r) for r in rows]
 
 
+def list_public_incidents() -> List[Dict[str, Any]]:
+    # Allowlist public fields so future columns cannot expose reporter details.
+    with _get_conn() as conn:
+        rows = conn.execute(
+            "SELECT id, created_at, latitude_deg, longitude_deg, category, severity, "
+            "measured_depth_m, status FROM flood_incidents "
+            "WHERE status = 'VERIFIED' ORDER BY id DESC LIMIT 200"
+        ).fetchall()
+    return [dict(
+        dict(row),
+        latitude_deg=round(float(row["latitude_deg"]), 3),
+        longitude_deg=round(float(row["longitude_deg"]), 3),
+        location_name="Báo cáo cộng đồng đã xác minh",
+        reporter_name="Cộng đồng",
+        description="Vị trí hiển thị đã làm tròn, chỉ dùng tham khảo khu vực.",
+    ) for row in rows]
+
+
 def create_incident(payload: Dict[str, Any]) -> Dict[str, Any]:
     with _WRITE_LOCK:
         with _get_conn() as conn:

@@ -1,7 +1,9 @@
 import { Download, FileSpreadsheet, Printer, X } from "lucide-react";
+import { useState } from "react";
 import { friendlyInfraLabel } from "../i18n";
-import { buildExcelReportUrl, buildGeoJsonExportUrl } from "../services/api";
+import { buildExcelReportUrl, buildGeoJsonExportUrl, fetchOperationalFile } from "../services/api";
 import { BrandLogoMark, BrandWordmark } from "./BrandLogo";
+import { DeltaHUncertainty } from "./DeltaHUncertainty";
 import type {
   BaselineState,
   ChannelProfile,
@@ -18,6 +20,7 @@ const signedMeters = new Intl.NumberFormat("vi-VN", {
 });
 
 interface Props {
+  apiKey: string;
   open: boolean;
   prediction: PredictFloodResponse | null;
   dischargeRate: number;
@@ -36,6 +39,7 @@ interface Props {
 }
 
 export function ReportExportModal({
+  apiKey,
   open,
   prediction,
   dischargeRate,
@@ -52,6 +56,8 @@ export function ReportExportModal({
   customBarriers = [],
   onClose,
 }: Props) {
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
   if (!open || !prediction) return null;
 
   const exportParams = {
@@ -74,6 +80,23 @@ export function ReportExportModal({
   const geojsonUrl = buildGeoJsonExportUrl(exportParams, prediction.data_version);
 
   const excelUrl = buildExcelReportUrl(exportParams, prediction.data_version);
+  const downloadExcel = async () => {
+    setDownloadError(null);
+    setDownloading(true);
+    try {
+      const blob = await fetchOperationalFile(excelUrl, apiKey);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "baha_flood_report.xlsx";
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (error) {
+      setDownloadError((error as Error).message);
+    } finally {
+      setDownloading(false);
+    }
+  };
   const baselineLabel = friendlyInfraLabel(prediction.compare_baseline, "vi", true);
 
   return (
@@ -94,14 +117,17 @@ export function ReportExportModal({
             Xuất báo cáo kịch bản
           </h2>
           <div className="flex flex-wrap items-center gap-2">
-            <a
-              href={excelUrl}
-              download="baha_flood_report.xlsx"
+            <button
+              type="button"
+              onClick={downloadExcel}
+              disabled={downloading}
+              title={apiKey ? "Bản xuất dành cho người điều hành" : "Bản công khai không chứa chi tiết khảo sát"}
               className="flex items-center gap-1.5 rounded border border-sky-300 bg-sky-50 px-3 py-1 text-xs font-semibold text-sky-800 transition-colors hover:bg-sky-100 dark:border-sky-500/40 dark:bg-sky-500/20 dark:text-sky-200 dark:hover:bg-sky-500/30"
             >
               <FileSpreadsheet className="h-3.5 w-3.5" />
-              Tải Excel (.xlsx)
-            </a>
+              {downloading ? "Đang tải…" : "Tải Excel (.xlsx)"}
+            </button>
+            {downloadError && <span role="alert" className="text-xs text-red-600">{downloadError}</span>}
             <a
               href={geojsonUrl}
               download="baha_flood_scenario.geojson"
@@ -194,7 +220,7 @@ export function ReportExportModal({
             </div>
             <div className="rounded border border-slate-200 bg-slate-50/80 p-2.5 dark:border-[var(--line)] dark:bg-[var(--subtle)]">
               <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                Chênh lệch mực nước P95 so với {baselineLabel}
+                Chênh lệch độ sâu ngập mô phỏng P95 so với {baselineLabel}
               </div>
               <div className="mt-1 font-mono font-semibold tabular-nums">
                 Phía Tây 0–5 km: <span className="whitespace-nowrap">{signedMeters.format(prediction.backwater_delta_H_p95_m)} m</span>
@@ -271,6 +297,8 @@ export function ReportExportModal({
               </p>
             )}
           </div>
+
+          <DeltaHUncertainty uiLang="vi" fastMode={prediction.engine_mode_used === "fast_lgbm"} />
 
           <div className="mt-4 overflow-x-auto print:overflow-visible">
             <h4 className="font-semibold text-sky-700 dark:text-sky-400">

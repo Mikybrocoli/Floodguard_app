@@ -51,7 +51,7 @@ function loadInitialPortalState(portal: TutorialPortal, groups: TutorialGroup[])
   if (!saved) {
     return {
       promptSeen: false,
-      phase: "prompt",
+      phase: "idle",
       groupIndex: 0,
       stepIndex: 0,
       completedGroupIds: [],
@@ -63,12 +63,12 @@ function loadInitialPortalState(portal: TutorialPortal, groups: TutorialGroup[])
   const validPhase: TutorialPhase =
     saved.phase === "active"
       ? "paused"
-      : saved.phase === "prompt" || saved.phase === "group_complete" || saved.phase === "paused" || saved.phase === "idle"
-        ? saved.phase
+      : saved.phase === "group_complete" || saved.phase === "paused"
+        ? "paused"
         : "idle";
   return {
     promptSeen: Boolean(saved.promptSeen),
-    phase: saved.promptSeen ? validPhase : "prompt",
+    phase: validPhase,
     groupIndex: safeGroup,
     stepIndex: safeStep,
     completedGroupIds: Array.isArray(saved.completedGroupIds) ? saved.completedGroupIds.filter((id) => typeof id === "string") : [],
@@ -234,6 +234,10 @@ export function useTutorialController(
   }, []);
 
   const openChatbot = useCallback(() => {
+    if (!stateRef.current.promptSeen) {
+      setState((prev) => ({ ...prev, phase: "prompt" }));
+      return;
+    }
     setHubOpen(true);
   }, []);
 

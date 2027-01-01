@@ -1,4 +1,5 @@
 import { enrichLiveConditionsFromBrowser, enrichPointWeatherFromBrowser } from "./browserWeatherFallback";
+import type { DeltaHAudit } from "../types/research";
 import type {
   ChannelProfile,
   CrossSectionResponse,
@@ -143,6 +144,10 @@ async function fetchJson<T>(
 
 export function getMetadata(): Promise<MetadataResponse> {
   return fetchJson<MetadataResponse>("/api/metadata");
+}
+
+export function getDeltaHAudit(signal?: AbortSignal): Promise<DeltaHAudit> {
+  return fetchJson<DeltaHAudit>("/api/research/delta-h-audit", { signal });
 }
 
 export function getShapExplain(): Promise<ShapExplainResponse> {
@@ -364,8 +369,11 @@ export function getZaloBotStatus(): Promise<ZaloBotStatus> {
   return fetchJson<ZaloBotStatus>("/api/ops/zalo/status");
 }
 
-export function getFieldSurveys(): Promise<{ items: FieldSurveyRecord[] }> {
-  return fetchJson<{ items: FieldSurveyRecord[] }>("/api/ops/field-surveys");
+export function getFieldSurveys(apiKey = ""): Promise<{ items: FieldSurveyRecord[] }> {
+  if (!apiKey) return Promise.resolve({ items: [] });
+  return fetchJson<{ items: FieldSurveyRecord[] }>("/api/ops/field-surveys", {
+    headers: { "X-API-Key": apiKey }, cache: "no-store",
+  });
 }
 
 export function updateFieldSurvey(
@@ -388,9 +396,12 @@ export function verifyFieldSurvey(checkpointId: string, reviewerName: string, ap
   });
 }
 
-export function getIncidents(status?: string): Promise<{ items: FloodIncident[] }> {
+export function getIncidents(status?: string, apiKey = ""): Promise<{ items: FloodIncident[] }> {
+  if (!apiKey) return fetchJson<{ items: FloodIncident[] }>("/api/public/incidents", { cache: "no-store" });
   const suffix = status ? `?status=${encodeURIComponent(status)}` : "";
-  return fetchJson<{ items: FloodIncident[] }>(`/api/ops/incidents${suffix}`);
+  return fetchJson<{ items: FloodIncident[] }>(`/api/ops/incidents${suffix}`, {
+    headers: { "X-API-Key": apiKey }, cache: "no-store",
+  });
 }
 
 export function createIncident(payload: {
@@ -408,6 +419,19 @@ export function createIncident(payload: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
+}
+
+export async function fetchOperationalFile(url: string, apiKey: string, signal?: AbortSignal): Promise<Blob> {
+  // Never send the operator key to a URL supplied by a report or a redirect.
+  if (!/^\/api\/(?:ops\/incidents\/photos\/[a-f0-9]{16,32}\.(?:jpg|jpeg|png|webp)|export\/report\.xlsx(?:\?[^#]*)?)$/.test(url)) {
+    throw new Error("Đường dẫn tải tệp không hợp lệ.");
+  }
+  const response = await fetch(url, {
+    headers: apiKey ? { "X-API-Key": apiKey } : {},
+    cache: "no-store", redirect: "error", signal: signal ?? AbortSignal.timeout(90_000),
+  });
+  if (!response.ok) throw new Error(`Không thể tải tệp (HTTP ${response.status}).`);
+  return response.blob();
 }
 
 export function updateIncidentStatus(

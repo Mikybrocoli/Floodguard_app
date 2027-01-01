@@ -71,11 +71,12 @@ def test_local_fallback_and_traversal_guard():
             assert await photo_storage.read_incident_photo("nothex.jpg") is None
 
             with TestClient(app) as client:
-                r_ok = client.get(photo_url)
+                assert client.get(photo_url).status_code == 401
+                r_ok = client.get(photo_url, headers={"X-API-Key": config.OPERATOR_API_KEY})
                 assert r_ok.status_code == 200
                 assert r_ok.content == _JPEG_BYTES
-                assert client.get("/api/ops/incidents/photos/..%2Fsecret.jpg").status_code == 404
-                assert client.get("/api/ops/incidents/photos/nothex.jpg").status_code == 404
+                assert client.get("/api/ops/incidents/photos/..%2Fsecret.jpg", headers={"X-API-Key": config.OPERATOR_API_KEY}).status_code == 404
+                assert client.get("/api/ops/incidents/photos/nothex.jpg", headers={"X-API-Key": config.OPERATOR_API_KEY}).status_code == 404
 
     asyncio.run(_run())
 
@@ -140,7 +141,7 @@ def test_supabase_upload_and_restart_recovery():
             assert not local_file.exists()
 
             with TestClient(app) as client:
-                r_img = client.get(photo_url)
+                r_img = client.get(photo_url, headers={"X-API-Key": config.OPERATOR_API_KEY})
                 assert r_img.status_code == 200
                 assert r_img.headers["content-type"] == "image/jpeg"
                 assert r_img.content == _JPEG_BYTES
@@ -159,7 +160,7 @@ def test_supabase_upload_and_restart_recovery():
             # Confirm missing object returns 404
             missing_url = f"{photo_storage.PHOTO_URL_PREFIX}{'0' * 24}.jpg"
             with TestClient(app) as client:
-                assert client.get(missing_url).status_code == 404
+                assert client.get(missing_url, headers={"X-API-Key": config.OPERATOR_API_KEY}).status_code == 404
 
     asyncio.run(_run())
 
